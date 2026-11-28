@@ -157,6 +157,11 @@ export type UsageKeyTotals = {
   requests: number;
   inputTokens: number;
   outputTokens: number;
+  /**
+   * Records in this key's group that reported tokens. Zero with a non-zero `requests` means the sums are an
+   * absence, not a measured zero — so a page renders `—` rather than `0` for that key.
+   */
+  tokensMeasured: number;
   /** Filled by the route from the same prices the totals use; absent when nothing was priced. */
   costUsd?: number;
   unpricedRequests?: number;
@@ -303,10 +308,14 @@ export function summarizeByKey(records: readonly UsageRecord[]): UsageKeyTotals[
       requests: 0,
       inputTokens: 0,
       outputTokens: 0,
+      tokensMeasured: 0,
     };
     group.requests += 1;
     group.inputTokens += record.inputTokens ?? 0;
     group.outputTokens += record.outputTokens ?? 0;
+    // Same rule as the totals and the breakdown: a record that reported no tokens adds nothing *and*
+    // does not count as a measurement, so a group at zero is an absence rather than a measured zero.
+    if (record.inputTokens !== undefined || record.outputTokens !== undefined) group.tokensMeasured += 1;
     groups.set(id, group);
   }
   return [...groups.values()].sort((left, right) => right.requests - left.requests);

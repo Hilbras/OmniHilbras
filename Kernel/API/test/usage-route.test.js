@@ -406,6 +406,15 @@ test('a request carries a period, a breakdown, and group sums that agree with th
   assert.equal(total('inputTokens'), body.totals.inputTokens);
   // Every group named a provider, because these requests all reached one.
   assert.ok(body.breakdown.byProvider.every((group) => group.id !== 'unattributed'));
+  // The reliability reading describes the same every-record array, so the page's percentiles and failure
+  // codes cannot come from a different window than its cards.
+  assert.ok(body.breakdown.reliability, 'the page needs the window-wide reliability reading');
+  assert.equal(typeof body.breakdown.reliability.latency.measured, 'number');
+  assert.ok(Array.isArray(body.breakdown.reliability.errors));
+  assert.equal(typeof body.breakdown.reliability.failoverRequests, 'number');
+  // Each key group says whether its token sum is a measurement, so a key that reported none can render
+  // a dash rather than zero tokens.
+  assert.ok(body.byKey.every((group) => typeof group.tokensMeasured === 'number'));
 });
 
 test('a period excludes a record outside its window', async (t) => {

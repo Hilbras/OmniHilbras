@@ -6,10 +6,11 @@ import type { UsageOutcome } from './usage-store.js';
  *
  * ## Why this is a separate, pure module
  *
- * The page needs three shapes the totals object cannot give: a group per provider, a group per model, and a
- * time series. All three are arithmetic over the same records the totals are summed from, and all three must
- * obey the same honesty rules — otherwise a chart and the card above it can disagree about the same window,
- * which is the most confusing thing a usage page can do.
+ * The page needs four shapes the totals object cannot give: a group per provider, a group per model, a
+ * time series, and a reliability reading (latency percentiles, failovers, unfinished streams, error codes).
+ * All four are arithmetic over the same records the totals are summed from, and all four must obey the same
+ * honesty rules — otherwise a chart and the card above it can disagree about the same window, which is the
+ * most confusing thing a usage page can do.
  *
  * Pure and separate so the rules are testable without a gateway: no store, no clock except one passed in, no
  * I/O. `resolveUsagePeriod` is exported because the route needs the same window it filters the store with,
@@ -33,6 +34,17 @@ export type UsageBreakdownRecord = PriceableUsage & {
   /** Absent when no provider was reached, which is a real state and gets its own group. */
   providerId?: string;
   outcome: UsageOutcome;
+  /**
+   * Wall-clock duration, as the gateway measured it. Optional so a synthetic or migrated record without a
+   * reading contributes no percentile rather than a `0 ms` that reads as "instant".
+   */
+  latencyMs?: number;
+  /** Connections tried. More than one is a failover; the largest value is a retry storm. */
+  attempts?: number;
+  /** The provider's error code on a failure. */
+  errorCode?: string;
+  /** A success whose stream ended without a terminal finish. */
+  incomplete?: boolean;
 };
 
 /** One row of `byProvider` / `byModel`, or one bucket of the timeline. */
@@ -58,6 +70,46 @@ export type UsageProviderGroup = UsageGroup & { id: string };
 export type UsageModelGroup = UsageGroup & { model: string; lastUsed: string };
 export type UsageTimelinePoint = UsageGroup & { label: string; bucketStart: string };
 
+/**
+ * Nearest-rank latency percentiles over the readings that were actually taken.
+ *
+ * `measured: 0` is an absence, and the percentiles are then **omitted** rather than set to zero — the same
+ * rule as `tokensMeasured` and `pricedRequests`. A window whose records carried no latency must not read as
+ * "every request finished in 0 ms", which is what a chart of zeros would claim.
+ */
+export type UsageLatencyReading = {
+  measured: number;
+  p50?: number;
+  p90?: number;
+  p99?: number;
+  max?: number;
+};
+
+export type UsageErrorCount = { code: string; count: number };
+
+/**
+ * Reliability over **every** record the window matched, not the listed page.
+ *
+ * The Requests table pages ten rows, so percentiles computed from what it holds would describe ten samples
+ * while looking like the window's. This aggregate is built from the same priced record array as the totals
+ * and the charts, so it cannot disagree with them.
+ *
+ * `failoverRequests` counts requests that needed more than one connection: a route failed and another
+ * answered. `incomplete` counts successes whose stream ended without a terminal finish — the state
+ * `usage-store.ts` records so a halted agent turn is not mistaken for a completed one.
+ */
+export type UsageReliability = {
+  latency: UsageLatencyReading;
+  failoverRequests: number;
+  /** The largest attempt count seen, so one failover is distinguishable from a retry storm. */
+  maxAttempts: number;
+  incomplete: number;
+  /** Error codes on failed requests, most frequent first. */
+  errors: UsageErrorCount[];
+  /** Failed requests that carried no code at all. */
+  uncodedFailures: number;
+};
+
 export type UsageBreakdown = {
   period: UsagePeriod;
   /** The window actually applied, or absent for `all`. The page states its charts cover this. */
@@ -65,6 +117,7 @@ export type UsageBreakdown = {
   byProvider: UsageProviderGroup[];
   byModel: UsageModelGroup[];
   timeline: UsageTimelinePoint[];
+  reliability: UsageReliability;
 };
 
 /**
@@ -160,7 +213,69 @@ function addToGroup(group: UsageGroup, record: UsageBreakdownRecord): void {
 }
 
 /**
- * Builds the three aggregates over the records given. The caller has already applied the window filter (via
+ * Nearest-rank percentile: the smallest value at or above `fraction` of the sorted readings.
+ *
+ * Nearest rank rather than linear interpolation because these are wall-clock measurements of individual
+ * requests, and an interpolated P90 would name a latency no request had.
+ */
+function percentile(sorted: readonly number[], fraction: number): number | undefined {
+  if (sorted.length === 0) return undefined;
+  const rank = Math.ceil(fraction * sorted.length);
+  return sorted[Math.min(sorted.length - 1, Math.max(0, rank - 1))];
+}
+
+/**
+ * Folds every record into the reliability reading. Pure, and called once per breakdown so the percentiles
+ * describe the same window as the totals.
+ */
+export function summarizeReliability(records: readonly UsageBreakdownRecord[]): UsageReliability {
+  const latencies: number[] = [];
+  const errorCounts = new Map<string, number>();
+  let failoverRequests = 0;
+  let maxAttempts = 0;
+  let incomplete = 0;
+  let uncodedFailures = 0;
+
+  for (const record of records) {
+    // A finite, non-negative latency is a reading. Anything else is an absence, and contributes no sample.
+    if (typeof record.latencyMs === 'number' && Number.isFinite(record.latencyMs) && record.latencyMs >= 0) {
+      latencies.push(record.latencyMs);
+    }
+    const attempts = typeof record.attempts === 'number' && Number.isFinite(record.attempts) ? record.attempts : 0;
+    if (attempts > maxAttempts) maxAttempts = attempts;
+    if (attempts > 1) failoverRequests += 1;
+    if (record.incomplete === true) incomplete += 1;
+    // Only failures carry a provider error code, and a cancellation is not a provider fault — so it is
+    // counted in `cancelled` and never in this table.
+    if (record.outcome === 'failure') {
+      if (record.errorCode) errorCounts.set(record.errorCode, (errorCounts.get(record.errorCode) ?? 0) + 1);
+      else uncodedFailures += 1;
+    }
+  }
+
+  latencies.sort((a, b) => a - b);
+  return {
+    latency: latencies.length === 0
+      ? { measured: 0 }
+      : {
+          measured: latencies.length,
+          p50: percentile(latencies, 0.5)!,
+          p90: percentile(latencies, 0.9)!,
+          p99: percentile(latencies, 0.99)!,
+          max: latencies[latencies.length - 1],
+        },
+    failoverRequests,
+    maxAttempts,
+    incomplete,
+    errors: [...errorCounts.entries()]
+      .map(([code, count]) => ({ code, count }))
+      .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code)),
+    uncodedFailures,
+  };
+}
+
+/**
+ * Builds the aggregates over the records given. The caller has already applied the window filter (via
  * the store query using the same `resolveUsagePeriod`), so no record here is re-filtered — but the timeline
  * is padded with empty buckets across the window so a gap reads as a gap rather than as missing time.
  */
@@ -245,5 +360,7 @@ export function buildUsageBreakdown(
     byModel: [...modelGroups.values()].sort((a, b) => b.requests - a.requests || a.model.localeCompare(b.model)),
     // Oldest first: a chart reads left to right in time.
     timeline: timeline.slice(-maxTimelineBuckets).sort((a, b) => a.bucketStart.localeCompare(b.bucketStart)),
+    // Computed from every matched record, so the percentile is the window's and not the page's.
+    reliability: summarizeReliability(records),
   };
 }

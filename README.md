@@ -24,7 +24,7 @@
   <a href="./CONTRIBUTING.md">Contributing</a>
 </p>
 
-**Current version: 4.9.2**
+**Current version: 4.10.0**
 
 OmniHilbras sits between your application and the model providers you already use. It gives every client one
 OpenAI-compatible endpoint, keeps credentials on your machine, and decides which saved connection serves each
@@ -391,7 +391,7 @@ One React Router app mounted at `/dashboard`; client-side navigation never reloa
 | `/dashboard/models` | Virtual `oh/` models and their multi-account targets |
 | `/dashboard/routing` | Routing order and connection state |
 | `/dashboard/keys` | Gateway API keys |
-| `/dashboard/usage` | Requests, tokens, cache and cost |
+| `/dashboard/usage` | Requests, tokens, cache, cost, and measured latency/failure readings |
 | `/dashboard/prompts` | Versioned prompt content, activation and render |
 | `/dashboard/logs` | Live request log |
 | `/dashboard/settings` | Loaded configuration and desktop settings |

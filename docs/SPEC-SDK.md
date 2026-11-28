@@ -1,6 +1,6 @@
 # Spec: OmniHilbras Gateway and Provider SDK
 
-**Status:** Current — release 4.9.2
+**Status:** Current — release 4.10.0
 
 This document is the contract behind the gateway and its provider packages. It is intentionally more
 specific than the [README](../README.md): a route, an error code or a provider boundary written here is
@@ -343,7 +343,7 @@ The first local gateway exposes:
 - `GET /v1/usage` — recorded per-request usage: totals, the newest records first, a `cost` object, and a
   `breakdown`. Rendered by `UsagePage.tsx` at `/dashboard/usage`. Optional query
   parameters `period` (`today`/`24h`/`7d`/`30d`/`60d`/`all`, default `7d`), `provider`, `model`, `connection`,
-  `since`, `until`, `outcome` (`success`/`failure`/`cancelled`), `offset`
+  `apiKeyId`, `since`, `until`, `outcome` (`success`/`failure`/`cancelled`), `offset`
   and `limit` (0–10000); an unknown `period` or `outcome`, or a malformed `limit`, is a 400 rather than a filter
   that silently matches nothing. `period` resolves server-side to one window (local midnight for `today`) that
   applies to the totals, the breakdown and the listed rows alike, so a chart cannot disagree with the card above
@@ -353,7 +353,12 @@ The first local gateway exposes:
   `inputTokens`, `outputTokens` and `tokensMeasured`, where `tokensMeasured` is the count of records that
   actually reported usage — so a group at `tokensMeasured: 0` is an absence the page labels rather than a
   measured zero — plus `costUsd`, `pricedRequests` and `unpricedRequests`, where `pricedRequests: 0` with a
-  non-zero `requests` means no price was published. **A record holds no prompt, no response, no headers and no
+  non-zero `requests` means no price was published. The same every-record array also builds `reliability`:
+  nearest-rank latency percentiles (`measured`, `p50`, `p90`, `p99`, `max`, with the percentiles **omitted**
+  when no record carried a reading, so an unmeasured window cannot render as `0 ms`), `failoverRequests` and
+  `maxAttempts` from the recorded attempt counts, `incomplete` for successes whose stream never closed, and
+  `errors` — provider error codes on failed requests, most frequent first — with `uncodedFailures` for failures
+  that carried none. Cancellations never enter the error table. **A record holds no prompt, no response, no headers and no
   credential** — the type has no field capable of holding one, so there is nothing to redact. Token totals sum
   only over records whose provider reported usage, and `tokensUnmeasured` is `true` when *no* record did, so an
   absence is not presented as a measured zero. A gateway started without a usage store answers `recording: false`
@@ -364,7 +369,9 @@ The first local gateway exposes:
   tried with each outcome, so a failover shows which connection failed and which one answered. Both are optional:
   records written before they existed show only the total `attempts`. Records written after 4.1 also carry
   `actor` (`key`, `dashboard` or `anonymous`), `apiKeyId`, `apiKeyPrefix` and `workspaceId`; `apiKeyId`,
-  `workspaceId` and `actor` are accepted as filters and `byKey` groups the matched records. Older records have
+  `workspaceId` and `actor` are accepted as filters and `byKey` groups the matched records, with each group's
+  own `tokensMeasured` so a key whose records reported no usage shows an absence rather than zero tokens. Older
+  records have
   no attribution and are grouped as `unattributed` rather than as zero spend. `path` entries record a connection id, a
   provider id, whether the attempt was sent (`dispatched`), its outcome and an error code, and nothing else.
   The page's provider canvas is drawn from `breakdown.byProvider` and **classifies from the window, not from

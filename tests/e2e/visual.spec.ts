@@ -67,7 +67,13 @@ async function prepare(page: Page, theme: 'dark' | 'light') {
   await page.route('**/v1/connections*', (route) => route.fulfill({ json: { object: 'list', data: [connection], build: { version: '3.64.0' } } }));
   await page.route('**/v1/keys', (route) => route.fulfill({ json: { object: 'list', keys: [apiKey], requireApiKey: true } }));
   await page.route('**/health', (route) => route.fulfill({ json: { status: 'ok', providers: [], build: { version: '3.64.0', startedAt: '2026-11-17T09:00:00.000Z' } } }));
-  await page.route('**/v1/logs/stream*', (route) => route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: '' }));
+  // **Open, not closed.** `fulfill` with an empty SSE body ends the response immediately; EventSource treats
+  // that as an error, reconnects about three seconds later and reports the feed down again, so a toast can
+  // arrive between the dismissal below and the screenshot. Measured: with the closing stub the dark baseline
+  // caught a toast (1,996 differing pixels) while the light one did not. A healthy gateway's stream emits
+  // nothing and stays open; a stub cannot stream, but it can leave the request pending, which is the closest
+  // honest simulation and removes the race rather than photographing one of its outcomes.
+  await page.route('**/v1/logs/stream*', () => new Promise<void>(() => undefined));
 }
 
 /**

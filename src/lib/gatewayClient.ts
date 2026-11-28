@@ -1243,6 +1243,37 @@ export type GatewayUsageProviderGroup = GatewayUsageGroup & { id: string };
 export type GatewayUsageModelGroup = GatewayUsageGroup & { model: string; lastUsed: string };
 export type GatewayUsageTimelinePoint = GatewayUsageGroup & { label: string; bucketStart: string };
 
+/**
+ * Nearest-rank latency percentiles over the readings that were taken.
+ *
+ * `measured: 0` is an absence, not "0 ms": a window whose records carried no latency reports no percentile
+ * at all, and the page shows a dash rather than a zero.
+ */
+export type GatewayUsageLatency = {
+  measured: number;
+  p50?: number;
+  p90?: number;
+  p99?: number;
+  max?: number;
+};
+
+/**
+ * Reliability over every record the window matched — not over the page of rows the table lists.
+ *
+ * Absent from a gateway older than 4.10.0; the page states that rather than substituting zeros.
+ */
+export type GatewayUsageReliability = {
+  latency: GatewayUsageLatency;
+  /** Requests that needed more than one connection: a route failed and another answered. */
+  failoverRequests: number;
+  maxAttempts: number;
+  /** Successes whose stream ended without a terminal finish. */
+  incomplete: number;
+  /** Error codes on failed requests, most frequent first. Cancellations are never listed here. */
+  errors: Array<{ code: string; count: number }>;
+  uncodedFailures: number;
+};
+
 /** The aggregates behind the charts, over the same window as the totals. */
 export type GatewayUsageBreakdown = {
   period: string;
@@ -1250,6 +1281,7 @@ export type GatewayUsageBreakdown = {
   byProvider: GatewayUsageProviderGroup[];
   byModel: GatewayUsageModelGroup[];
   timeline: GatewayUsageTimelinePoint[];
+  reliability?: GatewayUsageReliability;
 };
 
 export type GatewayUsage = {
@@ -1268,7 +1300,7 @@ export type GatewayUsage = {
   breakdown?: GatewayUsageBreakdown;
   cost?: GatewayUsageCost;
   /** Spend per key, priced from the same records as the totals. */
-  byKey?: Array<{ apiKeyId: string; apiKeyPrefix?: string; requests: number; inputTokens: number; outputTokens: number; costUsd?: number; pricedRequests?: number; unpricedRequests?: number }>;
+  byKey?: Array<{ apiKeyId: string; apiKeyPrefix?: string; requests: number; inputTokens: number; outputTokens: number; tokensMeasured?: number; costUsd?: number; pricedRequests?: number; unpricedRequests?: number }>;
 };
 
 /** One finished request, as `GET /v1/logs/stream` sends it. No message content, prompt or credential. */
@@ -1484,13 +1516,20 @@ export function getGatewayLatestRelease(signal?: AbortSignal) {
   return requestJson<{ version?: string; url?: string; unavailable?: boolean; reason?: string }>('/v1/system/update', { signal });
 }
 
-export function getGatewayUsage(query?: { period?: string; provider?: string; connection?: string; outcome?: 'success' | 'failure' | 'cancelled'; limit?: number; offset?: number }, signal?: AbortSignal) {
+/**
+ * `GET /v1/usage`. Every filter the page can set is declared here and sent: the key and model filters used to
+ * be assembled by the page and dropped by this function, so selecting a key re-read the same unfiltered figures
+ * while the page said "one key". A filter a caller can set has to reach the route that applies it.
+ */
+export function getGatewayUsage(query?: { period?: string; provider?: string; connection?: string; model?: string; apiKeyId?: string; outcome?: 'success' | 'failure' | 'cancelled'; limit?: number; offset?: number }, signal?: AbortSignal) {
   const params = new URLSearchParams();
   if (query?.period) params.set('period', query.period);
   // The gateway filters by the recorded `providerId`; a provider page passes the id its records are written
   // under, which is the connection owner for a card that shares another provider's credential.
   if (query?.provider) params.set('provider', query.provider);
   if (query?.connection) params.set('connection', query.connection);
+  if (query?.model) params.set('model', query.model);
+  if (query?.apiKeyId) params.set('apiKeyId', query.apiKeyId);
   if (query?.outcome) params.set('outcome', query.outcome);
   if (query?.limit !== undefined) params.set('limit', String(query.limit));
   if (query?.offset !== undefined) params.set('offset', String(query.offset));
