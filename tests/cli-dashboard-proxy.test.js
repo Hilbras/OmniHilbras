@@ -80,8 +80,60 @@ async function startPair(t) {
   const staticPort = await listenOnEphemeral(staticServer);
   t.after(() => new Promise((resolve) => staticServer.close(resolve)));
 
-  return { env, gatewayPort, staticPort, dashboardRoot };
+  return { env, gatewayPort, staticPort, dashboardRoot, gatewayServer: gateway, staticServer };
 }
+
+/**
+ * One request through an explicit keep-alive agent, so the response says whether it reused a pooled socket.
+ *
+ * `raw()` above uses the default agent and cannot answer that question. This helper drives the one property
+ * the next test is about: a socket that survived the idle gap is in the agent's free pool, and the next
+ * request reuses it (`response.reusedSocket === true`) instead of opening another.
+ */
+function pooled(port, path, agent, hostHeader) {
+  return new Promise((resolve, reject) => {
+    const request = http.request({ host: '127.0.0.1', port, path, agent, headers: { host: hostHeader } }, (response) => {
+      response.resume();
+      // `reusedSocket` is a ClientRequest property: it says whether this request went out on a socket the agent
+      // already held, which is the question this test asks.
+      response.on('end', () => resolve({ status: response.statusCode, reused: request.reusedSocket === true }));
+    });
+    request.on('error', reject);
+    request.end();
+  });
+}
+
+test('an idle pooled socket survives the gap between an agent’s turns', async (t) => {
+  // Measured on this machine: `Cannot connect to API: write EPIPE` three times in one day of agent turns
+  // through the shipped proxy, each `errno -32` / `syscall: write`. Node's default idle keep-alive is 5 s and
+  // the clients here pool sockets, so the server could close one exactly as the next request was written into
+  // it. Both servers now outlive every client's idle timeout; this drives the gap that used to be fatal.
+  const { gatewayPort, staticPort, gatewayServer, staticServer } = await startPair(t);
+  for (const [name, server] of [['the gateway', gatewayServer], ['the dashboard proxy', staticServer]]) {
+    assert.ok(server.keepAliveTimeout >= 60_000, `${name} still closes idle sockets at Node's 5 s default`);
+    assert.ok(server.headersTimeout > server.keepAliveTimeout, `${name} would be killed by its own headers timeout`);
+  }
+
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  t.after(() => agent.destroy());
+  const firstProxy = await pooled(staticPort, '/health', agent, DASHBOARD_HOST_HEADER);
+  const firstGateway = await pooled(gatewayPort, '/health', agent, `127.0.0.1:${gatewayPort}`);
+  assert.equal(firstProxy.status, 200);
+  assert.equal(firstGateway.status, 200);
+
+  // **Seven seconds, not five.** Node's default closes the socket at ~5 s, but a client agent only learns about
+  // it a fraction later: measured on Node 26, a 5.5 s gap still reused the socket and a 6 s gap did not. Seven
+  // seconds therefore fails on the default and passes only on a window that outlives the client, which is what
+  // this test is for.
+  await new Promise((resolve) => setTimeout(resolve, 7_000));
+
+  const secondProxy = await pooled(staticPort, '/health', agent, DASHBOARD_HOST_HEADER);
+  const secondGateway = await pooled(gatewayPort, '/health', agent, `127.0.0.1:${gatewayPort}`);
+  assert.equal(secondProxy.status, 200, 'the proxy did not answer after the idle gap');
+  assert.equal(secondGateway.status, 200, 'the gateway did not answer after the idle gap');
+  assert.equal(secondProxy.reused, true, 'the proxy closed the idle socket before the client did');
+  assert.equal(secondGateway.reused, true, 'the gateway closed the idle socket before the client did');
+});
 
 test('a fresh install opens its own dashboard with key enforcement on', async (t) => {
   const { staticPort } = await startPair(t);

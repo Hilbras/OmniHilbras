@@ -208,6 +208,33 @@ function rateLimitCaller(request: IncomingMessage): string {
   return createHash('sha256').update(String(value)).digest('hex').slice(0, 32);
 }
 
+/**
+ * The idle window both local servers keep for a pooled client.
+ *
+ * Node's default is **5 s**, and the clients this gateway serves pool sockets and reuse them seconds later:
+ * undici (what a coding agent calls `fetch` with) drops an idle socket at about 4 s, but a request already
+ * written into a socket the server is closing is answered with a reset — the caller sees `EPIPE`, not this
+ * gateway's error. Measured on this machine: three `Cannot connect to API: write EPIPE` failures in one day
+ * of agent turns through the shipped proxy, each `errno -32` / `syscall: write`, clustered while TokenRouter
+ * was slow and the agent's iterations were seconds apart. The race itself is a race and is not reproduced
+ * deterministically; the 5 s idle close it needs is, and it is what these numbers remove. 65 s is longer than
+ * any of those clients keeps a free socket, so the client always closes first — and a client is the side that
+ * can retry transparently.
+ *
+ * `headersTimeout` must stay above `keepAliveTimeout` (Node warns otherwise). The shipped dashboard server
+ * sets the same pair; `tests/cli-dashboard-proxy.test.js` holds both.
+ */
+const serverKeepAliveMs = 65_000;
+const serverHeadersMs = 75_000;
+
+/** The one place the gateway's inbound server is constructed, so both numbers cannot drift apart. */
+function createServerWithKeepAlive(handler: (request: IncomingMessage, response: ServerResponse) => void): Server {
+  const server = createServer(handler);
+  server.keepAliveTimeout = serverKeepAliveMs;
+  server.headersTimeout = serverHeadersMs;
+  return server;
+}
+
 export function createGatewayServer(service: GatewayService, options: GatewayServerOptions = {}) {
   const corsOrigins = resolveCorsOrigins(options);
   /**
@@ -220,7 +247,7 @@ export function createGatewayServer(service: GatewayService, options: GatewaySer
    */
   const limiter = new RateLimiter({ perMinute: options.requestsPerMinute ?? resolveRequestsPerMinute(options.env) });
   let prunedAt = 0;
-  return createServer((request, response) => {
+  return createServerWithKeepAlive((request, response) => {
     /**
      * One id per request, announced before anything else can answer.
      *

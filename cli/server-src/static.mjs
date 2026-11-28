@@ -257,6 +257,18 @@ export function createDashboardServer(options = {}) {
     else response.end(body);
   });
 
+  /**
+   * The same idle window the gateway keeps, and for the same measured reason.
+   *
+   * Node's default is 5 s. A coding agent pools its sockets and sends the next iteration seconds later; when
+   * the pool reuses one exactly as this server closes it, the write fails with `EPIPE` and the agent reports
+   * "Cannot connect to API: write EPIPE" instead of an answer. ZCode's log has three of those in one day of
+   * turns through this proxy, all `errno -32` / `syscall: write`. 65 s makes this server outlive every
+   * client's own idle timeout, so the client closes first — and a client is the side that can retry.
+   */
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 75_000;
+
   return { server, port, host };
 }
 
