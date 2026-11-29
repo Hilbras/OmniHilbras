@@ -26,6 +26,22 @@ const DASHBOARD_ORIGIN = 'http://localhost:5173';
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 /** The only document origin this process serves. Kept here so sender validation cannot drift. */
 export const APP_ORIGIN = 'app://omnihilbras';
+
+/**
+ * Whether a URL is the app's own origin.
+ *
+ * `new URL('app://omnihilbras/x').origin` is `'null'` — a non-special scheme has no serialisable origin —
+ * so comparing `origin` to `APP_ORIGIN` refuses every app URL. Compare the protocol and host instead.
+ */
+export function isAppOrigin(url) {
+  try {
+    const parsed = new URL(url);
+    const expected = new URL(APP_ORIGIN);
+    return parsed.protocol === expected.protocol && parsed.host === expected.host;
+  } catch {
+    return false;
+  }
+}
 /** The gateway's own reader caps the token at 256 bytes; this reads no more than that. */
 export const MAX_DASHBOARD_TOKEN_BYTES = 256;
 
@@ -94,8 +110,11 @@ export function isTrustedIpcSender(event, trustedWebContents) {
     || (Number.isSafeInteger(sender.id) && Number.isSafeInteger(trustedWebContents.id) && sender.id === trustedWebContents.id);
   if (!sameContents) return false;
   const url = typeof sender.getURL === 'function' ? sender.getURL() : '';
-  // An empty URL is the window before its first document commits. The identity is already ours.
-  if (typeof url === 'string' && url.length > 0 && url !== APP_ORIGIN && !url.startsWith(`${APP_ORIGIN}/`)) return false;
+  // Empty and `about:blank` are the window **before its first document commits**, which is when the
+  // preload reads `gateway:port` synchronously. The identity check above already proved the sender is this
+  // window's WebContents; a URL check cannot apply before there is a URL, and refusing here broke the
+  // desktop smoke run (the preload built `http://127.0.0.1:undefined`).
+  if (typeof url === 'string' && url.length > 0 && url !== 'about:blank' && url !== APP_ORIGIN && !url.startsWith(`${APP_ORIGIN}/`)) return false;
   return true;
 }
 

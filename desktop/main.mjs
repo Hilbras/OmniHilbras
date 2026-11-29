@@ -9,6 +9,7 @@ import {
   bindStreamAbortToOwnership,
   createGatewayClient,
   createStreamControllerRegistry,
+  isAppOrigin,
   isTrustedIpcSender,
   sendToTrustedIpc,
 } from './gateway-ipc.mjs';
@@ -573,8 +574,9 @@ const CSP = [
 
 async function serveApp(request) {
   const url = new URL(request.url);
-  // The protocol handler can be asked for any host; serve the app only on its own origin.
-  if (url.origin !== APP_ORIGIN) return new Response('Not found', { status: 404 });
+  // The protocol handler can be asked for any host; serve the app only on its own origin. A non-special
+  // scheme has no `origin` string (`new URL('app://x').origin` is `'null'`), so compare protocol and host.
+  if (!isAppOrigin(request.url)) return new Response('Not found', { status: 404 });
   let pathname;
   try {
     pathname = decodeURIComponent(url.pathname);
@@ -1020,9 +1022,7 @@ function createWindow() {
   });
   window.webContents.on('will-navigate', (event, url) => {
     // Compare the **origin**, not a string prefix: `app://omnihilbras.evil.com` starts with `app://omnihilbras`.
-    try {
-      if (new URL(url).origin === APP_ORIGIN) return;
-    } catch { /* not a URL; fall through to the deny */ }
+    if (isAppOrigin(url)) return;
     event.preventDefault();
     if (url.startsWith('https://') || url.startsWith('http://')) void shell.openExternal(url);
   });

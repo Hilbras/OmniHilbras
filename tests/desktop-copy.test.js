@@ -43,3 +43,13 @@ test('every copy surface uses the shared helper', () => {
     assert.doesNotMatch(code, /navigator\.clipboard/, `${file} still uses the browser-only clipboard`);
   }
 });
+
+test('the app-origin check compares protocol and host, because a custom scheme has no origin string', async () => {
+  const { isAppOrigin } = await import('../desktop/gateway-ipc.mjs');
+  // `new URL('app://omnihilbras/x').origin` is 'null'; comparing origin to APP_ORIGIN refused every app URL
+  // and the packaged window stayed blank (measured in the desktop smoke run).
+  assert.equal(isAppOrigin('app://omnihilbras/dashboard/'), true);
+  assert.equal(isAppOrigin('app://omnihilbras'), true);
+  assert.equal(isAppOrigin('app://omnihilbras.evil.example/x'), false);
+  assert.equal(isAppOrigin('javascript:alert(1)'), false);
+});
