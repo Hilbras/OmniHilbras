@@ -1,85 +1,161 @@
-<p align="center">
-  <img src="./brand/wordmark.svg" alt="OmniHilbras" width="360" />
-</p>
+<div align="center">
+  <img src="./brand/wordmark.svg" alt="OmniHilbras" width="380" />
 
-<p align="center">
-  <strong>One local endpoint for every model provider.</strong><br />
-  A local-first AI gateway, dashboard and desktop app with routing, failover, token accounting and measured token saving.
-</p>
+  <h3>One local endpoint for every model provider.</h3>
 
-<p align="center">
-  <a href="https://github.com/Hilbras/OmniHilbras/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/Hilbras/OmniHilbras" /></a>
-  <a href="https://github.com/Hilbras/OmniHilbras/actions/workflows/verify.yml"><img alt="CI" src="https://github.com/Hilbras/OmniHilbras/actions/workflows/verify.yml/badge.svg" /></a>
-  <a href="https://www.npmjs.com/package/@hilbras/omnihilbras"><img alt="npm" src="https://img.shields.io/npm/v/@hilbras/omnihilbras?label=cli" /></a>
-  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue" />
-  <img alt="TypeScript strict" src="https://img.shields.io/badge/TypeScript-strict-3178C6" />
-  <img alt="Node 24+" src="https://img.shields.io/badge/Node-24%2B-339933" />
-</p>
+  <p><strong>Route, fail over, cap spend and account for every token across the accounts you already own — without handing your credentials to a browser or a hosted service.</strong></p>
 
-<p align="center">
-  <a href="https://omnihilbras.hilbras.com/download">Download</a> ·
-  <a href="https://omnihilbras.hilbras.com/docs">Documentation</a> ·
-  <a href="https://omnihilbras.hilbras.com/changelog">Changelog</a> ·
-  <a href="./docs/SPEC-SDK.md">Gateway specification</a> ·
-  <a href="./CONTRIBUTING.md">Contributing</a>
-</p>
+  <p>
+    <a href="https://github.com/Hilbras/OmniHilbras/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/Hilbras/OmniHilbras?style=flat-square&amp;color=c9a227" /></a>
+    <a href="https://github.com/Hilbras/OmniHilbras/actions/workflows/verify.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Hilbras/OmniHilbras/verify.yml?branch=main&amp;style=flat-square&amp;label=verify" /></a>
+    <a href="https://www.npmjs.com/package/@hilbras/omnihilbras"><img alt="npm" src="https://img.shields.io/npm/v/@hilbras/omnihilbras?style=flat-square&amp;label=cli&amp;color=c9a227" /></a>
+    <a href="https://github.com/Hilbras/OmniHilbras/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Hilbras/OmniHilbras/total?style=flat-square&amp;color=c9a227" /></a>
+    <a href="https://github.com/Hilbras/OmniHilbras"><img alt="Stars" src="https://img.shields.io/github/stars/Hilbras/OmniHilbras?style=flat-square&amp;color=c9a227" /></a>
+    <img alt="Node 24+" src="https://img.shields.io/badge/Node-24%2B-339933?style=flat-square" />
+    <img alt="TypeScript strict" src="https://img.shields.io/badge/TypeScript-strict-3178C6?style=flat-square" />
+    <img alt="License MIT" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" />
+  </p>
 
-**Current version: 4.11.1**
+  <p>
+    <a href="https://omnihilbras.hilbras.com/download">Download</a> ·
+    <a href="https://omnihilbras.hilbras.com/docs">Website docs</a> ·
+    <a href="#quick-start">Quick start</a> ·
+    <a href="#why-omnihilbras">Why OmniHilbras</a> ·
+    <a href="#providers">Providers</a> ·
+    <a href="#how-a-request-is-routed">Routing</a> ·
+    <a href="#cli">CLI</a> ·
+    <a href="#security-and-privacy">Security</a> ·
+    <a href="#documentation">Docs</a>
+  </p>
+</div>
 
-OmniHilbras sits between your application and the model providers you already use. It gives every client one
-OpenAI-compatible endpoint, keeps credentials on your machine, and decides which saved connection serves each
-request. One repository ships the gateway, the React dashboard, the marketing site, the Electron desktop app,
-an Android companion shell and the `omnihilbras` command line.
+**Current version: 4.11.2**
 
----
+OmniHilbras sits between your application and the model providers you already use. It gives every client
+one OpenAI-compatible endpoint, keeps credentials on your machine, and decides which saved account serves
+each request. One repository ships the gateway, the React dashboard, the marketing site, the Electron desktop
+app, an Android companion shell and the `omnihilbras` command line.
+
+| **71** | **57** | **5** | **4** |
+| :---: | :---: | :---: | :---: |
+| provider cards | adapter packages | virtual-model strategies | surfaces |
+| <sub>one manifest table</sub> | <sub>`Kernel/SDK/`</sub> | <sub>priority → fusion</sub> | <sub>web · desktop · CLI · Android</sub> |
+
+<sub>Counts are from this tree: the cards come from `Kernel/SDK/_shared/src/provider-manifests.ts`; the packages are the provider directories under `Kernel/SDK/` (which also holds `_shared` and `tests`). Several cards share one adapter package.</sub>
+
+> **Latest:** [4.11.1](./docs/MIGRATION-4.11.1.md) — the desktop window on a custom scheme ·
+> [4.11.0](./docs/MIGRATION-4.11.0.md) — thinking reaches the client, plus the first audit fixes ·
+> [4.10](./docs/MIGRATION-4.10.md) — a usage surface you can read.
+
+## Find what you need
+
+| I want to… | Read |
+| --- | --- |
+| **Run it now** | [Quick start](#quick-start) · [Desktop app](#desktop-app) · [CLI](#cli) |
+| **Point a tool at it** | [Connect your tools](#connect-your-tools) · [Gateway routes](#gateway-routes) |
+| **Understand the routing** | [How a request is routed](#how-a-request-is-routed) · [Accounts](#accounts) · [Virtual models](#virtual-models) |
+| **Control cost** | [Usage, spend and reliability](#usage-spend-and-reliability) · [Token saver](#token-saver) · [API keys](#api-keys) |
+| **Connect a provider** | [Providers](#providers) · [Accounts](#accounts) |
+| **Review the security** | [Security and privacy](#security-and-privacy) · [`SECURITY.md`](./SECURITY.md) · [audit report](./docs/reports/security-audit-2026-11-29.md) |
+| **Work on the code** | [Architecture](#architecture) · [Development](#development) · [Documentation](#documentation) |
+
+## Why OmniHilbras
+
+**Your credentials stay yours.** Provider credentials live in an encrypted, owner-only vault. The dashboard
+token never reaches the renderer, and a repository guard asserts that browser storage holds display
+preferences and nothing else.
+
+**Accounts are the routing unit.** One provider may have several accounts, each with its own credential,
+model list, priority, concurrency and usage attribution. Selecting one is a preference, not a fence: an
+allowance refusal moves to a sibling that still has allowance, while a restriction or a dead credential is
+handled for what it is.
+
+**Failover explains itself.** A `401`, a `429`, a restriction, a malformed request and a `5xx` are five
+different answers. The gateway walks when a sibling can answer, stops when every account would repeat the
+same refusal, and records the ordered attempts either way.
+
+**Measured, or absent.** Tokens, cache reads and writes, latency, attempt order, request ids and error codes
+are recorded. A field nobody measured renders as `—`; it is never rounded to `0` and never replaced with a
+plausible-looking number.
+
+**Savings you can audit.** Compression, history trimming, output caps and cache anchoring are separate,
+reversible savers. A lossy rewrite stores its original and can be retrieved; a skipped saver says it was
+skipped.
+
+**One API, many shapes.** OpenAI chat, Anthropic Messages, OpenAI Responses, embeddings, images, audio,
+search, fetch, rerank and MCP go through one provider-neutral core. Provider wire formats stay in adapters.
+
+### What makes it different
+
+| A thin proxy | OmniHilbras |
+| --- | --- |
+| Forwards one key | Several accounts per provider, with priorities and per-model cool-downs |
+| Says "the provider failed" | Names the account, the cause and the ordered attempts |
+| Guesses usage | Records tokens, cache, latency and outcomes; shows `—` when it did not measure |
+| Compresses blindly | Separate, reversible savers with per-request telemetry |
+| One surface | Dashboard, desktop app, CLI and Android shell on the same gateway routes |
+
+## Use cases
+
+| If you… | Then… |
+| --- | --- |
+| **already pay for a subscription** | Connect that account; the gateway uses it first and walks to a sibling only when its allowance is gone. |
+| **have several free accounts** | Give each one a priority. A refusal cools that account for that model, not the whole provider. |
+| **run an agent that must not stop** | `auto`, the routing walk, retries and persistent cool-downs keep each turn on an account that can answer. |
+| **need to explain spend** | The usage page shows tokens, cache, price, latency and failures per account; an unmeasured value stays `—`. |
+| **do not want keys in every tool** | Point every client at one loopback endpoint and keep the credentials in the vault. |
 
 ## Quick start
 
+### 1. Run it
+
 ```bash
-# 1. Run it
-pnpm install && omnihilbras          # gateway on 127.0.0.1:20138, dashboard on :20137
+npm i -g @hilbras/omnihilbras
+omnihilbras
+```
 
-# 2. Add a provider (browser) — or from the CLI:
-omnihilbras providers                # what is already saved
-omnihilbras test zcode               # prove an account can actually serve
+Since `3.73.0` the package contains the server as well as the client, so a bare `omnihilbras` starts both
+halves. Versions before `3.0.0` under this name are a different program and are deprecated with that warning;
+see [`NPM-PUBLISH.md`](./NPM-PUBLISH.md).
 
-# 3. Point any OpenAI-compatible client at it
+Bare `omnihilbras` starts the gateway on `127.0.0.1:20138` and the dashboard on `127.0.0.1:20137`, then opens
+the dashboard. `--no-browser` keeps the terminal; `--background` (alias `--detach`, `-b`) leaves both running
+and returns; `omnihilbras ps`, `stop` and `restart` control exactly the processes this install started.
+
+From a checkout:
+
+```bash
+pnpm install
+pnpm dev            # dashboard + marketing site on :20137
+pnpm dev:gateway    # gateway on 127.0.0.1:20138
+```
+
+### 2. Add an account
+
+Open **Providers** and pick a card. The card states how that provider signs in — API key, OAuth, a pasted
+web session, a local runtime, or a custom OpenAI-compatible endpoint. The dashboard asks the gateway to prove
+the credential with a real request before it calls the account connected.
+
+```bash
+omnihilbras providers          # what is already saved
+omnihilbras test zcode         # probe one provider's accounts
+omnihilbras models             # the ids your accounts actually serve
+```
+
+### 3. Point a client at it
+
+```bash
 curl http://127.0.0.1:20138/v1/chat/completions \
+  -H "Authorization: Bearer $OMNIHILBRAS_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model":"auto","messages":[{"role":"user","content":"Hello"}]}'
 ```
 
-`model: "auto"` lets the gateway pick a saved connection. A concrete id (`zc/glm-5.3-flash`) routes to the
-account that lists it. Either way the decision is deterministic and recorded — see
-[How a request is routed](#how-a-request-is-routed).
-
-## Contents
-
-| | |
-| --- | --- |
-| **Using it** | [Features](#features) · [Install](#install) · [Providers](#providers) · [Accounts](#accounts) · [Virtual models](#virtual-models) · [Token saver](#token-saver) · [Dashboard](#dashboard) · [Desktop app](#desktop-app) · [Android companion](#android-companion) · [CLI](#cli) |
-| **Under the hood** | [Architecture](#architecture) · [How a request is routed](#how-a-request-is-routed) · [Gateway](#gateway) · [Configuration](#configuration) |
-| **Project** | [Security and privacy](#security-and-privacy) · [Current state](#current-state) · [Development](#development) · [Documentation](#documentation) · [License](#license) |
-
-## Features
-
-| | |
-| --- | --- |
-| **One API, many providers** | Any OpenAI-compatible client points at loopback. Provider wire formats stay inside their adapters; the gateway core is provider-neutral. |
-| **Local by default** | Binds `127.0.0.1`, refuses a non-loopback host unless you change the threat model deliberately. Credentials live in an encrypted vault, never in browser storage. |
-| **Accounts, not just providers** | Several accounts per provider, each with its own credential, models, priority, limits and usage attribution — and a routing walk that tries them in order. |
-| **Failover that names the cause** | A refusal about an *allowance* moves to the next account; a refusal about *you* (restriction, dead credential, malformed request) stops and says why. |
-| **Measured, not invented** | Usage records carry tokens, cache reads and writes, request ids and the ordered attempts. A value nobody measured is shown as unmeasured, never as zero. |
-| **Token saving you can audit** | Compression, history trimming, output caps and cache anchoring are separate, reversible savers with per-request telemetry. |
-| **Virtual models** | One public id (`oh/chat`) that routes across several accounts and providers, with a strategy you choose. |
-| **Everything is a surface** | Browser dashboard, desktop app, CLI verbs with `--json`. The CLI and the dashboard call the same routes, so they cannot hold two opinions. |
-| **Provider sockets are reused** | The gateway owns its connector: one keep-alive agent per protocol, a 90-second idle window, and the destination check's judged address dialled directly. Four provider requests 5.5 s apart opened four connections on global `fetch` and one here; `/metrics` reports the reuse count. |
-
-## Install
+Omit the `Authorization` header while key enforcement is off. `model: "auto"` lets the gateway choose a saved
+account; a concrete id (`zc/glm-5.3-flash`, `tkr/…`) routes to the account that lists it. Either way the
+decision is deterministic and recorded — see [How a request is routed](#how-a-request-is-routed).
 
 ### Desktop app
-
-Download from [the download page](https://omnihilbras.hilbras.com/download):
 
 | Platform | Package |
 | --- | --- |
@@ -87,7 +163,7 @@ Download from [the download page](https://omnihilbras.hilbras.com/download):
 | Linux x64 | `OmniHilbras-linux-amd64.AppImage` (self-updating) or `OmniHilbras-linux-amd64.deb` |
 | macOS | `OmniHilbras-macos.dmg` (built on macOS CI) |
 
-Stable direct links:
+Stable links:
 
 ```text
 https://github.com/Hilbras/OmniHilbras/releases/latest/download/OmniHilbras-Setup.exe
@@ -96,31 +172,12 @@ https://github.com/Hilbras/OmniHilbras/releases/latest/download/OmniHilbras-linu
 https://github.com/Hilbras/OmniHilbras/releases/latest/download/OmniHilbras-macos.dmg
 ```
 
-The Windows and macOS builds are **not code-signed yet**, so SmartScreen or Gatekeeper asks you to confirm
-the first launch, and an update asks before installing because the app cannot prove where it came from. The
-AppImage updates itself without administrator rights. The `.deb` downloads and opens the system installer,
-which asks for administrator permission:
+The Windows and macOS builds are **not code-signed yet**, so SmartScreen or Gatekeeper asks on first launch.
+The updater asks before downloading and asks again before installing, because it cannot prove where the
+artifact came from. The AppImage replaces itself without administrator rights; the `.deb` opens the system
+installer, which asks for administrator permission.
 
-```bash
-sudo apt install ./OmniHilbras-linux-amd64.deb
-```
-
-### The `omnihilbras` command
-
-```bash
-npm i -g @hilbras/omnihilbras
-```
-
-It installs the **client**: `status`, `providers`, `models`, `test`, `keys`, `routing`, `logs`, `setup`,
-`doctor`. Since `3.73.0` the package also contains the server: `npm pack` stages a bundled gateway,
-the built dashboard and its locales, so `omnihilbras` with no verb starts both halves and opens the
-dashboard. The desktop app remains another way to run it.
-
-> Versions before `3.0.0` under this name are a **different program** (the previous project, whose
-> `omnihilbras` started a server). They are deprecated with that warning. See
-> [`NPM-PUBLISH.md`](./NPM-PUBLISH.md) for what is published and what is not.
-
-### From source
+From source:
 
 | Requirement | Version |
 | --- | --- |
@@ -129,177 +186,99 @@ dashboard. The desktop app remains another way to run it.
 
 ```bash
 pnpm install
-pnpm dev            # marketing site + dashboard on :20137
-pnpm dev:gateway    # local gateway on 127.0.0.1:20138
-```
-
-Desktop app commands:
-
-```bash
 pnpm app:dev        # build the gateway and dashboard, then open Electron
 pnpm app:check      # build and drive the real binary through its smoke test
-pnpm app:pack       # build installers for the current platform
+pnpm app:pack       # installers for the current platform
 ```
 
-Installing, the first-run check and removing every version from a machine: [`docs/INSTALL.md`](./docs/INSTALL.md).
+Installing, first-run checks and removing every version: [`docs/INSTALL.md`](./docs/INSTALL.md).
 
-## Architecture
+## Connect your tools
 
-```text
-┌──────────────────────────────┐
-│  Desktop app (Electron)      │  window controls, tray, gateway lifecycle,
-│  desktop/                    │  logs, updates, encrypted backup
-└──────────────┬───────────────┘
-               │ app:// + narrow preload bridge
-┌──────────────▼───────────────┐
-│  Dashboard + marketing site  │  React Router under /dashboard
-│  src/                        │  static pages under /home and /site/
-└──────────────┬───────────────┘
-               │ HTTP / SSE, loopback
-┌──────────────▼───────────────┐
-│  Kernel/API                  │  routing, health, retries, usage, keys,
-│  gateway service             │  token-saver orchestration, OAuth routes
-└───────┬──────────────┬───────┘
-        │              │
-┌───────▼───────┐ ┌────▼──────────────────────────┐
-│ Kernel/       │ │ Kernel/SDK/<provider>/        │
-│ TokenSaver    │ │ one adapter package per provider│
-└───────────────┘ └───────────────────────────────┘
-```
+Most coding tools only need a base URL and a model id.
 
-The important boundary: **the gateway core does not speak provider wire formats.** A provider is an adapter
-plus a registration. Shared machinery — errors, URL safety, SSE parsing, the OpenAI-compatible base — lives
-once in `Kernel/SDK/_shared`, and each provider package keeps only its wire format and local types.
+| Client shape | Base URL | Model |
+| --- | --- | --- |
+| Any OpenAI-compatible SDK | `http://127.0.0.1:20138/v1` | `auto`, or an id from `omnihilbras models` |
+| OpenAI Responses API | `http://127.0.0.1:20138/v1` (`/v1/responses`) | same |
+| Anthropic Messages API | `http://127.0.0.1:20138` (`/v1/messages`) | an id your accounts serve, or an `oh/…` virtual model |
+| Cursor, Cline, OpenCode, ZCode, Continue | the OpenAI-compatible base above | same |
 
-### Repository map
+The dashboard's **CLI Tools** page builds the snippet from the gateway's own settings and key metadata, so a
+value shown there is one the gateway actually serves. A model id is always `prefix/model`, and
+`omnihilbras models` prints the prefixes your saved accounts contribute.
 
-| Path | Responsibility |
+## What is inside
+
+| | |
 | --- | --- |
-| `Kernel/API/` | Gateway: routes, routing, health, usage, vault, token-saver integration |
-| `Kernel/SDK/<provider>/` | Provider adapter and its local wire types, one package per provider |
-| `Kernel/SDK/_shared/` | Shared adapter machinery: errors, URL safety, SSE, transport primitives, canonical types |
-| `Kernel/TokenSaver/` | Standalone, reversible context compressor and saver telemetry |
-| `src/` | React dashboard and marketing pages |
-| `site/` | Static entry files for Home, Download, Docs and legal pages |
-| `desktop/` | Electron main process, preload bridge and supervisor |
-| `cli/` | The published `@hilbras/omnihilbras` client, and `bin/omnihilbras.js`'s verbs |
-| `android/` | Capacitor companion shell for the dashboard |
-| `docs/` | Specification, architecture notes, reports and tools |
-| `tests/` | Repository-wide guards: brand, security, documentation, release trail |
+| **Multi-account routing** | Several accounts per provider, ordered per provider strategy, with per-account and per-model cool-downs that persist across restarts. |
+| **Virtual models** | One `oh/…` id across accounts and providers, with `priority`, `round-robin`, `fastest`, `smart` or `fusion`. |
+| **Usage you can audit** | Requests, tokens, cache, cost, latency percentiles, failovers, unfinished turns and error codes — with `—` for anything unmeasured. |
+| **Spend controls** | Per-key budgets and quotas, RPM/TPM limits, route/model/provider allowlists, and a spend ledger that survives restarts. |
+| **Keys with boundaries** | Owner and viewer roles; restricted keys are no longer administrators, and management routes enforce their allowlist. |
+| **Guardrails** | Request rules, redaction and bounded regex evaluation, validated once on load rather than compiled per request. |
+| **Token saver** | RTK filters, generic compression, history trimming, output/thinking caps, cache anchoring, and optional Headroom/PXPIPE with fail-open semantics. |
+| **Protocol coverage** | Chat, Responses, Anthropic Messages, embeddings, images, speech, transcription, search, fetch, rerank, MCP, batches, webhooks and a response cache. |
+| **Tools, declared once** | `Kernel/Tools/src/caps.ts` decides per provider whether tools are served and whether a forced call can be honoured; a forced call to a provider that cannot force is a stated `501`, not a silently ignored argument. |
+| **Local-first security** | Loopback listener, encrypted vault, destination-checked provider URLs, redirect refusal, and no credential in browser storage. |
+| **Four surfaces, one truth** | Dashboard, desktop app, CLI and Android shell call the same gateway routes, so they cannot hold two opinions. |
+| **Built to be checked** | Repository guards for routes, cards, storage, secrets, publish state, release trail, UI performance and documentation claims. |
 
 ## How a request is routed
 
+```mermaid
+flowchart LR
+  C["Client<br/>OpenAI · Anthropic · Responses"] --> G["Gateway :20138<br/>keys · limits · usage"]
+  G --> V{"Virtual model<br/>or concrete id"}
+  V --> F["Eligible accounts<br/>enabled · credentialed · not cooling down"]
+  F --> W["Walk accounts in order"]
+  W --> A["Provider adapter"]
+  A --> P[(Provider API)]
+  W -. "refusal" .-> K["Per-account, per-model cooldown"]
+```
+
 The order is fixed, and each step can be read back from `GET /v1/routing`.
 
-1. **Virtual models first.** An enabled `oh/…` id expands into one route candidate per target; a disabled one
+1. **Virtual models first.** An enabled `oh/…` id expands into one route candidate per target. A disabled one
    has no candidates and does *not* fall back to a provider model with the same suffix.
 2. **Candidates are filtered, not guessed.** A connection must be enabled, have a credential, not be
    serving-time ejected, and not be cooling down for that model. Whatever is skipped is listed with a reason
    (`unhealthy`, `model-cooling-down`, `no-models`, …).
 3. **Ordering.** A named account (`x-omnihilbras-connection`) goes first **regardless of priority**; otherwise
-   connections sort by priority then name, with the provider's strategy (`priority`, `round-robin`,
-   `fastest`) applied on top.
-4. **The walk.** Accounts are tried one at a time. What a failure *means* decides the next step:
-
-   | The failure says | The response |
-   | --- | --- |
-   | The allowance is gone (`429`, `402`, `403`, `404`, `5xx`, or wording like `quota exceeded`, `insufficient_quota`, `exceed quota limit`) | **Next account** — a sibling has its own allowance |
-   | The account is *restricted* (`request illegal`, `unusual activity`, `账号存在异常行为`) | **Stop.** Asking the next account through the same fingerprint is how one restricted account becomes several |
-   | The credential is dead (`401`) | **Next account first** — a sibling has its own key and can answer — then stop and name that account when none is left. The dead credential is recorded against the account that owns it, so it stays visible |
-   | The request is wrong (`INVALID_REQUEST`, `NOT_SUPPORTED`) | **Stop** — every account refuses it identically |
-   | The account is busy (our own concurrency cap) | **Stop** with "at its concurrency limit" — nothing was sent |
-   | The provider is unwell (`5xx`) | **Next account** — a sibling may be on a healthier host; a timeout spends that connection's retry budget first |
-
-5. **Cool-downs are per account *and* model, and they persist.** A refusal stands down that account for that
+   connections sort by priority then name, with the provider's strategy (`priority`, `round-robin`, `fastest`)
+   applied on top.
+4. **The walk.** Accounts are tried one at a time. What a failure *means* decides the next step.
+5. **Cool-downs are per account and model, and they persist.** A refusal stands down that account for that
    model — it is still used for every other model — for a wait that grows (`60 s × 2^(level-1)`, capped at 30
-   minutes) and resets on a success. A provider that states its own reset time is believed instead. The state
-   lives in the vault, so a restart does not re-hammer the account that just refused.
+   minutes) and resets on a success. A provider that states its own reset time is believed instead.
 6. **The answer carries its own audit.** The attempt ledger names each account, whether it answered, and the
    error code if it did not; usage records keep the same information afterwards.
 
-## Gateway
-
-Listen address `127.0.0.1:20138` by default. A non-loopback host is refused unless deployment configuration
-explicitly changes the threat model.
-
-### Core routes
-
-| Route | Purpose |
+| The failure says | The response |
 | --- | --- |
-| `POST /v1/chat/completions` | Chat, streaming and tool calls through the selected provider |
-| `POST /v1/responses` | OpenAI Responses API shape |
-| `GET /v1/models` | Saved models of enabled, credentialed connections, plus enabled virtual models |
-| `POST /v1/messages/count_tokens` | Explicit bytes/4 estimate, marked as estimated |
-| `POST /v1/embeddings` | Embeddings where the provider supports them |
-| `GET /health` | Gateway and provider health, with the reason for each unavailable provider |
-| `GET /v1/routing` | Live routing state: failures, ejection, rate-limit waits, measured latency |
-| `GET /v1/connections` | Saved accounts and their credentials' kind |
-| `POST /v1/connections/:id/probe` | Validate one account with its own stored credential |
-| `GET /v1/keys` | Gateway API keys (metadata only; a secret is returned once, at creation) |
-| `GET /v1/usage` | Recorded usage, paged and filterable |
-| `GET /v1/token-saver/stats` | Per-saver savings, skips and cache figures |
-| `GET /v1/logs/stream` | Each finished request as a server-sent event — no prompt content, no credential |
-| `GET /v1/settings` | The configuration this process actually loaded |
-
-Management routes use the admin key when enforcement is on. The full contract — OAuth callbacks, backup
-import/export, error shapes, and every rejection — is [`docs/SPEC-SDK.md`](./docs/SPEC-SDK.md).
-
-### Quick request
-
-```bash
-curl http://127.0.0.1:20138/v1/chat/completions \
-  -H "Authorization: Bearer $OMNIHILBRAS_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "auto",
-    "messages": [{ "role": "user", "content": "Hello" }]
-  }'
-```
-
-## Providers
-
-Integrations live under `Kernel/SDK/`, one adapter package per provider. Five kinds of auth are supported:
-
-- **API key** — the credential is stored in the local encrypted vault.
-- **OAuth** — the gateway owns the sign-in session and saves the resulting credential; the desktop app opens
-  the provider page in your default browser.
-- **Web session** — a pasted cookie or token is verified against the provider before it is stored. Cards exist
-  for ChatGPT Web, Qwen Web, DeepSeek Web (and a V2 group), Token Harbor Web, Gemini Web, Duck.ai, Grok Web
-  and Perplexity Web. Grok and Perplexity forward real streams; DeepSeek and Duck.ai return one completed
-  chunk; the rest declare `streaming: false` and say so in the spec. DeepSeek Web and Duck.ai support
-  prompt-level DSML tool rounds; DeepSeek also supports images and bounded session reuse.
-- **Local runtime** — no credential at all. The connection is saved with `credential: "none"` rather than an
-  invented empty key, which is why the save path asks you to say so.
-- **Custom endpoint** — any OpenAI-compatible base URL, with optional model and chat paths.
-
-Cline and ClinePass are two cards with their own connection records, model lists and usage attribution. Both
-accept a Cline API key; sign-in uses Cline's WorkOS session, and a ClinePass OAuth account links to the Cline
-account explicitly rather than through a global alias. 100milionseek is a free OpenAI-compatible provider
-(`https://100milionseek.top/v1`) with one `deepseek-v4.1-flash-free` model and a daily token allowance.
-`glm-cn` is the mainland BigModel coding key on `open.bigmodel.cn`; it is a separate product, host and
-vault entry from the Z.ai `glm` key and the `zcode` Start Plan subscription. Its card claims no usage
-and Check cannot prove a pasted key from a public catalog.
-
-Provider cards in `src/data/providers.ts` are **catalog metadata**: they show `—` metrics and `No connections`
-until a real connection exists, and never invent a measurement. Provider-specific behaviour and standing
-warnings are in the [gateway specification](./docs/SPEC-SDK.md).
+| The allowance is gone (`429`, `402`, `403`, `404`, `5xx`, or wording like `quota exceeded`, `insufficient_quota`, `exceed quota limit`) | **Next account** — a sibling has its own allowance |
+| The account is *restricted* (`request illegal`, `unusual activity`, `账号存在异常行为`) | **Stop.** Asking the next account through the same fingerprint is how one restricted account becomes several |
+| The credential is dead (`401`) | **Next account first** — a sibling has its own key and can answer — then stop and name that account when none is left |
+| The request is wrong (`INVALID_REQUEST`, `NOT_SUPPORTED`) | **Stop** — every account refuses it identically |
+| The account is busy (our own concurrency cap) | **Stop** with "at its concurrency limit" — nothing was sent |
+| The provider is unwell (`5xx`) | **Next account** — a sibling may be on a healthier host; a timeout spends that connection's retry budget first |
 
 ## Accounts
 
 A saved connection **is** an account. One provider may have several, each with its own credential, model list,
-priority, limits and usage attribution — the multi-account model is the core of the routing above.
+priority, limits and usage attribution.
 
 - **Explicit selection.** `x-omnihilbras-connection: <id>` or the `connection` body field puts that account
-  first. It is a **preference, not a fence**: when it refuses for an allowance reason, its siblings are tried.
-  An unknown id is `INVALID_REQUEST`; a *disabled* named account is refused rather than quietly replaced.
+  first. It is a preference, not a fence: when it refuses for an allowance reason, its siblings are tried. An
+  unknown id is `INVALID_REQUEST`; a *disabled* named account is refused rather than quietly replaced.
 - **Independent limits.** `resilience.requestsPerMinute` and `resilience.maxConcurrentRequests` are keyed by
   account. A concurrency refusal is not a provider failure and does not cool the model for another account.
 - **Authentication isolation.** `AUTHENTICATION_FAILED` is terminal for that account; it is not retried on the
   next one, because a dead credential is a fact about one account.
 - **Network isolation is not claimed until enforced.** `proxyPool` is stored, but this build has no proxy
   transport: a connection naming a non-`none` pool is refused with `CONFIGURATION_ERROR` rather than sent
-  direct. That matters most for providers that flag several accounts on one address — a code-level answer
-  cannot make one machine look like several.
+  direct. That matters most for providers that flag several accounts on one address.
 
 ## Virtual models
 
@@ -324,12 +303,51 @@ provider accounts. Disabling the card stops the alias without deleting its targe
 | `smart` | Spend one extra billable router turn; use its choice only above the configured confidence, and reuse it per conversation when sticky |
 | `fusion` | Ask every enabled target in parallel (one billable turn each), then one billable judge turn synthesises anonymised `Source N` answers |
 
-`smart` needs a concrete `routerModel` id; a low-confidence or failed router call falls back to declared order. `fusion` needs a concrete `judgeModel` id, refuses to start with no enabled panel member, forwards a client abort to every outstanding member, and never invents an answer when all members fail. Both strategies are disclosed as extra costs on the Models page before saving.
+`smart` needs a concrete `routerModel` id; a low-confidence or failed router call falls back to declared
+order. `fusion` needs a concrete `judgeModel` id, refuses to start with no enabled panel member, forwards a
+client abort to every outstanding member, and never invents an answer when all members fail. Both strategies
+are disclosed as extra costs on the Models page before saving.
 
 Each target becomes an ordinary route candidate with an upstream model override, so health, credentials, rate
 limits, concurrency and the failure rules above apply unchanged. `GET /v1/models` lists enabled virtual models
 with `virtual: true`; the management routes are `GET/POST /v1/virtual-models` and
 `PUT/DELETE /v1/virtual-models/:id`.
+
+## API keys
+
+Keys are how a client proves who it is when enforcement is on. They are metadata until the moment one is
+minted: the secret is returned once, and never again.
+
+- **Roles.** `owner` keys can manage the gateway; `viewer` keys can read only the routes on the viewer set and
+  cannot spend.
+- **Boundaries.** `allowedRoutes`, `allowedModels` and `allowedProviders` are enforced in the management gate
+  and the routing layer, not only in the UI. `rpm`, `tpm`, `budget` and `quota` are per key.
+- **Owner keys are administrators.** By design, an owner key can mint another owner key, change its own
+  limits and export the vault. Per-key limits are **spend controls, not containment** — a stronger capability
+  model is a product decision, not a patch. See the [audit report](./docs/reports/security-audit-2026-11-29.md).
+
+## Usage, spend and reliability
+
+Every finished request becomes a record. The record carries the model and provider, the account that
+answered, the ordered attempts, the outcome, tokens, cache reads and writes, latency and a request id. It does
+**not** carry the prompt or the answer.
+
+`/dashboard/usage` turns those records into four views:
+
+- **Overview** — requests, tokens, cost and the measured/estimated split.
+- **Providers & models** — which account served what, with a drill-down into one model.
+- **Reliability** — success rate, median/P90/P99 latency, the slowest request, retries, unfinished turns and
+  the failure codes that caused them. A percentile is omitted when nothing was measured, never shown as `0`.
+- **Requests** — the paged record list, filterable by time, provider, model, connection, key, workspace and
+  outcome.
+
+A request with no published price is **"Not priced"**, not `$0.00`. A cache read is priced as cached input,
+and an estimated token count is labelled as estimated.
+
+**Two receipts.** Provider traffic reuses one keep-alive socket per protocol: four requests 5.5 s apart opened
+four connections on global `fetch` and one through the gateway's connector, and `/metrics` reports the reuse
+count. The inbound servers keep idle sockets for 65 s because a coding agent pools them and a 5 s close
+produced `write EPIPE` instead of an answer.
 
 ## Token saver
 
@@ -363,9 +381,8 @@ OMNIHILBRAS_PXPIPE_URL=http://127.0.0.1:8789       # optional, opt-in by URL
 ```
 
 Those variables live as long as the terminal that exported them. The same settings can be kept in
-`$XDG_CONFIG_HOME/omnihilbras/settings.json`, which every gateway entry reads at startup (bundled CLI,
-desktop app, or a bare `node dist/src/main.js`), and an explicit environment variable still wins over the
-file:
+`$XDG_CONFIG_HOME/omnihilbras/settings.json`, which every gateway entry reads at startup, and an explicit
+environment variable still wins over the file:
 
 ```json
 {
@@ -374,9 +391,62 @@ file:
 ```
 
 A malformed file is printed on stderr and ignored rather than preventing startup, and invalid values are
-named and dropped. This is the setting for a client that sends a very long conversation: the known case
-was a coding agent sending ~850,000 input tokens per turn, where the provider spent 12–56 s prefilling
-before the first token, while 8-token requests through the same gateway answered in under a second.
+named and dropped. This is the setting for a client that sends a very long conversation: the known case was a
+coding agent sending ~850,000 input tokens per turn, where the provider spent 12–56 s prefilling before the
+first token, while 8-token requests through the same gateway answered in under a second.
+
+## Providers
+
+Integrations live under `Kernel/SDK/`, one adapter package per provider. The catalog is one manifest table;
+the dashboard renders it and the gateway decides with it.
+
+| Kind | How it connects | Examples |
+| --- | --- | --- |
+| **API key** | The credential is stored in the local encrypted vault | OpenAI, Anthropic, Gemini, Mistral, Groq, xAI, DeepSeek, Qwen, NVIDIA, OpenRouter, Together, Fireworks, Cerebras, SambaNova, Nebius, SiliconFlow, TokenRouter, Token Harbor |
+| **OAuth / subscription** | The gateway owns the sign-in session and saves the resulting credential | Claude Code, Codex, Cline, ClinePass, Kimi Code, Kilo Code, MiniMax Code, Qoder, Kiro, OpenCode Go/Console/Zen, ZCode Start Plan |
+| **Web session** | A pasted cookie or token is verified against the provider before it is stored | ChatGPT, Qwen, DeepSeek (V1/V2), Gemini, Duck.ai, Grok, Perplexity, Token Harbor Web |
+| **Local / keyless** | No credential at all; the connection is saved with `credential: "none"` | Ollama |
+| **Custom endpoint** | Any OpenAI-compatible base URL, with optional model and chat paths | your own gateway, a LAN runtime, a compatible proxy |
+
+**Cline and ClinePass are separate cards, connections and credentials.** Both accept a Cline API key; a
+ClinePass OAuth account links to its Cline account explicitly rather than through a global alias. **`glm-cn`**
+is the mainland BigModel coding key on `open.bigmodel.cn`, separate from the Z.ai `glm` key and the ZCode
+Start Plan subscription.
+
+A web session is a page, not an API contract. The spec says which stream and tools each one supports; some
+return one completed chunk, some forward a real stream, and some declare `streaming: false` rather than
+pretending. The dashboard states which one you are looking at.
+
+Provider cards in `src/data/providers.ts` are **catalog metadata**: they show `—` metrics and `No connections`
+until a real connection exists, and never invent a measurement. Provider-specific behaviour and standing
+warnings are in the [gateway specification](./docs/SPEC-SDK.md).
+
+## Gateway routes
+
+| Route | Purpose |
+| --- | --- |
+| `POST /v1/chat/completions` | Chat, streaming and tool calls through the selected provider |
+| `POST /v1/messages` | Anthropic Messages shape |
+| `POST /v1/responses` | OpenAI Responses shape |
+| `GET /v1/models` | Saved models of enabled, credentialed connections, plus enabled virtual models |
+| `POST /v1/messages/count_tokens` | Explicit bytes/4 estimate, marked as estimated |
+| `POST /v1/embeddings` | Embeddings where the provider supports them |
+| `GET /health` | Gateway and provider health, with the reason for each unavailable provider |
+| `GET /v1/routing` | Live routing state: failures, ejection, rate-limit waits, measured latency |
+| `GET /v1/connections` | Saved accounts and their credentials' kind |
+| `POST /v1/connections/:id/probe` | Validate one account with its own stored credential |
+| `GET /v1/keys` | Gateway API keys (metadata only; a secret is returned once, at creation) |
+| `GET /v1/usage` | Recorded usage, paged and filterable |
+| `GET /v1/token-saver/stats` | Per-saver savings, skips and cache figures |
+| `GET /v1/logs/stream` | Each finished request as a server-sent event — no prompt content, no credential |
+| `GET /v1/settings` | The configuration this process actually loaded |
+
+This table is the core inference and management surface. The full list — images, audio, search, fetch, rerank,
+MCP, batches, webhooks, cache, OAuth callbacks and the rest — is in [`docs/SPEC-SDK.md`](./docs/SPEC-SDK.md)
+and served as data by `GET /v1/openapi`.
+
+Management routes use the admin key when enforcement is on. The full contract — OAuth callbacks, backup
+import/export, error shapes, and every rejection — is [`docs/SPEC-SDK.md`](./docs/SPEC-SDK.md).
 
 ## Dashboard
 
@@ -428,46 +498,22 @@ The desktop shell owns the local gateway so the app can start and stop it withou
   defaults (`8787`, `20137`, `20138`, `20128`) is migrated to `20198` on launch. If something else already holds
   `20198`, the supervisor takes a free port and the Servers page says which one — it refuses to kill a process
   it did not start. Both ports are overridable without rebuilding: set `OMNIHILBRAS_PORT` and
-  `OMNIHILBRAS_WEB_PORT` before launch, or change them in the app's settings (a web-port change restarts the
-  gateway so its trusted-origin list is refreshed).
+  `OMNIHILBRAS_WEB_PORT` before launch, or change them in the app's settings.
 - **Frameless on Windows/Linux**, with the dashboard header as the title bar and custom window controls.
   macOS keeps its traffic lights.
 - **Gateway lifecycle** — start, stop, restart, port changes, and a bounded restart policy: a crash is a
   restart, not a dead app, and five consecutive crashes stop trying.
-- **Logs** stream into the dashboard over the preload bridge.
-- **Release-feed updates** — the app checks the GitHub release feed on launch and every six hours, downloads
-  an installer, and can install and restart when that platform's feed supports it. Windows NSIS and the Linux
-  AppImage replace themselves; a `.deb` downloads and opens the system installer; macOS needs a zip in the
-  feed, so a dmg-only release offers the release page instead of a button that could only fail. An update that
-  cannot be proved asks first, because there is no signing key yet. Both decisions are now explicit: when a
-  newer release is found the app asks **Download now? / Not now**, and when the download finishes it asks
-  **Install and restart? / Not now**. Accepting starts the action; declining leaves the badge in place so the
-  same buttons can be used later, and does not skip the version. The unsigned warning is part of the install
-  question rather than a second native prompt, and the main process still refuses a silent unsigned install.
-- **The sidebar says when an update exists**, directly under the gateway badge: the new version, Download or
-  Install and restart depending on what this build can do, and a **skip this version** remembered for that
-  release only. The desktop reads the state its own main process keeps (it checks on launch and on a timer);
-  a browser, which has no updater, asks GitHub for the newest release and offers the release page and the
-  install command instead of a button that would do nothing. A check that fails says it failed — it never
-  renders "up to date".
-- **Every provider id owns its config and package.** `Kernel/Tools` keeps one registry row per catalog id, each id has
-  its own SDK package and gateway registration, and an OAuth route exists only where a real sign-in flow does.
-- **Tools follow one contract.** `Kernel/Tools` decides, per provider, whether `tools` are served and which
-  `tool_choice` values can be honoured; a forced call to a provider that cannot force is a stated `501 NOT_SUPPORTED`
-  rather than a request that quietly ignores it, returned `tool_calls` are validated and bounded-repaired, and a web
-  session that cannot use the tools you sent says so — `tools: false` in `/v1/models` and `gateway.tools` in the answer.
-  A separate, opt-in read-only layer (`OMNIHILBRAS_LOCAL_TOOLS=1` with `OMNIHILBRAS_LOCAL_TOOL_ROOTS`) lets any provider
-  read files inside approved directories through the gateway; there is no shell, write or network tool.
-- **Encrypted backup** import and export through the About/Settings surfaces. The file carries every store the
-  gateway keeps — connections with their credentials (API keys, OAuth sign-ins, keyless providers), provider
-  strategies and model aliases, the gateway's API keys, usage history, virtual models, skills, workspaces,
-  tunnels, proxy pools, provider nodes, the MITM policy, and the session files of the ChatGPT Web and Gemini Web
-  browser profiles. The master key and the dashboard token are deliberately excluded: credentials travel
-  decrypted inside the AES-256-GCM envelope and are re-wrapped under the destination's own master key, so no
-  backup carries the key that opens the machine it came from. Import replaces every section the file carries,
-  leaves a store the file does not mention untouched, validates the whole payload before writing anything, and
-  reports the sections it applied. Files from older releases, whose payload carried connections, strategies and
-  API keys only, still import.
+- **Release-feed updates** — the app checks the GitHub release feed on launch and every six hours, asks before
+  downloading and asks again before installing. Declining leaves the badge in place. Windows NSIS and the Linux
+  AppImage replace themselves; a `.deb` opens the system installer; macOS needs a zip in the feed, so a
+  dmg-only release offers the release page instead of a button that could only fail.
+- **Encrypted backup** import and export. The file carries every store the gateway keeps — connections with
+  their credentials, provider strategies and model aliases, the gateway's API keys, usage history, virtual
+  models, skills, workspaces, tunnels, proxy pools, provider nodes, the MITM policy, and the session files of
+  the ChatGPT Web and Gemini Web browser profiles. The master key and the dashboard token are deliberately
+  excluded: credentials travel decrypted inside the AES-256-GCM envelope and are re-wrapped under the
+  destination's own master key. Import validates the whole payload before writing anything and reports the
+  sections it applied.
 
 The renderer never holds the dashboard token and never calls `127.0.0.1` directly: requests, chat streams and
 logs cross a narrow preload bridge. The packaged dashboard is served from `app://omnihilbras` out of `dist/`
@@ -484,7 +530,9 @@ Android Keystore.
 - Build: `pnpm build:android` then `pnpm android:apk` →
   `android/app/build/outputs/apk/debug/app-debug.apk`.
 - Latest debug APK: `https://github.com/Hilbras/OmniHilbras/releases/latest/download/OmniHilbras-android-debug.apk`.
-- QR pairing, release signing and physical-device verification are still open — see [`android/README.md`](./android/README.md).
+
+QR pairing, release signing and physical-device verification are still open — see
+[`android/README.md`](./android/README.md).
 
 ## CLI
 
@@ -535,7 +583,7 @@ most people change:
 | `OMNIHILBRAS_MAX_OUTPUT_TOKENS` | none | Hard output cap |
 | `OMNIHILBRAS_THINKING_BUDGET` | none | Thinking-budget cap where supported |
 | `OMNIHILBRAS_HISTORY_TRIM_TOKENS` | none | Trim whole old turns above this estimate |
-| `OMNIHILBRAS_TOOL_SCHEMA_BYTES` | 256 KiB | Total tool-definition bytes per request; larger values forward more tools but cost input tokens on every turn |
+| `OMNIHILBRAS_TOOL_SCHEMA_BYTES` | 256 KiB | Total tool-definition bytes per request |
 | `OMNIHILBRAS_CACHE_ANCHOR` | off | Re-anchor provider cache breakpoints |
 | `OMNIHILBRAS_HEADROOM_URL` / `OMNIHILBRAS_PXPIPE_URL` | none | Optional external savers |
 | `OMNIHILBRAS_MAX_CONNECTIONS` | 250 | How many connections a vault holds |
@@ -548,6 +596,59 @@ over the file. See [Token saver](#token-saver) for the schema and why a long con
 
 Secrets are read from the environment or the encrypted vault. A credential must never be committed, pasted
 into an issue, or written to browser storage.
+
+## Architecture
+
+```mermaid
+flowchart TB
+  subgraph Clients
+    C1["OpenAI-compatible SDK"]
+    C2["Anthropic Messages client"]
+    C3["Cursor · Cline · Codex · ZCode"]
+  end
+  C1 --> G
+  C2 --> G
+  C3 --> G
+  G["Kernel/API — gateway<br/>routing · keys · limits · usage · vault"] --> T["Kernel/TokenSaver"]
+  G --> A1["Provider adapter"]
+  G --> A2["Provider adapter"]
+  G --> A3["Provider adapter"]
+  A1 --> P1[(Provider)]
+  A2 --> P2[(Provider)]
+  A3 --> P3[(Provider)]
+  D["Dashboard :20137"] --> G
+  E["Desktop app"] --> D
+  F["omnihilbras CLI"] --> G
+```
+
+The important boundary: **the gateway core does not speak provider wire formats.** A provider is an adapter
+plus a registration. Shared machinery — errors, URL safety, SSE parsing, the OpenAI-compatible base — lives
+once in `Kernel/SDK/_shared`, and each provider package keeps only its wire format and local types.
+
+| Path | Responsibility |
+| --- | --- |
+| `Kernel/API/` | Gateway: routes, routing, health, usage, vault, token-saver integration |
+| `Kernel/SDK/<provider>/` | Provider adapter and its local wire types, one package per provider |
+| `Kernel/SDK/_shared/` | Shared adapter machinery: errors, URL safety, SSE, transport primitives, canonical types |
+| `Kernel/TokenSaver/` | Standalone, reversible context compressor and saver telemetry |
+| `src/` | React dashboard and marketing pages |
+| `site/` | Static entry files for Home, Download, Docs and legal pages |
+| `desktop/` | Electron main process, preload bridge and supervisor |
+| `cli/` | The published `@hilbras/omnihilbras` client, and `bin/omnihilbras.js`'s verbs |
+| `android/` | Capacitor companion shell for the dashboard |
+| `docs/` | Specification, architecture notes, reports and tools |
+| `tests/` | Repository-wide guards: brand, security, documentation, release trail |
+
+### Tech stack
+
+| Layer | Built with |
+| --- | --- |
+| Gateway | Node.js, TypeScript strict, no web framework |
+| Dashboard | React, Vite, Tailwind CSS v4, React Router |
+| Desktop | Electron with a narrow preload bridge |
+| CLI | `node:` builtins only; zero runtime dependencies |
+| Storage | Atomic JSON stores by default; opt-in SQLite (`OMNIHILBRAS_STATE_BACKEND=sqlite`) |
+| Guards | `node:test`, plus Playwright for the visual keys and repository-specific assertions |
 
 ## Security and privacy
 
@@ -563,8 +664,14 @@ into an issue, or written to browser storage.
   fallback.
 - **Optional services fail open.** Headroom and PXPIPE time out and leave the request untouched; a skipped
   saver is reported as skipped, never as a saving.
+- **Provider egress is checked.** Remote image URLs, webhook destinations and search requests are resolved
+  against the public-address classifier, redirects are refused, and the SDK's copy of the classifier is held
+  to the same table by a parity test.
+- **The published CLI has a gate.** `prepublishOnly` refuses a dirty tracked tree, a version the tag does not
+  name, or a failing version check.
 
-The threat model, what was audited, and the limits that remain are in [`SECURITY.md`](./SECURITY.md).
+The threat model, what was audited, and the limits that remain are in [`SECURITY.md`](./SECURITY.md) and the
+[audit report](./docs/reports/security-audit-2026-11-29.md).
 
 ## Current state
 
@@ -575,8 +682,13 @@ are known not to:
   installing anything it cannot prove. Verifying properly needs signing keys, which do not exist yet.
 - **`proxyPool` has no transport.** A non-`none` pool is refused rather than ignored, so a provider that flags
   several accounts on one address cannot be fully answered from inside the app.
-- **The npm package ships a bundled server** since `3.73.0`; the desktop app is the alternative.
 - **The Android build is a debug shell** — no release signing, no physical-device verification yet.
+- **Workspaces scope keys and budgets, not connections.** A workspace-scoped key can still name another
+  workspace's connection, so a workspace is not a tenancy boundary yet. Owner keys remain administrators;
+  per-key route, model and spend limits are enforced, but full containment is a product decision recorded in
+  the [audit report](./docs/reports/security-audit-2026-11-29.md).
+- **One gateway owns one data directory.** Only the connection vault has an interprocess lock; running two
+  gateways on one state directory can split usage or resurrect a stale map.
 
 ## Development
 
@@ -598,13 +710,21 @@ pnpm benchmark:gateway --n 100   # local adapter only: gateway overhead floor
 
 ### Tests are guards, not decoration
 
-The suite is large, but the important part is what the guards assert: provider cards do not invent
-measurements, credentials never reach browser storage, every served gateway route has a spec line, every tag
-is on `main`, every rendered provider mark is committed, and an update feed missing `latest.yml` fails instead
-of looking healthy.
+The important part is what the guards assert: provider cards do not invent measurements, credentials never
+reach browser storage, every served gateway route has a spec line, every tag is on `main`, every rendered
+provider mark is committed, and an update feed missing `latest.yml` fails instead of looking healthy.
 
 A guard is not considered real until it has been **made to fail** on the thing it forbids. Several tests here
 record the mutation that first proved them blind; keep that habit when adding one.
+
+## Contributing
+
+- Read [`CONTRIBUTING.md`](./CONTRIBUTING.md) and [`AGENTS.md`](./AGENTS.md) first; they carry the boundaries
+  and the release checklist.
+- Run `pnpm verify`; it is the same command CI runs, in the order that fails fastest.
+- A new provider is more than an adapter: a manifest row, an adapter package, a capability row in
+  `Kernel/Tools/src/caps.ts` when it serves tools, a `docs/SPEC-SDK.md` line for a new route, and tests.
+- Never commit a credential. A credential that reached a commit has to be rotated, not deleted.
 
 ## Documentation
 
@@ -613,11 +733,9 @@ record the mutation that first proved them blind; keep that habit when adding on
 | [`docs/SPEC-SDK.md`](./docs/SPEC-SDK.md) | Gateway routes, provider contract, rejection shapes and success criteria |
 | [`docs/CLI.md`](./docs/CLI.md) | The `omnihilbras` verbs, their flags, the auth they use and the exit codes they return |
 | [`docs/INSTALL.md`](./docs/INSTALL.md) | Installing, the first-run check, and uninstalling every version on a machine |
-| [`docs/MIGRATION-4.0.md`](./docs/MIGRATION-4.0.md) | Upgrading to 4.0: automatic vault/key migration, opt-in state backend and identity features, and the known limits |
-| [`docs/MIGRATION-4.8.md`](./docs/MIGRATION-4.8.md) | Faster provider connections: the keep-alive pool, destination-address reuse, the new `/metrics` counters and the escape hatch |
-| [`docs/MIGRATION-4.9.md`](./docs/MIGRATION-4.9.md) | The persistent settings file and history trimming: schema, precedence, and the 850k-token prompt it exists for |
-| [`docs/MIGRATION-4.9.1.md`](./docs/MIGRATION-4.9.1.md) | Corrected provider checks: NVIDIA's multi-model probe, Codex's real catalog read, and ZCode's business-error message |
-| [`docs/MIGRATION-4.9.2.md`](./docs/MIGRATION-4.9.2.md) | Model-id routing: a vendor namespace that equals a provider id (NVIDIA's `nvidia/…`) is no longer stripped |
+| [`docs/MIGRATION-4.11.1.md`](./docs/MIGRATION-4.11.1.md) | The desktop `app://` origin fix, and why a custom scheme has no serialisable origin |
+| [`docs/MIGRATION-4.11.0.md`](./docs/MIGRATION-4.11.0.md) | Thinking reaches the client, and the first round of security-audit fixes |
+| [`docs/MIGRATION-4.10.md`](./docs/MIGRATION-4.10.md) | The rebuilt usage surface: reliability, filters and the honesty rules |
 | [`NPM-PUBLISH.md`](./NPM-PUBLISH.md) | What is published, how, and how to confirm it actually landed |
 | [`docs/architecture/README.md`](./docs/architecture/README.md) | Measured architecture, layer boundaries and provider-specific surface |
 | [`docs/architecture/embeddings-plan.md`](./docs/architecture/embeddings-plan.md) | Embeddings design and dispatch rules |
@@ -626,6 +744,44 @@ record the mutation that first proved them blind; keep that habit when adding on
 | [`CONTRIBUTING.md`](./CONTRIBUTING.md) | The rules a change must satisfy |
 | [`SECURITY.md`](./SECURITY.md) | Reporting, threat model and known limits |
 | [`AGENTS.md`](./AGENTS.md) | Working agreement, release checklist and repository boundaries |
+
+## FAQ
+
+**Is this another free-tier aggregator?**
+No. It routes the accounts you already have — paid subscriptions included — and it does not create accounts
+or proxy around a provider's terms. Free tiers and web sessions are supported because they are real
+credentials, not because the product depends on them.
+
+**Do I need a key for every provider?**
+No. Ollama and a custom endpoint can be saved without one, and some providers accept a web session. A card
+that needs an API key says so, and a card with no collector is shown as unavailable rather than given a fake
+success state.
+
+**Where do my API keys go?**
+Into the local encrypted vault. The gateway decrypts them in memory to make the provider request; the
+dashboard never receives them, and browser storage is asserted to contain only display preferences.
+
+**Does it store my prompts?**
+Not in usage, logs or the request feed. The token saver is the one place an original is stored, and only when
+a lossy rewrite happened and the saver is reversible; it is retrievable by id and stays on your machine.
+
+**Why is a number shown as `—`?**
+Because nobody measured it. Latency, cost and tokens are not estimated to fill a column; a missing price is
+"Not priced", and an estimated token count says it is estimated.
+
+**Can I run it on a server?**
+It binds loopback by default and refuses a non-loopback host unless the deployment explicitly changes the
+threat model. Read [`SECURITY.md`](./SECURITY.md) before exposing it; the shipped proxy and key model assume a
+single operator.
+
+**How is it different from 9Router or OmniRoute?**
+They optimise for provider breadth and free-tier stacking. OmniHilbras optimises for a local-first gateway
+with first-class accounts, measured usage and spend, a reversible token saver, and one source of truth across
+a dashboard, desktop app, CLI and Android shell. The overlap is real; the trade-offs are different.
+
+## Star history
+
+[![Star History Chart](https://api.star-history.com/svg?repos=Hilbras/OmniHilbras&type=Date)](https://star-history.com/#Hilbras/OmniHilbras&Date)
 
 ## License
 
