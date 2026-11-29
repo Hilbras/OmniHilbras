@@ -113,3 +113,19 @@ test('two callers do not share one ceiling', async (t) => {
   assert.equal(mineAgain.status, 429);
   assert.equal(theirs.status, 200, 'a different key has its own window');
 });
+
+test('a whitespace or casing variant of one key does not get a fresh bucket', async (t) => {
+  // Measured bypass: the limiter hashed the raw Authorization string while authentication canonicalised it,
+  // so one valid key could present `Bearer KEY`, `bearer KEY` and `Bearer   KEY` and never reach the ceiling.
+  const gw = await gateway({ requestsPerMinute: 1 });
+  t.after(() => gw.close());
+  const body = JSON.stringify({ model: 'model-a', messages: [{ role: 'user', content: 'hi' }] });
+  const first = await gw.call('/v1/chat/completions', { method: 'POST', body });
+  assert.equal(first.status, 200, 'the first request is allowed');
+  const second = await gw.call('/v1/chat/completions', {
+    method: 'POST',
+    body,
+    headers: { authorization: `bearer    ${gw.key}` },
+  });
+  assert.equal(second.status, 429, 'a whitespace variant was counted as a different caller');
+});

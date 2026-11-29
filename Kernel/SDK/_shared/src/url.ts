@@ -82,85 +82,90 @@ export function isPrivateHostname(hostname: string) {
   // the cloud metadata endpoint is reachable as `https://[::ffff:169.254.169.254]/` while the plain form
   // is correctly refused — verified against a live listener, which received the connection. Unwrap the
   // embedded IPv4 first and judge it by the same rules as a bare IPv4 literal.
-  const embedded = embeddedIpv4InIpv6(normalized);
-  if (embedded) return isPrivateHostname(embedded);
-  // The unspecified address `::` is the IPv6 counterpart of `0.0.0.0`, and `0.0.0.0` is treated as private
-  // above. `::` did not match any of the prefixes below and was allowed.
-  if (isUnspecifiedIpv6(normalized)) return true;
   if (isStrictIpv4(normalized)) {
     const parts = normalized.split('.').map(Number);
     const first = parts[0] ?? -1;
     const second = parts[1] ?? -1;
-    return first === 0 || first === 10 || first === 127 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168) || (first === 169 && second === 254) || (first === 100 && second >= 64 && second <= 127);
+    return first === 0
+      || first === 10
+      || first === 127
+      || (first === 172 && second >= 16 && second <= 31)
+      || (first === 192 && second === 168)
+      || (first === 192 && second === 0 && (parts[2] ?? 0) === 0)
+      || (first === 169 && second === 254)
+      || (first === 100 && second >= 64 && second <= 127)
+      || (first === 198 && (second === 18 || second === 19))
+      || first >= 224;
   }
   if (!normalized.includes(':')) return false;
-  return normalized === '::1' || normalized.startsWith('fc') || normalized.startsWith('fd') || normalized.startsWith('fe8') || normalized.startsWith('fe9') || normalized.startsWith('fea') || normalized.startsWith('feb');
+  return isNonPublicIpv6(normalized);
 }
-
 /**
- * The IPv4 literal embedded in an IPv6 address, or `undefined` if there is not a parsable one.
+ * IPv6 special-purpose ranges a destination must never reach, judged on the **parsed** address.
  *
- * ## Why the hex form is the one that matters
- *
- * `new URL('https://[::ffff:169.254.169.254]/').hostname` is `[::ffff:a9fe:a9fe]` — the WHATWG parser
- * normalizes the dotted quad to hex **before** this function ever sees it. So a match on a trailing dotted
- * quad would be dead code, and the fully written-out spelling is not an edge case: it is the only form that
- * arrives. (Both of the first two test cases below produce the same normalised hostname, which is what
- * exposed it.)
- *
- * IPv4-mapped and IPv4-compatible addresses have groups 6 and 7 as the 32-bit address, so the value is
- * expanded to eight 16-bit groups and those two are read as bytes. A pattern match on a `a9fe:a9fe` suffix
- * would have been simpler and would not have worked.
+ * Prefix matching on the textual form is what made the first version miss them: it knew `fc`/`fd` and
+ * `fe8`–`feb` and nothing else, so a NAT64-synthesised answer (`64:ff9b::a9fe:a9fe`), 6to4 (`2002:a9fe:a9fe::`),
+ * site-local (`fec0::1`) and multicast (`ff02::1`) all read as public. On a DNS64 network a private A record
+ * becomes exactly the first form, with a valid certificate for the internal name when dialled over HTTPS.
  */
-function embeddedIpv4InIpv6(value: string) {
+function ipv6Groups(value: string): number[] | undefined {
   if (!value.includes(':')) return undefined;
-  const withoutZone = value.split('%')[0] ?? '';
-  // Expand `::` to the right number of zero groups, so the last two are always groups 6 and 7.
-  const [head = '', tail = ''] = withoutZone.split('::');
-  const headGroups = head ? head.split(':').filter(Boolean) : [];
-  const tailGroups = tail ? tail.split(':').filter(Boolean) : [];
-  const written = headGroups.length + tailGroups.length;
-  if (written > 8) return undefined;
-  const missing = 8 - written;
-  const groups = withoutZone.includes('::') ? [...headGroups, ...Array(missing).fill('0'), ...tailGroups] : headGroups;
+  const address = value.split('%')[0] ?? '';
+  const halves = address.split('::');
+  if (halves.length > 2) return undefined;
+  // A dotted quad is two 16-bit groups written as four decimals. Expand it here so `::ffff:8.8.8.8` and
+  // `::ffff:808:808` are the same eight groups; `parseInt` on the dotted form stops at the first dot.
+  const expand = (text: string | undefined): string[] | undefined => {
+    if (!text) return [];
+    const out: string[] = [];
+    for (const part of text.split(':')) {
+      if (!part.includes('.')) { out.push(part); continue; }
+      const quad: number[] = part.split('.').map((value) => Number(value));
+      if (quad.length !== 4 || quad.some((value) => !Number.isInteger(value) || value < 0 || value > 255)) return undefined;
+      out.push((((quad[0] ?? 0) << 8) | (quad[1] ?? 0)).toString(16), (((quad[2] ?? 0) << 8) | (quad[3] ?? 0)).toString(16));
+    }
+    return out;
+  };
+  const head = expand(halves[0]);
+  const tail = halves.length === 2 ? expand(halves[1]) : [];
+  if (!head || !tail || head.length + tail.length > 8) return undefined;
+  const groups = [...head, ...Array(halves.length === 2 ? 8 - head.length - tail.length : 0).fill('0'), ...tail];
   if (groups.length !== 8) return undefined;
   const numbers = groups.map((group) => Number.parseInt(group, 16));
-  if (numbers.some((n) => !Number.isInteger(n) || n < 0 || n > 0xffff)) return undefined;
-  // Groups 6 and 7 are the embedded 32-bit address; group 5 is the `ffff` of an IPv4-mapped address.
-  const high = numbers[6] ?? 0;
-  const low = numbers[7] ?? 0;
-  const marker = numbers[5] ?? 0;
-  // IPv4-mapped is `::ffff:a.b.c.d`, so group 5 is 0xffff. IPv4-compatible is `::a.b.c.d`, which is all
-  // zeros in groups 0–5 — a deprecated form, but `::0.0.0.1`-style input still normalises to it and must
-  // not be read as a routable IPv6 address.
-  //
-  // Reading the `ffff` out of group 6 instead of group 5 is what made the first version of this return
-  // undefined for the exact input it existed to catch: `a9fe` is not `ffff`. The guard then fell through to
-  // the prefix checks, none of which matched, and the metadata endpoint stayed reachable. The
-  // `fe80::1` case is the same class of trap from the other side — it also ends in 0x0001, and treating it
-  // as `0.0.0.1` gives the right verdict for the wrong reason.
-  const isMapped = marker === 0xffff;
-  const isCompatible = numbers.slice(0, 6).every((n) => n === 0);
-  if (!isMapped && !isCompatible) return undefined;
-  return [high >> 8, high & 0xff, low >> 8, low & 0xff].join('.');
+  return numbers.some((n) => !Number.isInteger(n) || n < 0 || n > 0xffff) ? undefined : numbers;
 }
 
-/**
- * `::`, and its expanded spelling `0:0:0:0:0:0:0:0` — the IPv6 counterpart of `0.0.0.0`.
- *
- * Requires at least one `::` or a colon, so a bare host name is never treated as an address, and expands
- * before testing so a shortened form like `0::` is caught too. It runs *after* the embedded-IPv4 unwrap
- * because `::` also satisfies "all groups zero", and reporting it as `0.0.0.0` is a true answer reached by
- * a route that would be wrong for any other all-zero-looking address.
- */
-function isUnspecifiedIpv6(value: string) {
-  if (!value.includes(':')) return false;
-  const [head = '', tail = ''] = value.split('::');
-  const headGroups = head ? head.split(':').filter(Boolean) : [];
-  const tailGroups = tail ? tail.split(':').filter(Boolean) : [];
-  if (headGroups.length + tailGroups.length > 8) return false;
-  return [...headGroups, ...tailGroups].every((group) => Number.parseInt(group, 16) === 0);
+function isNonPublicIpv6(value: string): boolean {
+  const groups = ipv6Groups(value);
+  if (!groups) return false;
+  const [first = 0, second = 0, third = 0] = groups;
+  const embedded = (high: number, low: number) => isPrivateHostname([high >> 8, high & 0xff, low >> 8, low & 0xff].join('.'));
+  // `::` and the loopback `::1`.
+  if (groups.every((group) => group === 0)) return true;
+  if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) return true;
+  if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 unique-local
+  if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((first & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local (deprecated)
+  if ((first & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  if (first === 0x2001 && second === 0x0db8) return true; // 2001:db8::/32 documentation
+  if (first === 0x0064 && second === 0xff9b) {
+    // 64:ff9b:1::/48 is local-use NAT64; 64:ff9b::/96 embeds the IPv4 address in the last 32 bits.
+    if (third === 0x0001) return true;
+    if (groups.slice(2, 6).every((group) => group === 0)) return embedded(groups[6] ?? 0, groups[7] ?? 0);
+    return true;
+  }
+  if (first === 0x2002) return embedded(second, third); // 6to4 embeds IPv4 in groups 1–2
+  // IPv4-mapped `::ffff:a.b.c.d`: groups 0–4 are zero, group 5 is the marker, the address is in 6–7.
+  if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff) {
+    return embedded(groups[6] ?? 0, groups[7] ?? 0);
+  }
+  // IPv4-translated `::ffff:0:a.b.c.d` (RFC 2765): the marker sits in group 4 and group 5 is zero.
+  if (groups.slice(0, 4).every((group) => group === 0) && groups[4] === 0xffff && groups[5] === 0) {
+    return embedded(groups[6] ?? 0, groups[7] ?? 0);
+  }
+  return false;
 }
+
 
 export function isLoopbackHostname(hostname: string) {
   const normalized = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');

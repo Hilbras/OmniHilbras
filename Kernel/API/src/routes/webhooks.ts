@@ -37,7 +37,9 @@ export async function handleWebhooksRoute(ctx: RouteContext): Promise<boolean> {
     const events = body.events === undefined ? undefined : body.events;
     if (events !== undefined && (!Array.isArray(events) || !events.every(isWebhookEvent))) throw invalidRequest('events must be known webhook event names.');
     try {
-      const hook = await store.save({ url: body.url, ...(events === undefined ? {} : { events }), ...(body.allowLocal === true ? { allowLocal: true } : {}) });
+      // `allowLocal` is the **operator's** setting (OMNIHILBRAS_WEBHOOK_ALLOW_LOCAL), never a field a caller
+      // can send: a request-controlled override of an SSRF guard is not an override, it is a hole.
+      const hook = await store.save({ url: body.url, ...(events === undefined ? {} : { events }) });
       sendJson(response, 201, { webhook: project(hook, true) }, origin);
     } catch (error) {
       throw invalidRequest(error instanceof Error ? error.message : 'The webhook could not be saved.');

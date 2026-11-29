@@ -50,3 +50,21 @@ test('a hook is not sent an event it did not subscribe to', async (t) => {
   await dispatcher.deliver('test', {});
   assert.equal(called, 0);
 });
+
+test('a hook whose hostname resolves to a private address is dropped, not delivered', async (t) => {
+  // The textual check cannot see a public name that answers 10.x; delivery now asks the same judgement
+  // `/v1/fetch` uses before it writes a byte.
+  const directory = await mkdtemp(join(tmpdir(), 'omni-hook-dns-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = new LocalWebhookStore({ directory });
+  const dispatch = new WebhookDispatcher({
+    store,
+    attempts: 1,
+    resolveDestination: async () => { throw new Error('The host intranet.example resolves to a private address.'); },
+    fetchImpl: async () => { throw new Error('delivery must not be attempted'); },
+  });
+  const hook = await store.save({ url: 'https://intranet.example/hook', events: ['test'] });
+  const [result] = await dispatch.deliver('test', { ok: true });
+  assert.equal(result.status, 'dropped');
+  assert.match(String(result.detail), /private address/);
+});

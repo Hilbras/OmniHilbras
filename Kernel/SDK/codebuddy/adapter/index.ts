@@ -1,4 +1,5 @@
 import { ProviderError } from '@omnihilbras/sdk-shared/errors';
+import { reasoningFrom } from '@omnihilbras/sdk-shared/openai-compatible';
 import { boundedMap } from '@omnihilbras/sdk-shared/bounded-map';
 import { parseSseJson, parseSseStream } from '@omnihilbras/sdk-shared/streaming';
 import { FetchHttpTransport, type HttpTransport } from '@omnihilbras/sdk-shared/transport';
@@ -255,8 +256,8 @@ type OpenAIChatResponse = {
   model?: string;
   created?: number;
   choices?: Array<{
-    message?: { role?: string; content?: string | null };
-    delta?: { role?: string; content?: string | null; tool_calls?: Array<{ index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }> };
+    message?: { role?: string; content?: string | null; reasoning_content?: string; reasoning?: string };
+    delta?: { role?: string; content?: string | null; reasoning_content?: string; reasoning?: string; tool_calls?: Array<{ index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }> };
     finish_reason?: string | null;
   }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; prompt_tokens_details?: { cached_tokens?: number }; completion_tokens_details?: { reasoning_tokens?: number } };
@@ -415,6 +416,7 @@ class CodeBuddyAdapter implements ProviderAdapter {
     let id = `chat-${request.model}`;
     let model = request.model;
     let content = '';
+    let reasoningText = '';
     let finishReason: FinishReason = 'stop';
     let usage: TokenUsage | undefined;
     // A call's id, name and arguments arrive in separate deltas. Aggregating only content used to drop every
@@ -425,6 +427,7 @@ class CodeBuddyAdapter implements ProviderAdapter {
       id = chunk.id || id;
       model = chunk.model || model;
       if (chunk.delta.content) content += chunk.delta.content;
+      if (chunk.delta.reasoning) reasoningText += chunk.delta.reasoning;
       for (const delta of chunk.delta.toolCalls ?? []) {
         const call = calls.get(delta.index) ?? { id: '', type: 'function' as const, function: { name: '', arguments: '' } };
         if (delta.id) call.id = delta.id;
@@ -442,7 +445,7 @@ class CodeBuddyAdapter implements ProviderAdapter {
       providerId: this.id,
       model,
       createdAt: new Date().toISOString(),
-      message: { role: 'assistant', content, ...(toolCalls.length ? { toolCalls } : {}) },
+      message: { role: 'assistant', content, ...(reasoningText ? { reasoning: reasoningText } : {}), ...(toolCalls.length ? { toolCalls } : {}) },
       ...(toolCalls.length && finishReason === 'stop' ? { finishReason: 'tool_calls' as const } : { finishReason }),
       ...(usage ? { usage } : {}),
     };
@@ -470,12 +473,15 @@ class CodeBuddyAdapter implements ProviderAdapter {
       }
       const choice = payload.choices?.[0];
       const delta = choice?.delta;
+      // CodeBuddy requests `reasoning_summary: auto`, so a thinking model does reason here.
+      const reasoning = reasoningFrom(delta);
       yield {
         id: payload.id ?? `stream-${request.model}`,
         providerId: this.id,
         model: payload.model ?? request.model,
         delta: {
           ...(delta?.role ? { role: normalizeRole(delta.role) } : {}),
+          ...(reasoning ? { reasoning } : {}),
           ...(delta?.content ? { content: delta.content } : {}),
           ...(delta?.tool_calls?.length ? { toolCalls: delta.tool_calls.map(normalizeToolCallDelta) } : {}),
         },

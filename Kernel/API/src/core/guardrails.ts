@@ -53,6 +53,11 @@ export type GuardrailDecision = {
 
 export const emptyGuardrailPolicy: GuardrailPolicy = { enabled: false, rules: [] };
 
+/** A rule's pattern and the text it is run against are both bounded; see the two uses. */
+const maxRuleTextChars = 512;
+const maxRegexSubjectChars = 8 * 1024;
+const maxGuardrailRules = 200;
+
 const redactionPatterns: Record<RedactionKind, RegExp> = {
   email: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,
   phone: /\+?\d[\d ().-]{7,}\d/g,
@@ -122,7 +127,9 @@ export function evaluateRequest(
     if (!applies(rule, input.keyId)) continue;
     if (rule.action === 'block' || rule.action === 'flag') {
       if ((rule.target ?? 'request') !== 'request') continue;
-      const matched = rule.regex ? new RegExp(rule.text, 'i').test(text) : text.toLowerCase().includes(rule.text.toLowerCase());
+      // A bounded prefix: a pattern that backtracks catastrophically gets 8 KiB to do it in, not a 32 MiB
+    // request body. The rule was validated when the policy was saved, so the compile cannot throw here.
+    const matched = rule.regex ? new RegExp(rule.text, 'i').test(text.slice(0, maxRegexSubjectChars)) : text.toLowerCase().includes(rule.text.toLowerCase());
       if (matched) findings.push({ ruleId: rule.id, action: rule.action, target: 'request', detail: rule.regex ? 'pattern matched' : `contains "${rule.text}"` });
     } else if (rule.action === 'redact') {
       if ((rule.target ?? 'request') !== 'request') continue;
@@ -184,10 +191,18 @@ export function parseGuardrailPolicy(value: unknown): GuardrailPolicy {
       const rule = item as Record<string, unknown>;
       if (typeof rule.id !== 'string' || typeof rule.action !== 'string') continue;
       if (rule.action === 'block' || rule.action === 'flag') {
-        if (typeof rule.text !== 'string') continue;
-        rules.push({ id: rule.id, action: rule.action, ...(rule.target === 'response' ? { target: 'response' } : {}), text: rule.text, ...(rule.regex === true ? { regex: true } : {}), ...(Array.isArray(rule.keys) ? { keys: rule.keys.filter((key): key is string => typeof key === 'string') } : {}) });
+        if (typeof rule.text !== 'string' || rule.text.length > maxRuleTextChars) continue;
+        const regex = rule.regex === true;
+        // A saved pattern that does not compile used to make every inference request throw while the policy
+        // was active. Validate once, here, and drop the rule rather than the gateway's ability to answer.
+        if (regex) {
+          try { new RegExp(rule.text, 'i'); } catch { continue; }
+        }
+        rules.push({ id: rule.id, action: rule.action, ...(rule.target === 'response' ? { target: 'response' } : {}), text: rule.text, ...(regex ? { regex: true } : {}), ...(Array.isArray(rule.keys) ? { keys: rule.keys.filter((key): key is string => typeof key === 'string') } : {}) });
       } else if (rule.action === 'redact') {
-        const patterns = Array.isArray(rule.patterns) ? rule.patterns.filter((kind): kind is RedactionKind => typeof kind === 'string' && kind in redactionPatterns) : [];
+        // `in` also finds inherited members (`toString`, `__proto__`); `Object.hasOwn` accepts only the kinds
+        // this gateway defines, so a policy naming `toString` is dropped rather than redacting `[object Object]`.
+        const patterns = Array.isArray(rule.patterns) ? rule.patterns.filter((kind): kind is RedactionKind => typeof kind === 'string' && Object.hasOwn(redactionPatterns, kind)) : [];
         if (patterns.length === 0) continue;
         rules.push({ id: rule.id, action: 'redact', ...(rule.target === 'response' ? { target: 'response' } : {}), patterns, ...(rule.outbound === true ? { outbound: true } : {}) });
       } else if (rule.action === 'limit') {
@@ -206,7 +221,7 @@ export function parseGuardrailPolicy(value: unknown): GuardrailPolicy {
       }
     }
   }
-  return { enabled: record.enabled === true, ...(record.dryRun === true ? { dryRun: true } : {}), rules };
+  return { enabled: record.enabled === true, ...(record.dryRun === true ? { dryRun: true } : {}), rules: rules.slice(0, maxGuardrailRules) };
 }
 
 /** The policy store, over the same state seam every other document uses. */

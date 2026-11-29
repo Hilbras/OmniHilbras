@@ -4454,7 +4454,42 @@ export class GatewayService {
    * wiring — every effect the loop performs is one of this service's own methods, passed in rather
    * than reached for, which is what lets the loop be tested without a gateway.
    */
+  /**
+   * Resolve every remote image before any adapter fetches it.
+   *
+   * The route validates the URL's **text**; an adapter that loads the image itself (deepseek-web) then does
+   * its own GET with plain `fetch`. A public-looking hostname that answers with a private address — a
+   * split-horizon internal name, a DNS64-synthesised record — therefore reached the internal service with a
+   * real TLS handshake, and the response was uploaded to the provider. The judgement here is the same one
+   * `/v1/fetch` and provider endpoints use, and it runs once per distinct hostname (the verdict is cached).
+   */
+  private async assertPublicImageUrls(messages: readonly ChatMessage[], signal?: AbortSignal): Promise<void> {
+    const checked = new Set<string>();
+    for (const message of messages) {
+      if (!Array.isArray(message.content)) continue;
+      for (const part of message.content) {
+        if (part.type !== 'image_url') continue;
+        let url: URL;
+        try { url = new URL(part.image_url.url); } catch { continue; }
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') continue;
+        const hostname = url.hostname.replace(/^\[|\]$/g, '');
+        if (checked.has(hostname)) continue;
+        checked.add(hostname);
+        try {
+          await assertPublicDestination(hostname, signal);
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          throw new ProviderError('INVALID_REQUEST', 'An image URL resolves to a private address.', {
+            retryable: false,
+            publicMessage: 'An image URL resolves to a private address.',
+          });
+        }
+      }
+    }
+  }
+
   async chatWithFailover(request: ChatRequest, explicitProviderId: string | undefined, signal?: AbortSignal, scope?: RequestScope): Promise<GatewayChatOutcome> {
+    await this.assertPublicImageUrls(request.messages, signal);
     // Fusion cannot be expressed as a route reorder: it owns the whole turn and produces one answer
     // from several paid turns. It is intercepted here, before the single-route executor and its cache.
     if (request.model.startsWith('oh/')) {

@@ -573,7 +573,14 @@ const CSP = [
 
 async function serveApp(request) {
   const url = new URL(request.url);
-  let pathname = decodeURIComponent(url.pathname);
+  // The protocol handler can be asked for any host; serve the app only on its own origin.
+  if (url.origin !== APP_ORIGIN) return new Response('Not found', { status: 404 });
+  let pathname;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    return new Response('Not found', { status: 404 });
+  }
   if (pathname === '/' || pathname.startsWith('/dashboard')) {
     // Every dashboard route is the same SPA entry; BrowserRouter owns the path.
     pathname = '/dashboard.html';
@@ -772,7 +779,11 @@ function wireIpc() {
   // The renderer needs the gateway's real port before its modules evaluate: a dashboard that falls back
   // to the development default prints 20138 even though this app owns a different one. A sync reply lets
   // the preload set the global before any page script runs.
-  ipcMain.on('gateway:port', (event) => { event.returnValue = gateway.port; });
+  ipcMain.on('gateway:port', (event) => {
+    // Every other channel checks its sender; this one returned the port to anyone with a renderer.
+    if (!isTrustedIpcSender(event, window?.webContents)) { event.returnValue = undefined; return; }
+    event.returnValue = gateway.port;
+  });
   // `app://` pages have no reliable navigator.clipboard in Electron. The main process owns the OS clipboard.
   ipcMain.handle('clipboard:write', (event, text) => {
     requireTrustedIpc(event);
@@ -1008,7 +1019,10 @@ function createWindow() {
     return { action: 'deny' };
   });
   window.webContents.on('will-navigate', (event, url) => {
-    if (url.startsWith(APP_ORIGIN)) return;
+    // Compare the **origin**, not a string prefix: `app://omnihilbras.evil.com` starts with `app://omnihilbras`.
+    try {
+      if (new URL(url).origin === APP_ORIGIN) return;
+    } catch { /* not a URL; fall through to the deny */ }
     event.preventDefault();
     if (url.startsWith('https://') || url.startsWith('http://')) void shell.openExternal(url);
   });

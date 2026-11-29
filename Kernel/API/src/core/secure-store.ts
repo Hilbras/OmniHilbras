@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { chmod, lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
+import { chmod, link, lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -35,9 +35,70 @@ export async function atomicWrite(filePath: string, value: string) {
     handle = undefined;
     await rename(temporaryPath, filePath);
     await chmod(filePath, 0o600);
+    await syncDirectory(dirname(filePath));
   } finally {
     await handle?.close().catch(() => undefined);
     await unlink(temporaryPath).catch(() => undefined);
+  }
+}
+
+/**
+ * Creates a file only if it does not exist, with its bytes durable before anything can observe it.
+ *
+ * `writeFile(..., { flag: 'wx' })` is atomic about *creation* and not about *content*: the name appears
+ * before the bytes are flushed, so a crash or a full disk can leave an empty or short file. For the vault's
+ * master key that is unrecoverable — the encrypted credentials are already durable and the key is what
+ * decrypts them. This writes and fsyncs a temporary, links it into place (link refuses to overwrite, so two
+ * processes cannot both win), syncs the directory, and leaves the loser reading the winner's key.
+ */
+export async function atomicCreateExclusive(filePath: string, value: string) {
+  await atomicCreateIfAbsent(filePath, value);
+}
+
+/**
+ * The same durable create, reporting whether this caller won.
+ *
+ * `link` refuses to replace an existing name, so exactly one of several racing callers succeeds. The lock
+ * uses the answer to know it holds; the key does not care, because the winner's bytes are the key either way.
+ */
+export async function atomicCreateIfAbsent(filePath: string, value: string): Promise<boolean> {
+  await ensureSecureDirectory(dirname(filePath));
+  const temporaryPath = `${filePath}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+  let handle;
+  let created = false;
+  try {
+    handle = await open(temporaryPath, 'wx', 0o600);
+    await handle.writeFile(value, 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    try {
+      await link(temporaryPath, filePath);
+      created = true;
+    } catch (error) {
+      // Another process created the name first. Its bytes are the truth; this copy is discarded.
+      if (!isNodeError(error) || error.code !== 'EEXIST') throw error;
+    }
+    if (created) await syncDirectory(dirname(filePath));
+  } finally {
+    await handle?.close().catch(() => undefined);
+    await unlink(temporaryPath).catch(() => undefined);
+  }
+  if (created) await chmod(filePath, 0o600);
+  return created;
+}
+
+/** Best-effort directory fsync, so a rename/link is durable rather than merely visible. */
+export async function syncDirectory(directory: string) {
+  let handle;
+  try {
+    handle = await open(directory, 'r');
+    await handle.sync();
+  } catch {
+    // Some filesystems and platforms refuse to open or fsync a directory; the file's own fsync is the
+    // part that matters for its contents, and this is the part that makes the name durable.
+  } finally {
+    await handle?.close().catch(() => undefined);
   }
 }
 
@@ -124,32 +185,36 @@ export async function withFileLock<T>(lockPath: string, operation: () => Promise
     const token = `${process.pid} ${randomBytes(8).toString('hex')}`;
     const deadline = Date.now() + LOCK_TIMEOUT_MS;
     for (;;) {
-      let handle;
-      try {
-        handle = await open(lockPath, 'wx', 0o600);
-        await handle.writeFile(`${token}\n`, 'utf8');
-        await handle.sync();
-      } catch (error) {
-        await handle?.close().catch(() => undefined);
-        handle = undefined;
-        if (!isNodeError(error) || error.code !== 'EEXIST') throw error;
-        if (await lockIsStale(lockPath)) {
-          await unlink(lockPath).catch(() => undefined);
-          continue;
+      // The name appears only once its pid and token are durable (`wx` + write let a second process read an
+      // empty lock, call it stale, and break the holder's lock before it began work).
+      if (await atomicCreateIfAbsent(lockPath, `${token}\n`)) {
+        try {
+          return await operation();
+        } finally {
+          const held = await readFile(lockPath, 'utf8').catch(() => undefined);
+          if (held?.trim() === token) await unlink(lockPath).catch(() => undefined);
         }
-        if (Date.now() >= deadline) {
-          throw new Error('The local credential vault is in use by another process. Try again.');
-        }
-        await new Promise((resolve) => setTimeout(resolve, 25 + Math.floor(Math.random() * 50)));
+      }
+      if (await lockIsStale(lockPath)) {
+        /**
+         * Break a stale lock by **renaming** it, not unlinking it.
+         *
+         * Two waiters can both observe the same stale lock; both unlink, one creates a new lock, the second
+         * unlinks that brand-new lock and creates its own — and now both believe they hold it. Renaming the
+         * exact path succeeds for one caller only; the loser gets ENOENT and retries the acquire.
+         */
+        const stalePath = `${lockPath}.stale.${process.pid}.${randomBytes(4).toString('hex')}`;
+        const broke = await rename(lockPath, stalePath).then(() => true, (error: unknown) => {
+          if (isNodeError(error) && error.code === 'ENOENT') return false;
+          throw error;
+        });
+        if (broke) await unlink(stalePath).catch(() => undefined);
         continue;
       }
-      try {
-        return await operation();
-      } finally {
-        await handle?.close().catch(() => undefined);
-        const held = await readFile(lockPath, 'utf8').catch(() => undefined);
-        if (held?.trim() === token) await unlink(lockPath).catch(() => undefined);
+      if (Date.now() >= deadline) {
+        throw new Error('The local credential vault is in use by another process. Try again.');
       }
+      await new Promise((resolve) => setTimeout(resolve, 25 + Math.floor(Math.random() * 50)));
     }
   });
 }

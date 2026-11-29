@@ -62,3 +62,22 @@ test('a policy survives a restart, and an unreadable rule is refused at the rout
   assert.equal(policy.dryRun, true);
   assert.equal(policy.rules.length, 1);
 });
+
+test('an invalid saved pattern is dropped, not thrown on every request', async (t) => {
+  // A regex saved once used to make every inference request throw while the policy was active.
+  const directory = await mkdtemp(join(tmpdir(), 'omni-guard-bad-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = new LocalGuardrailStore({ directory });
+  await store.set({
+    enabled: true,
+    rules: [{ id: 'broken', action: 'block', text: '([unclosed', regex: true }, { id: 'fine', action: 'block', text: 'project-x' }],
+  });
+  const policy = await store.get();
+  assert.deepEqual(policy.rules.map((rule) => rule.id), ['fine'], 'the pattern that does not compile was kept');
+});
+
+test('a redaction kind naming an inherited property is not a redaction kind', () => {
+  const policy = { enabled: true, rules: [{ id: 'sneaky', action: 'redact', patterns: ['toString', '__proto__'] }] };
+  const decision = evaluateRequest(policy, { text: 'nothing to see' });
+  assert.deepEqual(decision.findings, [], 'an inherited member was treated as a redaction pattern');
+});

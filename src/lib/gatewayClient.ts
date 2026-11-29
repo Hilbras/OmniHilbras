@@ -219,6 +219,9 @@ export type GatewayApiKeyList = {
 // and its shell injects the gateway URL as the page's own origin so those calls reach the proxy. Other
 // production builds — desktop, Android — carry no such proxy, so `__OMNIHILBRAS_GATEWAY_URL__` is their
 // gateway's real address and they authenticate via the bridge or a device token instead.
+/** A frame (or a line without its blank line) is capped, so a peer cannot grow the renderer without bound. */
+const maxSseBufferChars = 4 * 1024 * 1024;
+
 const gatewayBaseUrl = import.meta.env.DEV && typeof window !== 'undefined'
   ? normalizeGatewayBaseUrl(window.location.origin)
   : normalizeGatewayBaseUrl(
@@ -692,6 +695,7 @@ export async function streamGatewayChat(
     const { done, value } = await reader.read();
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
+    if (buffer.length > maxSseBufferChars) throw new Error('The stream sent a frame the dashboard will not buffer.');
     let boundary = buffer.indexOf('\n\n');
     while (boundary !== -1) {
       const frame = buffer.slice(0, boundary);
@@ -1365,6 +1369,7 @@ export function openGatewayLogStream(onEvent: (event: GatewayLogEvent) => void, 
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
+    if (buffer.length > maxSseBufferChars) throw new Error('The stream sent a frame the dashboard will not buffer.');
         let boundary = buffer.indexOf('\n\n');
         while (boundary !== -1) {
           const frame = buffer.slice(0, boundary);
@@ -1440,6 +1445,7 @@ export function openGatewayStateStream(onChange: (event: GatewayStateEvent) => v
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
+    if (buffer.length > maxSseBufferChars) throw new Error('The stream sent a frame the dashboard will not buffer.');
         let boundary = buffer.indexOf('\n\n');
         while (boundary !== -1) {
           const frame = buffer.slice(0, boundary);

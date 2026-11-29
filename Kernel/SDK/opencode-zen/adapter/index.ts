@@ -1,7 +1,7 @@
 import { ProviderError } from '@omnihilbras/sdk-shared/errors';
 import { FetchHttpTransport } from '@omnihilbras/sdk-shared/transport';
 import type { HttpTransport } from '@omnihilbras/sdk-shared/transport';
-import { OpenAICompatibleAdapter } from '@omnihilbras/sdk-shared/openai-compatible';
+import { OpenAICompatibleAdapter, reasoningFrom } from '@omnihilbras/sdk-shared/openai-compatible';
 import { parseSseJson, parseSseStream } from '@omnihilbras/sdk-shared/streaming';
 import { isZenFreeTierRefusal, zenFreeTierHeaders, zenSessionId, zenContractSatisfied, zenConversationSeed, zenFreeTierRefusal, zenGatedToolChoice } from '../lib/zen-free-tier.js';
 import type { ChatChunk, ChatMessage, ChatRequest, ChatResponse, CredentialValidation, FinishReason, Model, ProviderQuota, ProviderResourceQuota, ProviderAdapter, ProviderCredential, ProviderHealth, ProviderRequestContext, TokenUsage, ToolDefinition } from '@omnihilbras/sdk-shared/types';
@@ -41,6 +41,8 @@ type GatedStreamChunk = {
   choices?: Array<{
     delta?: {
       content?: string;
+      reasoning_content?: string;
+      reasoning?: string;
       tool_calls?: Array<{ index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }>;
     };
     finish_reason?: string | null;
@@ -646,6 +648,7 @@ export class ZenAdapter implements ProviderAdapter {
    */
   private async gatedChat(request: ChatRequest, context: ProviderRequestContext): Promise<ChatResponse> {
     let text = '';
+    let reasoningText = '';
     let finishReason: FinishReason | undefined;
     let responseId = '';
     // A tool call arrives in pieces: its id and name once, then its arguments across several deltas. Each
@@ -654,6 +657,7 @@ export class ZenAdapter implements ProviderAdapter {
     for await (const chunk of this.streamGated(request, context)) {
       responseId = chunk.id || responseId;
       if (chunk.delta?.content) text += chunk.delta.content;
+      if (chunk.delta?.reasoning) reasoningText += chunk.delta.reasoning;
       for (const piece of chunk.delta?.toolCalls ?? []) {
         const call = calls.get(piece.index) ?? { id: '', name: '', arguments: '' };
         if (piece.id) call.id = piece.id;
@@ -676,6 +680,7 @@ export class ZenAdapter implements ProviderAdapter {
       message: {
         role: 'assistant',
         content: text,
+        ...(reasoningText ? { reasoning: reasoningText } : {}),
         ...(toolCalls.length ? { toolCalls } : {}),
       },
       finishReason: finishReason ?? 'stop',
@@ -745,6 +750,8 @@ export class ZenAdapter implements ProviderAdapter {
       const chunkId = chunk.id ?? `zen-${id}`;
       const delta = chunk.choices?.[0]?.delta?.content;
       if (delta) yield { id: chunkId, providerId: this.id, model: id, delta: { content: delta } };
+      const reasoning = reasoningFrom(chunk.choices?.[0]?.delta);
+      if (reasoning) yield { id: chunkId, providerId: this.id, model: id, delta: { reasoning } };
       const toolCalls = chunk.choices?.[0]?.delta?.tool_calls;
       if (toolCalls?.length) {
         yield {

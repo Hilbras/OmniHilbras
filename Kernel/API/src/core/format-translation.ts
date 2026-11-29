@@ -202,10 +202,24 @@ export function chatToMessagesBody(input: {
   model: string;
   createdAt: string;
   content: string;
+  /** A thinking model's reasoning, as the stream's `thinking` block; omitted when the model did not think. */
+  reasoning?: string;
+  /**
+   * Why the provider stopped. Without it this builder reported every non-tool answer as `end_turn`, so a
+   * truncated turn looked complete and the streaming and non-streaming paths disagreed about the same result.
+   */
+  finishReason?: string;
   toolCalls?: ReadonlyArray<{ id?: string; function: { name: string; arguments: string } }>;
   usage?: { inputTokens?: number; outputTokens?: number; totalTokens?: number };
 }): Record<string, unknown> {
   const content: Record<string, unknown>[] = [];
+  // A truncated answer is not a finished one, and a truncated tool call is not a call: emitting a
+  // `tool_use` with `{}` would invite the client to run the tool with defaults, so an argument string
+  // that does not parse is dropped when the provider stopped at its limit.
+  const truncated = input.finishReason === 'length';
+  // A block of its own, before the answer — the same shape the streaming path emits. Rendering the
+  // reasoning as prose would make the client show it as the answer.
+  if (input.reasoning) content.push({ type: 'thinking', thinking: input.reasoning });
   if (input.content) content.push({ type: 'text', text: input.content });
   for (const call of input.toolCalls ?? []) {
     let args: unknown = {};
@@ -213,6 +227,7 @@ export function chatToMessagesBody(input: {
       args = JSON.parse(call.function.arguments);
     } catch {
       // A malformed argument string is not valid Anthropic input; keep it empty rather than emit a broken block.
+      if (truncated) continue;
     }
     content.push({
       type: 'tool_use',
@@ -227,7 +242,11 @@ export function chatToMessagesBody(input: {
     role: 'assistant',
     model: input.model,
     content: content.length ? content : [{ type: 'text', text: '' }],
-    stop_reason: input.toolCalls?.length ? 'tool_use' : 'end_turn',
+    stop_reason: truncated
+      ? 'max_tokens'
+      : input.finishReason === 'content_filter'
+        ? 'refusal'
+        : input.toolCalls?.length ? 'tool_use' : 'end_turn',
     stop_sequence: null,
     created_at: input.createdAt,
     usage: anthropicUsage(input.usage),

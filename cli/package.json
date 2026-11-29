@@ -1,6 +1,6 @@
 {
   "name": "@hilbras/omnihilbras",
-  "version": "4.10.2",
+  "version": "4.11.0",
   "private": false,
   "description": "The OmniHilbras gateway, dashboard and CLI in one command.",
   "license": "MIT",
@@ -39,7 +39,8 @@
   "scripts": {
     "pack:check": "node -e \"require('node:child_process').execSync('npm pack --dry-run', { stdio: 'inherit' })\"",
     "build:server": "node ../scripts/build-cli-server.mjs",
-    "prepack": "node ../scripts/build-cli-server.mjs"
+    "prepack": "node ../scripts/build-cli-server.mjs",
+    "prepublishOnly": "node ../scripts/prepublish-cli.mjs"
   },
   "optionalDependencies": {
     "playwright-core": "1.62.1"

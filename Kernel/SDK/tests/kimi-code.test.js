@@ -537,3 +537,19 @@ test('a usage refusal for a missing entitlement is not an expired sign-in', asyn
     },
   );
 });
+
+test('a thinking Kimi model’s streamed reasoning is carried, not dropped', async () => {
+  const transport = createTransport({
+    stream: async function* () {
+      yield 'data: {"id":"s1","model":"kimi-latest","choices":[{"delta":{"role":"assistant","reasoning_content":"The user"}}]}\n\n';
+      yield 'data: {"id":"s1","choices":[{"delta":{"reasoning_content":" says hi."}}]}\n\n';
+      yield 'data: {"id":"s1","choices":[{"delta":{"content":"hi"}}]}\n\n';
+      yield 'data: [DONE]\n\n';
+    },
+  });
+  const adapter = new KimiCodeAdapter({ transport });
+  const chunks = [];
+  for await (const chunk of adapter.streamChat({ model: 'm', messages: [{ role: 'user', content: 'hi' }] }, { credential: OAUTH })) chunks.push(chunk);
+  assert.deepEqual(chunks.map((chunk) => chunk.delta.reasoning).filter(Boolean), ['The user', ' says hi.']);
+  assert.equal(chunks.find((chunk) => chunk.delta.content)?.delta.content, 'hi');
+});

@@ -28,7 +28,18 @@ export type RawUsage = {
   output_tokens_details?: { reasoning_tokens?: number };
 };
 
-const num = (value: unknown): number => (Number.isFinite(Number(value)) ? Number(value) : 0);
+/**
+ * A token count, or zero.
+ *
+ * Zero rather than a passthrough for anything that is not a non-negative safe integer: a provider (or an
+ * endpoint the operator configured) answering `-1000000` or `1.5` used to be stored verbatim, exported by
+ * `/v1/usage`, and printed by the dashboard — negative totals that offset other requests. Numeric strings are
+ * still read, because some gateways send them, but they must be whole and non-negative too.
+ */
+const num = (value: unknown): number => {
+  const parsed = typeof value === 'string' && value.trim() ? Number(value) : value;
+  return typeof parsed === 'number' && Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
+};
 
 /**
  * One usage convention for storage and cost.

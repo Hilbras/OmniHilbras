@@ -1,5 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createStateDocument, type StateDocument } from './state-document.js';
+import { assertPublicDestination } from './destination-check.js';
+import { providerHttpFetch } from './provider-http.js';
 import { defaultStateDirectory } from './secure-store.js';
 import { isPrivateHostname } from './index.js';
 
@@ -43,7 +45,14 @@ export function isWebhookEvent(value: unknown): value is WebhookEvent {
   return typeof value === 'string' && (events as readonly string[]).includes(value);
 }
 
-/** Whether a destination may be called. `allowLocal` is the operator's explicit override. */
+/**
+ * The **textual** first pass. It is not the whole check.
+ *
+ * A hostname that is public as text can resolve to a private address, and a public endpoint can answer a
+ * redirect into one. `WebhookDispatcher.deliver` therefore resolves the name with the same judgement
+ * `/v1/fetch` uses and refuses redirects; this function exists to refuse the obvious cases at save time.
+ * `allowLocal` is the **operator's** setting, never a request field.
+ */
 export function webhookDestinationAllowed(url: string, allowLocal = false): { allowed: boolean; reason?: string } {
   let parsed: URL;
   try { parsed = new URL(url); } catch { return { allowed: false, reason: 'url is not absolute' }; }
@@ -142,6 +151,8 @@ export type WebhookDispatcherOptions = {
   attempts?: number;
   retryDelayMs?: number;
   fetchImpl?: typeof fetch;
+  /** Test seam: the destination judgement. Defaults to the gateway's DNS check. */
+  resolveDestination?: (hostname: string) => Promise<void>;
   deadLetterLimit?: number;
 };
 
@@ -155,7 +166,9 @@ export class WebhookDispatcher {
   constructor(private readonly options: WebhookDispatcherOptions) {
     this.attempts = Math.max(1, options.attempts ?? 3);
     this.retryDelayMs = Math.max(0, options.retryDelayMs ?? 500);
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    // The provider connector refuses redirects and dials the address the destination check judged; global
+    // `fetch` would follow a 307 into a private address and call it with the signed event body.
+    this.fetchImpl = options.fetchImpl ?? ((input, init) => providerHttpFetch(input, { ...init, redirect: 'error' }));
   }
 
   /** Recent deliveries, newest first, bounded. */
@@ -171,6 +184,25 @@ export class WebhookDispatcher {
       if (!allowed.allowed) {
         results.push(this.record({ webhookId: hook.id, event, status: 'dropped', attempts: 1, detail: allowed.reason }));
         continue;
+      }
+      // A textual hostname is not a destination. Resolve it the way `/v1/fetch` does, and drop the hook
+      // when the name answers with a private address — or when the judgement cannot be made at all.
+      // An injected `fetchImpl` is the test seam, so tests drive delivery without real DNS.
+      const judge = this.options.resolveDestination
+        ?? (this.options.fetchImpl === undefined ? assertPublicDestination : undefined);
+      if (this.options.allowLocal !== true && judge) {
+        try {
+          await judge(new URL(hook.url).hostname.replace(/^\[|\]$/g, ''));
+        } catch (error) {
+          results.push(this.record({
+            webhookId: hook.id,
+            event,
+            status: 'dropped',
+            attempts: 1,
+            detail: error instanceof Error ? error.message : 'destination could not be judged',
+          }));
+          continue;
+        }
       }
       const body = JSON.stringify({ event, sentAt: new Date().toISOString(), data: payload });
       let attempts = 0;

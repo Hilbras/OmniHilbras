@@ -18,7 +18,8 @@ const bridge = readFileSync(join(root, 'src/lib/electronBridge.ts'), 'utf8');
 test('the preload publishes the real gateway URL before page scripts run', () => {
   assert.match(preload, /ipcRenderer\.sendSync\('gateway:port'\)/, 'the port is read synchronously, before modules evaluate');
   assert.match(preload, /exposeInMainWorld\('__OMNIHILBRAS_GATEWAY_URL__', `http:\/\/127\.0\.0\.1:\$\{gatewayPort\}`/, 'the URL is the one this app owns');
-  assert.match(main, /ipcMain\.on\('gateway:port', \(event\) => \{ event\.returnValue = gateway\.port; \}\)/, 'main answers with the resolved port');
+  assert.match(main, /ipcMain\.on\('gateway:port', \(event\) => \{/, 'main answers with the resolved port');
+  assert.match(main, /ipcMain\.on\('gateway:port',[\s\S]{0,200}isTrustedIpcSender/, 'the port is answered without checking the sender');
 });
 
 test('the clipboard is owned by the main process, with a bounded input', () => {

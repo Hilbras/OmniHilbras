@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, extname, join } from 'node:path';
 
@@ -85,6 +85,9 @@ const PATTERNS = [
   { name: 'Discord webhook URL', re: /https:\/\/discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]{20,}/g },
   { name: 'private key block', re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/g },
   { name: 'JSON Web Token', re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g },
+  // A JWE (five segments, second may be empty) is what DeepSeek's session headers use; the JWT shape above
+  // cannot see it, which is how live `x-settings-token` values were committed in a capture report.
+  { name: 'JSON Web Encryption token', re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g },
   { name: 'bearer header value', re: /\bBearer\s+[A-Za-z0-9._-]{40,}/g },
 ];
 
@@ -199,6 +202,9 @@ test('the scanner matches a real key, so a clean tree means something', () => {
     // wrong: the first version of this was nine and nine and ten characters, which the pattern
     // correctly refused, since its minimum segment is eight after the leading `eyJ`.
     'JSON Web Token': 'eyJ' + 'hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9' + '.' + 'eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ' + '.' + '4pcPyMD09olPSyXnrXCjTwXyr4Bse-dGvsQ2Q',
+    // Five segments with an empty second one — the shape DeepSeek's session header uses. The third and
+    // later segments deliberately do not start with `eyJ`, so the JWT pattern cannot match the tail.
+    'JSON Web Encryption token': 'eyJ' + 'hbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0' + '..' + 'm'.repeat(16) + '.' + 'n'.repeat(24) + '.' + 'o'.repeat(16),
     'bearer header value': 'Bearer' + ' ' + 'l'.repeat(44),
   };
   // Both directions, because a sample that matches two patterns proves neither. `sk-or-v1-…` must
@@ -282,4 +288,26 @@ test('THE COUNT, asserted so the net cannot shrink quietly', () => {
   assert.ok(PATTERNS.length >= 15, `the pattern set shrank to ${PATTERNS.length}`);
   assert.ok(files.length > 100, `expected a substantial tracked tree, found ${files.length} files`);
   console.log(`    credential shapes: ${PATTERNS.length}   tracked files scanned: ${files.length}   exemptions: ${Object.keys(EXEMPT).length}`);
+});
+
+test('a committed browser capture keeps no credential-bearing header or request body', () => {
+  // The DeepSeek sign-in capture was committed with five raw `x-settings-token` JWEs and the encrypted
+  // login/MFA bodies. A JWE is invisible to the JWT pattern (five segments), and an encoded body matches no
+  // key shape — so the report's own redaction claim needed a check, not a promise.
+  const directory = join(ROOT, 'docs', 'reports', 'deepseek-web-captures');
+  for (const file of readdirSync(directory).filter((name) => name.endsWith('.json'))) {
+    const document = JSON.parse(readFileSync(join(directory, file), 'utf8'));
+    for (const record of document.records ?? []) {
+      const request = record.request ?? record;
+      for (const group of ['headers', 'responseHeaders']) {
+        const headers = request[group] ?? {};
+        for (const [name, value] of Object.entries(headers)) {
+          if (!/token|auth|cookie|session|device|secret|password/i.test(name)) continue;
+          assert.equal(value, '<redacted>', `${file} keeps a value for the ${name} header (${group})`);
+        }
+      }
+      const body = record.request?.postData;
+      assert.ok(body === undefined || body === '<redacted>', `${file} keeps an unredacted request body`);
+    }
+  }
 });

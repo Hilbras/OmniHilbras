@@ -161,6 +161,23 @@ test('the proxied token is the dashboard token the gateway itself published', as
   assert.equal(withToken.status, 200, 'the gateway accepts exactly the token it published');
 });
 
+test('the static server does not follow a symlink out of the dashboard root', async (t) => {
+  // Measured before the fix: `logo.png -> /tmp/outside/secret.txt` under the root served the outside file.
+  const { staticPort, dashboardRoot } = await startPair(t);
+  const fsMod = await import('node:fs');
+  const osMod = await import('node:os');
+  const pathMod = await import('node:path');
+  const outside = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'omni-outside-'));
+  t.after(() => fsMod.rmSync(outside, { recursive: true, force: true }));
+  const secret = pathMod.join(outside, 'secret.txt');
+  fsMod.writeFileSync(secret, 'OUTSIDE-THE-DASHBOARD-ROOT');
+  fsMod.symlinkSync(secret, pathMod.join(dashboardRoot, 'logo.png'));
+
+  const throughLink = await raw(staticPort, { path: '/logo.png', headers: { host: DASHBOARD_HOST_HEADER } });
+  assert.equal(throughLink.status, 404, 'a symlink under the root served a file outside it');
+  assert.doesNotMatch(throughLink.text, /OUTSIDE-THE-DASHBOARD-ROOT/);
+});
+
 test('a cross-site page reaching the dashboard origin does not get the token', async (t) => {
   const { staticPort } = await startPair(t);
   // Exactly what a malicious webpage does: fetch http://localhost:20137/v1/connections from another site.
@@ -175,4 +192,7 @@ test('the served shell points the browser at its own origin', async (t) => {
   const shell = await raw(staticPort, { path: '/dashboard', headers: { host: DASHBOARD_HOST_HEADER } });
   assert.equal(shell.status, 200, 'the SPA shell is served');
   assert.match(shell.text, /globalThis\.__OMNIHILBRAS_GATEWAY_URL__=window\.location\.origin;/, 'the shell sets the gateway address to the page origin so calls are same-origin and reach the proxy');
+  // A framed dashboard is a clickjacking target whose clicks carry the admin token, so the shell refuses framing.
+  assert.equal(shell.headers['x-frame-options'], 'DENY', 'the shell can be framed by another origin');
+  assert.match(String(shell.headers['content-security-policy']), /frame-ancestors 'none'/, 'the modern framing policy is missing');
 });

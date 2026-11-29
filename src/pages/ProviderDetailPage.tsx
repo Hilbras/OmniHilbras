@@ -519,6 +519,20 @@ function AddModelForm({ onAdd, providerId }: { onAdd: (model: string) => void | 
   );
 }
 
+/**
+ * A sign-in tab whose opener is already severed.
+ *
+ * The tab is opened blank inside the click (browsers allow nothing else), then navigated to the provider once
+ * the gateway hands back a URL. Without this line the provider page keeps `window.opener` and can navigate the
+ * dashboard tab to a page of its choosing — a phishing surface on an admin console. `rel="noreferrer"` on the
+ * fallback links implies the same thing for anchors, but it does nothing for a `window.open`ed WindowProxy.
+ */
+function openSignInTab(): Window | null {
+  const opened = window.open('about:blank', '_blank');
+  if (opened) opened.opener = null;
+  return opened;
+}
+
 export function ProviderDetailContent({ provider, tab = 'overview' }: { provider: ProviderRecord; tab?: 'overview' | 'usage' }) {
   /**
    * The connect dialog's per-provider instructions. A web-session card with no descriptor
@@ -893,7 +907,7 @@ export function ProviderDetailContent({ provider, tab = 'overview' }: { provider
     // Kiro opens its own tab from the click that picks a method, which is closer to the gesture a popup
     // needs. A card carrying a caution opens none here: its flow waits for the warning to be accepted.
     const opensOnAcknowledge = Boolean(provider.riskNotice) && signInProviderId !== 'kiro';
-    setSignInWindow(opensOnAcknowledge || signInProviderId === 'kiro' ? null : window.open('about:blank', '_blank'));
+    setSignInWindow(opensOnAcknowledge || signInProviderId === 'kiro' ? null : openSignInTab());
     setAddOpen(true);
   }
 
@@ -969,7 +983,7 @@ export function ProviderDetailContent({ provider, tab = 'overview' }: { provider
       // Same popup rule as Add connection: the dialog opens the tab from the click that needs it,
       // except for a card whose warning must be acknowledged first.
       const opensOnAcknowledge = Boolean(provider.riskNotice) && signInProviderId !== 'kiro';
-      setSignInWindow(opensOnAcknowledge || signInProviderId === 'kiro' ? null : window.open('about:blank', '_blank'));
+      setSignInWindow(opensOnAcknowledge || signInProviderId === 'kiro' ? null : openSignInTab());
       setAddOpen(true);
       return;
     }
@@ -1866,7 +1880,7 @@ export function ProviderDetailContent({ provider, tab = 'overview' }: { provider
           providerName={provider.name}
           {...(provider.riskNotice ? { riskNotice: provider.riskNotice } : {})}
           signInWindow={signInWindow}
-          onAcknowledged={() => setSignInWindow(window.open('about:blank', '_blank'))}
+          onAcknowledged={() => setSignInWindow(openSignInTab())}
           onClose={() => { setAddOpen(false); setAddAccountOpen(false); setSignInWindow(null); setEditingConnection(null); setApiKeyMode(false); setMethodOpen(false); }}
           onConnected={handleOauthConnected}
           addAccount={addAccountOpen}

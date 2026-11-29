@@ -139,3 +139,70 @@ test('a budget, a token limit and an allowlist survive a restart', async (t) => 
   assert.deepEqual(record.allowedProviders, ['openai']);
   assert.deepEqual(record.allowedRoutes, ['/v1/chat/completions']);
 });
+
+test('a key restricted to one route cannot manage the gateway', async (t) => {
+  // The allowlist was enforced only in `reserveBudget`, which management handlers never call. A key minted
+  // for one route could POST /v1/keys for an unrestricted owner key, or export the whole vault.
+  const store = new InMemoryApiKeyStore();
+  await store.setEnforced(true);
+  const created = await store.create('scoped');
+  await store.setLimits(created.record.id, { allowedRoutes: ['/v1/chat/completions'] });
+  const service = new GatewayService(
+    new ProviderRegistry().register({ id: 'p', name: 'P', capabilities: { chat: true, streaming: false, models: true }, async listModels() { return []; } }),
+    new InMemorySecretStore({}),
+    new InMemoryConnectionStore(),
+    store,
+  );
+  const { createGatewayServer } = await import('../dist/src/index.js');
+  const server = createGatewayServer(service, { corsOrigin: 'http://localhost:5173' });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  const minted = await fetch(`${base}/v1/keys`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${created.key}` },
+    body: JSON.stringify({ name: 'escalated' }),
+  });
+  assert.equal(minted.status, 403, 'a route-restricted key minted an unrestricted key');
+
+  const exported = await fetch(`${base}/v1/backup/export`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${created.key}` },
+    body: JSON.stringify({ passphrase: 'attacker-chosen-passphrase' }),
+  });
+  assert.equal(exported.status, 403, 'a route-restricted key exported the vault');
+});
+
+test('a viewer key can read discovery but cannot spend or read raw prompts', async (t) => {
+  // The viewer check lived only in the management branch, so the same key could run paid inference and
+  // call MCP plugin tools. `/v1/token-saver` was on the viewer read list and returns the original prompt.
+  const store = new InMemoryApiKeyStore();
+  await store.setEnforced(true);
+  const viewer = await store.create('read-only', undefined, 'viewer');
+  const service = new GatewayService(
+    new ProviderRegistry().register({ id: 'p', name: 'P', capabilities: { chat: true, streaming: false, models: true }, async listModels() { return [{ id: 'm', providerId: 'p' }]; } }),
+    new InMemorySecretStore({}),
+    new InMemoryConnectionStore(),
+    store,
+  );
+  const { createGatewayServer } = await import('../dist/src/index.js');
+  const server = createGatewayServer(service, { corsOrigin: 'http://localhost:5173' });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const auth = { authorization: `Bearer ${viewer.key}` };
+
+  const models = await fetch(`${base}/v1/models`, { headers: auth });
+  assert.equal(models.status, 200, 'discovery must stay open to a read-only key');
+
+  const chat = await fetch(`${base}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { ...auth, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'm', messages: [{ role: 'user', content: 'hi' }] }),
+  });
+  assert.equal(chat.status, 403, 'a read-only key ran a paid inference request');
+
+  const retrieval = await fetch(`${base}/v1/token-saver/0123456789ab`, { headers: auth });
+  assert.equal(retrieval.status, 403, 'a read-only key could retrieve an original prompt');
+});

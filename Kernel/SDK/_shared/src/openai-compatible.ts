@@ -70,10 +70,32 @@ export type OpenAICompatibleAdapterOptions = {
   requestHeaders?: (request: ChatRequest) => Record<string, string>;
 };
 
+/**
+ * The reasoning a thinking model attached to a stream delta or a message.
+ *
+ * Providers spell it two ways and both are in wide use: `reasoning_content` (DeepSeek, GLM/Z.ai, Kimi,
+ * TokenRouter) and `reasoning` (OpenRouter and some proxies). A parser that reads only content and tool calls
+ * looks correct and silently drops every thought — measured against TokenRouter: 25 `reasoning_content`
+ * deltas direct, none through this gateway, while the usage record counted the reasoning tokens the model
+ * had produced. Shared so the dedicated adapters that parse chunks themselves cannot drift from this one.
+ */
+export function reasoningFrom(source: { reasoning_content?: unknown; reasoning?: unknown } | undefined): string | undefined {
+  if (typeof source?.reasoning_content === 'string' && source.reasoning_content) return source.reasoning_content;
+  if (typeof source?.reasoning === 'string' && source.reasoning) return source.reasoning;
+  return undefined;
+}
+
 type OpenAIChoice = {
   message?: {
     role?: string;
     content?: string | null;
+    /**
+     * A thinking model's reasoning, as the OpenAI-compatible providers actually spell it:
+     * `reasoning_content` (DeepSeek, GLM/Z.ai, Kimi, TokenRouter) or `reasoning` (OpenRouter and some
+     * proxies). Both are read here; the gateway re-emits the OpenAI spelling it documents.
+     */
+    reasoning_content?: string;
+    reasoning?: string;
     tool_calls?: Array<{
       id?: string;
       type?: string;
@@ -103,6 +125,9 @@ type OpenAIStreamChunk = OpenAIResponse & {
     delta?: {
       role?: string;
       content?: string | null;
+      /** See `OpenAIChoice.message`: the two spellings a thinking model's stream uses. */
+      reasoning_content?: string;
+      reasoning?: string;
       tool_calls?: Array<{
         index?: number;
         id?: string;
@@ -455,6 +480,16 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       });
     }
     const audioBytes = Buffer.from(request.audio, 'base64');
+    // A CR/LF (or NUL) in a text field writes its own multipart headers: the provider could receive a second
+    // `model` part or a malformed request that no longer describes what the gateway recorded.
+    for (const value of [request.model, request.language, request.prompt, request.responseFormat]) {
+      if (typeof value === 'string' && /[\r\n\0]/.test(value)) {
+        throw new ProviderError('INVALID_REQUEST', 'Audio fields may not contain line breaks or NUL bytes.', {
+          providerId: this.id,
+          publicMessage: 'Audio fields may not contain line breaks.',
+        });
+      }
+    }
     const boundary = `----omnihilbras${Date.now().toString(16)}`;
     const enc = new TextEncoder();
     const parts: Uint8Array[] = [];
@@ -572,13 +607,21 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
 
       const choice = payload.choices?.[0];
       const delta = choice?.delta;
-      if (delta?.role || delta?.content || delta?.tool_calls?.length || choice?.finish_reason || payload.usage) sawMeaningfulPayload = true;
+      /**
+       * The thinking, under either spelling. Dropping it here is why a reasoning model answered through this
+       * gateway showed an answer but no reasoning while the provider's own stream carried both — measured
+       * against TokenRouter: 25 `reasoning_content` deltas direct, none through the gateway, and the usage
+       * record counted the reasoning tokens the model had produced.
+       */
+      const reasoning = reasoningFrom(delta);
+      if (delta?.role || delta?.content || delta?.tool_calls?.length || reasoning || choice?.finish_reason || payload.usage) sawMeaningfulPayload = true;
       const chunk: ChatChunk = {
         id: payload.id ?? `stream-${request.model}`,
         providerId: this.id,
         model: payload.model ?? request.model,
         delta: {
           ...(delta?.role ? { role: normalizeRole(delta.role) } : {}),
+          ...(reasoning ? { reasoning } : {}),
           ...(delta?.content ? { content: delta.content } : {}),
           ...(delta?.tool_calls?.length ? { toolCalls: delta.tool_calls.map(normalizeToolCallDelta) } : {}),
         },
@@ -740,6 +783,8 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       throw invalidResponse(this.id, `Provider chat response is unusable: ${reason}.`, reason);
     }
 
+    // Same two spellings as the stream: the non-streaming answer carries the whole thinking once.
+    const reasoning = reasoningFrom(choice.message);
     return {
       id: response.id ?? `response-${requestedModel}`,
       providerId: this.id,
@@ -748,6 +793,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       message: {
         role: 'assistant',
         content: choice.message.content ?? null,
+        ...(reasoning ? { reasoning } : {}),
         ...(choice.message.tool_calls?.length ? { toolCalls: choice.message.tool_calls.map(normalizeToolCall) } : {}),
       },
       finishReason: normalizeFinishReason(choice.finish_reason),
@@ -812,13 +858,29 @@ function normalizeFinishReason(reason: string | null | undefined): FinishReason 
   return reason ? 'other' : 'other';
 }
 
+/**
+ * A provider's usage numbers, read as counts.
+ *
+ * Anything that is not a non-negative safe integer is **omitted**, not passed through and not coerced: a
+ * provider answering `-1` or `1.5` produced negative/float totals that `/v1/usage` stored and the dashboard
+ * printed, while the spend ledger's own clamp hid the inconsistency.
+ */
+function counted(value: number | undefined): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
 function normalizeUsage(usage: NonNullable<OpenAIResponse['usage']>): TokenUsage {
+  const inputTokens = counted(usage.prompt_tokens);
+  const outputTokens = counted(usage.completion_tokens);
+  const totalTokens = counted(usage.total_tokens);
+  const cacheReadTokens = counted(usage.prompt_tokens_details?.cached_tokens);
+  const reasoningTokens = counted(usage.completion_tokens_details?.reasoning_tokens);
   return {
-    inputTokens: usage.prompt_tokens,
-    outputTokens: usage.completion_tokens,
-    totalTokens: usage.total_tokens,
-    ...(usage.prompt_tokens_details?.cached_tokens === undefined ? {} : { cacheReadTokens: usage.prompt_tokens_details.cached_tokens }),
-    ...(usage.completion_tokens_details?.reasoning_tokens === undefined ? {} : { reasoningTokens: usage.completion_tokens_details.reasoning_tokens }),
+    ...(inputTokens === undefined ? {} : { inputTokens }),
+    ...(outputTokens === undefined ? {} : { outputTokens }),
+    ...(totalTokens === undefined ? {} : { totalTokens }),
+    ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+    ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
   };
 }
 

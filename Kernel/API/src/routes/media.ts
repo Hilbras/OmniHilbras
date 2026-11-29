@@ -1,5 +1,6 @@
 import type { RouteContext } from './route-context.js';
 import { readJsonBody, invalidRequest, requestIdOf, sendJson } from '../core/http.js';
+import { providerHttpFetch } from '../core/provider-http.js';
 import { ProviderError } from '../core/provider-error.js';
 import { attachRequestId } from '../core/request-context.js';
 import { getExplicitProviderId, getExplicitConnectionId, toPublicAttempt } from './inference.js';
@@ -130,7 +131,13 @@ export async function handleMediaRoute(ctx: RouteContext): Promise<boolean> {
     const ddgUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(query.trim())}&format=json&no_html=1&skip_disambig=1`;
     let ddgJson: Record<string, unknown> = {};
     try {
-      const res = await fetch(ddgUrl, { signal });
+      // The gateway connector refuses redirects and dials the judged address; global `fetch` followed a
+      // redirect to anywhere and had no timeout. The search host is fixed, so this is defence in depth.
+      const timeout = AbortSignal.timeout(10_000);
+      const res = await providerHttpFetch(ddgUrl, {
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        redirect: 'error',
+      });
       if (!res.ok) {
         const code = res.status === 429 ? 'RATE_LIMITED' : 'PROVIDER_REQUEST_FAILED';
         const message = `The search provider answered HTTP ${res.status}.`;
@@ -141,7 +148,11 @@ export async function handleMediaRoute(ctx: RouteContext): Promise<boolean> {
             : 'The search provider could not answer the request.',
         });
       }
-      ddgJson = (await res.json()) as Record<string, unknown>;
+      const text = await res.text();
+      // A gzip bomb or a hostile DNS answer must not grow the gateway without bound; the response is a
+      // small JSON document, and anything past 2 MiB is not one.
+      if (text.length > 2 * 1024 * 1024) throw new ProviderError('PROVIDER_REQUEST_FAILED', 'The search provider answered with an oversized body.', { publicMessage: 'The search provider answered with an oversized body.' });
+      ddgJson = JSON.parse(text) as Record<string, unknown>;
     } catch (error) {
       if (error instanceof ProviderError) throw error;
       if (signal.aborted) throw error;

@@ -141,9 +141,9 @@ async function runStreaming(chunks, t) {
 
 test('a streamed turn records the usage its final chunk carried', async (t) => {
   const store = await runStreaming([
-    { delta: 'Because ' },
-    { delta: 'it reports usage.' },
-    { delta: '', finishReason: 'stop', usage: { inputTokens: 21, outputTokens: 5, totalTokens: 26 } },
+    { delta: { content: 'Because ' } },
+    { delta: { content: 'it reports usage.' } },
+    { delta: {}, finishReason: 'stop', usage: { inputTokens: 21, outputTokens: 5, totalTokens: 26 } },
   ], t);
   const [record] = await store.list({ limit: 1 });
   assert.equal(record.inputTokens, 21, 'the streamed usage never reached the record');
@@ -152,7 +152,7 @@ test('a streamed turn records the usage its final chunk carried', async (t) => {
 });
 
 test('a streamed turn that reports nothing is estimated from what was sent and received', async (t) => {
-  const store = await runStreaming([{ delta: 'twelve chars' }, { delta: '', finishReason: 'stop' }], t);
+  const store = await runStreaming([{ delta: { content: 'twelve chars' } }, { delta: {}, finishReason: 'stop' }], t);
   const [record] = await store.list({ limit: 1 });
   assert.ok((record.outputTokens ?? 0) > 0, 'the streamed answer was not counted');
   assert.equal(record.tokensEstimated, true);

@@ -116,7 +116,18 @@ function resolveFile(dashboardRoot, pathname) {
   const file = path.join(dashboardRoot, relative);
   if (!file.startsWith(`${dashboardRoot}${path.sep}`)) return undefined;
   try {
-    return fs.statSync(file).isFile() ? relative : undefined;
+    /**
+     * Containment is decided on the **real** path, not the lexical one.
+     *
+     * `statSync` follows symlinks, so a link anywhere under the dashboard root was served from its target —
+     * measured: `logo.png -> /tmp/outside/secret.txt` returned the outside file. The directory belongs to the
+     * installing user, so this is not remote, but the function's own contract is "a path that escapes is a
+     * 404, not a file read", and a package that drops a link into its own asset tree would have broken it.
+     */
+    const root = fs.realpathSync(dashboardRoot);
+    const real = fs.realpathSync(file);
+    if (real !== root && !real.startsWith(`${root}${path.sep}`)) return undefined;
+    return fs.statSync(real).isFile() ? relative : undefined;
   } catch {
     return undefined;
   }
@@ -252,6 +263,18 @@ export function createDashboardServer(options = {}) {
       // never change under one name, so they can be cached forever.
       'cache-control': hashedAsset ? 'public, max-age=31536000, immutable' : 'no-store',
       'x-content-type-options': 'nosniff',
+      /**
+       * A dashboard that can be framed is a clickjacking target with an admin token attached.
+       *
+       * The page calls its own origin, and `proxyToGateway` presents the per-launch dashboard token for
+       * exactly those requests. A page on another origin that iframes `http://127.0.0.1:20137/dashboard`
+       * therefore gets an overlay whose clicks are authenticated admin actions — disable key enforcement,
+       * mint a key, stop the gateway. The desktop shell already refuses framing; this is the same policy
+       * for the surface people actually run (`omnihilbras`), and `x-frame-options` covers browsers that
+       * do not read `frame-ancestors`. Only documents are affected: hashed assets and JSON are framed by
+       * nothing.
+       */
+      ...(relative.endsWith('.html') ? { 'content-security-policy': "frame-ancestors 'none'", 'x-frame-options': 'DENY' } : {}),
     });
     if (request.method === 'HEAD') response.end();
     else response.end(body);

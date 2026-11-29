@@ -324,6 +324,7 @@ export function parseImageRequest(body: unknown): ImageRequest {
   const request: ImageRequest = { model: model.trim(), prompt: prompt.trim() };
   if (record.n !== undefined) {
     if (typeof record.n !== 'number' || !Number.isInteger(record.n) || record.n < 1) throw invalidRequest('n must be a positive integer.');
+    if (record.n > 10) throw invalidRequest('n must be at most 10.');
     (request as { n?: number }).n = record.n;
   }
   if (record.size !== undefined) {
@@ -714,6 +715,8 @@ export async function handleMessages(request: IncomingMessage, response: ServerR
       model: completion.model,
       createdAt: completion.createdAt,
       content: text,
+      finishReason: completion.finishReason,
+      ...(completion.message.reasoning ? { reasoning: completion.message.reasoning } : {}),
       ...(completion.message.toolCalls ? { toolCalls: completion.message.toolCalls } : {}),
       ...(completion.usage ? { usage: completion.usage } : {}),
     }),
@@ -1363,7 +1366,9 @@ async function handleChatRequest(input: {
       }
       if (chunk.usage) streamUsage = chunk.usage;
       if (chunk.finishReason) providerFinish = chunk.finishReason;
-      if (typeof chunk.delta === 'string') text += chunk.delta;
+      // `delta` is an object (`{ content, reasoning, toolCalls }`); a `typeof === 'string'` test here was
+      // dead, so every streamed turn recorded an empty answer and a usage-less provider looked unmetered.
+      if (typeof chunk.delta.content === 'string' && chunk.delta.content) text += chunk.delta.content;
       await writeStreamData(response, `data: ${JSON.stringify(toOpenAIChunk(chunk))}\n\n`, signal);
     }
     // **The signal is checked before success is claimed** (1.60.0).
@@ -1769,6 +1774,9 @@ export function parseMaxTokens(body: Record<string, unknown>) {
   const value = hasCompletionTokens ? body.max_completion_tokens : body.max_tokens;
   if (value === undefined) return undefined;
   if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) throw invalidRequest('max_tokens must be a positive integer.');
+  // `Number.isInteger(1e300)` is true. Without a ceiling the value is forwarded to the provider and enters
+  // the budget hold as a worst-case cost, so a typo can refuse a request that would otherwise proceed.
+  if (value > 1_000_000) throw invalidRequest('max_tokens must be at most 1000000.');
   return value;
 }
 

@@ -347,6 +347,7 @@ function repoVersion(): Plugin {
 }
 
 export default defineConfig({
+  preview: { headers: { 'content-security-policy': "frame-ancestors 'none'", 'x-frame-options': 'DENY' } },
   plugins: [
     dashboardFallback(), gatewayProxy(), logoPolarity(), react(), tailwindcss(), repoVersion()],
   server: {
@@ -360,6 +361,12 @@ export default defineConfig({
      * variable crosses that boundary intact, whatever the package manager does with arguments.
      */
     port: Number(process.env.OMNIHILBRAS_DASHBOARD_PORT) || 20137,
+    /**
+     * The same anti-framing policy the shipped server sends. A dev dashboard framed by another origin is
+     * the same clickjacking target, because the Vite proxy also presents the dashboard token for
+     * same-origin requests.
+     */
+    headers: { 'content-security-policy': "frame-ancestors 'none'", 'x-frame-options': 'DENY' },
     /**
      * An explicitly requested port is not a suggestion.
      *

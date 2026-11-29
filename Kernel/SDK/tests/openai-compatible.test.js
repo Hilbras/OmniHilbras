@@ -240,3 +240,73 @@ test('a reasoningEffort reaches an OpenAI-compatible provider as reasoning_effor
   await adapter.chat({ model: 'acme-1', messages: [{ role: 'user', content: 'hi' }] }, { credential: { type: 'api-key', value: 'k' } });
   assert.equal('reasoning_effort' in JSON.parse(transport.calls[1].body), false, 'an unset effort is not invented');
 });
+
+test('a thinking model’s streamed reasoning is carried, not dropped', async () => {
+  // Measured against TokenRouter: its own stream carried 25 `reasoning_content` deltas for one turn, the
+  // gateway's carried none, and the usage record counted the reasoning tokens the model had produced. The
+  // parser read role/content/tool_calls and nothing else, so every OpenAI-compatible thinking model answered
+  // through this gateway looked like it had never thought.
+  const transport = createTransport({
+    stream: async function* () {
+      yield 'data: {"id":"chunk-1","model":"acme-1","choices":[{"delta":{"role":"assistant","reasoning_content":"We"}}]}\n\n';
+      yield 'data: {"id":"chunk-2","choices":[{"delta":{"reasoning_content":" need 17*23."}}]}\n\n';
+      // The second spelling some proxies use, in the same stream: it must reach the client the same way.
+      yield 'data: {"id":"chunk-3","choices":[{"delta":{"reasoning":" So: 391."}}]}\n\n';
+      yield 'data: {"id":"chunk-4","choices":[{"delta":{"content":"391"}}]}\n\n';
+      yield 'data: {"id":"chunk-5","choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"completion_tokens_details":{"reasoning_tokens":9}}}\n\n';
+      yield 'data: [DONE]\n\n';
+    },
+  });
+  const adapter = createAdapter(transport);
+  const chunks = [];
+  for await (const chunk of adapter.streamChat({ model: 'acme-1', messages: [{ role: 'user', content: '17*23?' }] }, { credential: { type: 'api-key', value: 'k' } })) {
+    chunks.push(chunk);
+  }
+  assert.deepEqual(
+    chunks.map((chunk) => chunk.delta.reasoning).filter(Boolean),
+    ['We', ' need 17*23.', ' So: 391.'],
+    'every reasoning delta reaches the chunk stream',
+  );
+  assert.equal(chunks.find((chunk) => chunk.delta.content)?.delta.content, '391', 'the answer is untouched');
+  assert.equal(chunks.at(-1).usage?.reasoningTokens, 9, 'the reasoning token count still travels');
+});
+
+test('a reasoning-only stream is a payload, not an empty completion', async () => {
+  // A stream whose only delta is reasoning still said something. Treating it as empty answered
+  // `INVALID_RESPONSE` for a turn the provider completed.
+  const transport = createTransport({
+    stream: async function* () {
+      yield 'data: {"id":"chunk-1","choices":[{"delta":{"reasoning_content":"thinking"}}]}\n\n';
+      yield 'data: {"id":"chunk-2","choices":[{"delta":{},"finish_reason":"stop"}]}\n\n';
+      yield 'data: [DONE]\n\n';
+    },
+  });
+  const adapter = createAdapter(transport);
+  const chunks = [];
+  for await (const chunk of adapter.streamChat({ model: 'acme-1', messages: [{ role: 'user', content: 'hi' }] }, { credential: { type: 'api-key', value: 'k' } })) {
+    chunks.push(chunk);
+  }
+  assert.equal(chunks[0].delta.reasoning, 'thinking');
+  assert.equal(chunks.at(-1).finishReason, 'stop');
+});
+
+test('a non-streaming answer’s reasoning is carried too', async () => {
+  const transport = createTransport({
+    request: async () => ({
+      status: 200,
+      headers: new Headers(),
+      data: {
+        id: 'response-1',
+        model: 'acme-1',
+        choices: [{
+          message: { role: 'assistant', content: '391', reasoning_content: '17*23 = 391.' },
+          finish_reason: 'stop',
+        }],
+      },
+    }),
+  });
+  const adapter = createAdapter(transport);
+  const response = await adapter.chat({ model: 'acme-1', messages: [{ role: 'user', content: '17*23?' }] }, { credential: { type: 'api-key', value: 'k' } });
+  assert.equal(response.message.reasoning, '17*23 = 391.');
+  assert.equal(response.message.content, '391');
+});

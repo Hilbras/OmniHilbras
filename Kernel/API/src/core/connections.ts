@@ -1,8 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scryptSync } from 'node:crypto';
-import { chmod, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { assertSafeProviderRequestUrl, type ModelImportPolicy, type ProviderCapabilities, type ProviderCredential, type ProviderId } from './index.js';;
-import { defaultStateDirectory, ensureSecureDirectory, isNodeError, readOptionalFile, withFileLock } from './secure-store.js';
+import { atomicCreateExclusive, defaultStateDirectory, ensureSecureDirectory, isNodeError, readOptionalFile, withFileLock } from './secure-store.js';
 import { createStateDocument, type StateDocument } from './state-document.js';
 import { DEFAULT_TIMEOUT_MS } from './timeout-policy.js';
 import type { ConnectionSecretStore } from './runtime.js';
@@ -670,7 +670,12 @@ function backupRecord(record: ConnectionRecord): BackupConnection['connection'] 
 
 /** The inverse of `backupRecord`: the stored form, with `hasCredential` answered by the credential beside it. */
 function asStoredRecord(entry: BackupConnection): ConnectionRecord {
-  return { ...entry.connection, hasCredential: entry.credential !== undefined };
+  const hasCredential = entry.credential !== undefined;
+  const { credentialConnectionId: _link, ...connection } = entry.connection;
+  // A backup record carrying a credential is not a linked record, whatever its file said. Parse already
+  // drops the link for `hasCredential: true`; this covers a backup whose record omitted the flag while
+  // carrying a credential beside it.
+  return { ...connection, ...(hasCredential ? {} : (_link ? { credentialConnectionId: _link } : {})), hasCredential };
 }
 
 /**
@@ -1386,14 +1391,16 @@ export class LocalConnectionStore implements ConnectionStore, ConnectionSecretSt
     // provider the two are the same string, which is why an existing vault
     // still resolves after this change.
     const listedConnectionIds = new Set([...this.connections.values()].filter((connection) => connection.hasCredential).map((connection) => connection.id));
-    let discardedOrphans = false;
     for (const key of this.credentials.keys()) {
-      if (!listedConnectionIds.has(key)) {
-        this.credentials.delete(key);
-        discardedOrphans = true;
-      }
+      if (!listedConnectionIds.has(key)) this.credentials.delete(key);
     }
-    if (discardedOrphans) await this.persistSecrets();
+    // **Prune in memory only.** This used to persist the pruned map from `load()`, which every read
+    // reaches without the vault lock. Two gateways on one vault (the desktop app and the CLI) then had a
+    // window in which the writer had saved the credential and not yet the metadata describing it: the
+    // reader classified that credential as an orphan, deleted it, and rewrote the file — losing a
+    // credential the other process had just saved, permanently. Dropping the entry here keeps it unusable
+    // in this process and leaves the bytes intact; the next real save rewrites the file under the lock.
+    true;
     for (const connection of this.connections.values()) {
       if (!this.credentials.has(connection.id)) connection.hasCredential = false;
     }
@@ -1466,12 +1473,10 @@ export class LocalConnectionStore implements ConnectionStore, ConnectionSecretSt
     }
 
     const generated = randomBytes(32);
-    try {
-      await writeFile(this.keyPath, `${generated.toString('base64')}\n`, { flag: 'wx', mode: 0o600 });
-    } catch (error) {
-      if (!isNodeError(error) || error.code !== 'EEXIST') throw error;
-    }
-    await chmod(this.keyPath, 0o600);
+    // Durable before the name can be opened: a key file that exists but is empty, short or zero-filled is
+    // an unrecoverable vault (the encrypted credentials are already durable, and a fresh key cannot read
+    // them). `atomicCreateExclusive` fsyncs the bytes, links the name into place, and never overwrites.
+    await atomicCreateExclusive(this.keyPath, `${generated.toString('base64')}\n`);
     const created = await readFile(this.keyPath, 'utf8');
     return normalizeMasterKey(Buffer.from(created.trim(), 'base64'));
   }
@@ -1676,7 +1681,11 @@ function parseRecord(value: unknown): ConnectionRecord {
     ...(typeof value.credentialFingerprint === 'string' && value.credentialFingerprint ? { credentialFingerprint: value.credentialFingerprint } : {}),
     modelPolicy: value.modelPolicy === undefined ? 'all' : value.modelPolicy,
     ...(Array.isArray(value.providers) ? { providers: value.providers.filter((id): id is ProviderId => typeof id === 'string') } : {}),
-    ...(typeof value.credentialConnectionId === 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(value.credentialConnectionId)
+    // The store's invariant, applied on the read path as well: only a credential-less record may point at
+    // another's credential. A backup that predates the save-path fix carries both fields, and trusting it
+    // re-created the defect — the card showed its own sign-in while requests were authenticated with the
+    // linked account's token.
+    ...(value.hasCredential !== true && typeof value.credentialConnectionId === 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(value.credentialConnectionId)
       ? { credentialConnectionId: value.credentialConnectionId }
       : {}),
     modelIds: modelLists.modelIds,

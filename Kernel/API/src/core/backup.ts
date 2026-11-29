@@ -64,7 +64,10 @@ function boundedKdf(kdf: BackupEnvelope['kdf'] | undefined): { N: number; r: num
   if (![N, r, p].every((value) => Number.isSafeInteger(value) && value >= 1)) {
     throw new Error('The backup uses invalid KDF parameters.');
   }
-  if (N < 2 || (N & (N - 1)) !== 0 || N > 65_536 || r > 32 || p > 16 || 128 * N * r > 64 * 1024 * 1024) {
+  // Work scales with p as well as with N and r, and the default is N=16384, r=8, p=1. `maxmem` bounds only
+  // 128*N*r, so p=16 was a measured ~1.4 s of synchronous scrypt on the event loop per request; the total
+  // product is the bound that matters, and p is capped on its own so a small N cannot buy a large p.
+  if (N < 2 || (N & (N - 1)) !== 0 || N > 65_536 || r > 32 || p > 4 || 128 * N * r * p > 96 * 1024 * 1024) {
     throw new Error('The backup uses unsupported KDF parameters.');
   }
   return { N, r, p };
@@ -79,15 +82,21 @@ export function decryptBackup(envelope: unknown, passphrase: string): unknown {
   if (typeof value.data !== 'string' || value.data.length > MAX_ENVELOPE_CHARS) throw new Error('The backup payload is too large.');
   if (typeof value.iv !== 'string' || typeof value.tag !== 'string' || typeof value.kdf.salt !== 'string') throw new Error('The backup is missing its encryption parameters.');
   const { N, r, p } = boundedKdf(value.kdf);
-  const key = scryptSync(secret, Buffer.from(value.kdf.salt, 'base64'), 32, {
+  // Fixed lengths, because this gateway writes 16/12/16 and accepts nothing else. Unbounded base64 strings
+  // were copied and hashed before any KDF bound applied.
+  const salt = Buffer.from(value.kdf.salt, 'base64');
+  const iv = Buffer.from(value.iv, 'base64');
+  const tag = Buffer.from(value.tag, 'base64');
+  if (salt.length !== 16 || iv.length !== 12 || tag.length !== 16) throw new Error('The backup is missing its encryption parameters.');
+  const key = scryptSync(secret, salt, 32, {
     N,
     r,
     p,
     maxmem: 64 * 1024 * 1024,
   });
   try {
-    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(value.iv, 'base64'));
-    decipher.setAuthTag(Buffer.from(value.tag, 'base64'));
+    const decipher = createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
     const plain = Buffer.concat([decipher.update(Buffer.from(value.data, 'base64')), decipher.final()]);
     return JSON.parse(plain.toString('utf8')) as unknown;
   } catch {

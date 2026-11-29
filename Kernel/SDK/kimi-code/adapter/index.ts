@@ -1,4 +1,5 @@
 import { ProviderError } from '@omnihilbras/sdk-shared/errors';
+import { reasoningFrom } from '@omnihilbras/sdk-shared/openai-compatible';
 import { parseSseJson, parseSseStream } from '@omnihilbras/sdk-shared/streaming';
 import { FetchHttpTransport, type HttpTransport } from '@omnihilbras/sdk-shared/transport';
 import { assertSafeProviderHeaderValue, normalizeProviderBaseUrl, resolveProviderUrl, sanitizeProviderHeaders } from '@omnihilbras/sdk-shared/url';
@@ -193,6 +194,9 @@ type OpenAIChoice = {
   message?: {
     role?: string;
     content?: string | null;
+    /** Kimi's thinking models stream `reasoning_content`; some proxies use `reasoning`. */
+    reasoning_content?: string;
+    reasoning?: string;
     tool_calls?: Array<{ id?: string; type?: string; function?: { name?: string; arguments?: string } }>;
   };
   finish_reason?: string | null;
@@ -209,7 +213,7 @@ type OpenAIResponse = {
 type OpenAIStreamChunk = OpenAIResponse & {
   error?: { message?: string };
   choices?: Array<{
-    delta?: { role?: string; content?: string | null; tool_calls?: Array<{ index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }> };
+    delta?: { role?: string; content?: string | null; reasoning_content?: string; reasoning?: string; tool_calls?: Array<{ index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }> };
     finish_reason?: string | null;
   }>;
 };
@@ -427,12 +431,14 @@ export class KimiCodeAdapter implements ProviderAdapter {
       }
       const choice = payload.choices?.[0];
       const delta = choice?.delta;
+      const reasoning = reasoningFrom(delta);
       yield {
         id: payload.id ?? `stream-${request.model}`,
         providerId: this.id,
         model: payload.model ?? request.model,
         delta: {
           ...(delta?.role ? { role: normalizeRole(delta.role) } : {}),
+          ...(reasoning ? { reasoning } : {}),
           ...(delta?.content ? { content: delta.content } : {}),
           ...(delta?.tool_calls?.length ? { toolCalls: delta.tool_calls.map(normalizeToolCallDelta) } : {}),
         },
@@ -665,6 +671,7 @@ export class KimiCodeAdapter implements ProviderAdapter {
     const choice = response.choices?.[0];
     if (!choice?.message) throw invalidResponse(this.id, 'Kimi returned no message.');
     const content = choice.message.content ?? '';
+    const reasoning = reasoningFrom(choice.message);
     const toolCalls = choice.message.tool_calls?.filter((call) => call.function?.name).map((call, index) => ({
       id: call.id ?? `call-${index}`,
       type: 'function' as const,
@@ -679,6 +686,7 @@ export class KimiCodeAdapter implements ProviderAdapter {
         role: 'assistant',
         // Empty content with tool calls is a real answer, not a missing one — see `parseMessage`.
         content: toolCalls?.length && !content ? null : content,
+        ...(reasoning ? { reasoning } : {}),
         ...(toolCalls?.length ? { toolCalls } : {}),
       },
       finishReason: normalizeFinishReason(choice.finish_reason),

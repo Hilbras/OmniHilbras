@@ -200,12 +200,17 @@ function isLoopbackHostHeader(host: string | undefined) {
  * A caller with no credential counts as `local`, which is what a gateway without enforcement sees.
  */
 function rateLimitCaller(request: IncomingMessage): string {
-  const presented = request.headers.authorization
-    ?? request.headers['x-api-key']
-    ?? request.headers['x-goog-api-key'];
-  const value = Array.isArray(presented) ? presented[0] : presented;
+  /**
+   * The **canonical** credential, not the raw header.
+   *
+   * Authentication trims the Bearer value and is case-insensitive on the scheme; this bucket used to hash
+   * whatever string arrived, so `Bearer KEY`, `bearer KEY`, `Bearer   KEY` and `BEARER KEY` created four
+   * buckets that all authenticated as one key — one valid key bypassed the limit by varying whitespace.
+   * A missing or unrecognised credential shares the `local` bucket instead of getting one per unique string.
+   */
+  const value = extractApiKey(request);
   if (!value) return 'local';
-  return createHash('sha256').update(String(value)).digest('hex').slice(0, 32);
+  return createHash('sha256').update(value).digest('hex').slice(0, 32);
 }
 
 /**
@@ -482,7 +487,7 @@ export async function startGatewayServer(options: {
  * were already reachable, because `authorize()` returns before it can refuse anything. What changed is that
  * a gateway *with* keys enforced now answers the navigation the same way a gateway without them does.
  */
-const MANAGEMENT_PREFIXES = ['/metrics', '/v1/connections', '/v1/keys', '/v1/audit', '/v1/openapi', '/v1/jobs', '/v1/oauth', '/v1/settings', '/v1/web-cookie', '/v1/routing', '/v1/usage', '/v1/spend', '/v1/guardrails', '/v1/batches', '/v1/webhooks', '/v1/cache', '/v1/rerank', '/v1/prompts', '/v1/providers', '/v1/logs', '/v1/events', '/v1/health', '/v1/system', '/v1/backup', '/v1/token-saver', '/v1/virtual-models', '/v1/skills', '/v1/workspaces', '/v1/tunnels', '/v1/mitm', '/v1/proxy-pools', '/v1/provider-nodes', '/v1/observability', '/v1/pxpipe', '/v1/locale', '/v1/audio/speech', '/v1/audio/transcriptions', '/v1/search', '/v1/runtime', '/v1/fetch', '/v1/translators', '/v1/systemone'] as const;
+const MANAGEMENT_PREFIXES = ['/metrics', '/v1/mcp', '/v1/connections', '/v1/keys', '/v1/audit', '/v1/openapi', '/v1/jobs', '/v1/oauth', '/v1/settings', '/v1/web-cookie', '/v1/routing', '/v1/usage', '/v1/spend', '/v1/guardrails', '/v1/batches', '/v1/webhooks', '/v1/cache', '/v1/rerank', '/v1/prompts', '/v1/providers', '/v1/logs', '/v1/events', '/v1/health', '/v1/system', '/v1/backup', '/v1/token-saver', '/v1/virtual-models', '/v1/skills', '/v1/workspaces', '/v1/tunnels', '/v1/mitm', '/v1/proxy-pools', '/v1/provider-nodes', '/v1/observability', '/v1/pxpipe', '/v1/locale', '/v1/audio/speech', '/v1/audio/transcriptions', '/v1/search', '/v1/runtime', '/v1/fetch', '/v1/translators', '/v1/systemone'] as const;
 
 function isManagementPath(pathname: string) {
   return MANAGEMENT_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
@@ -497,11 +502,26 @@ function isManagementPath(pathname: string) {
  * health, routing, observability, token-saver, virtual models, skills, workspaces, tunnels and pool metadata —
  * and nothing that can mint, export or change a credential.
  */
-const VIEWER_READ_PREFIXES = ['/metrics', '/v1/connections', '/v1/providers', '/v1/usage', '/v1/logs', '/v1/events', '/v1/health', '/v1/system', '/v1/routing', '/v1/observability', '/v1/token-saver', '/v1/virtual-models', '/v1/skills', '/v1/workspaces', '/v1/tunnels', '/v1/proxy-pools', '/v1/provider-nodes', '/v1/translators', '/v1/locale'] as const;
+const VIEWER_READ_PREFIXES = ['/metrics', '/v1/connections', '/v1/providers', '/v1/usage', '/v1/logs', '/v1/events', '/v1/health', '/v1/system', '/v1/routing', '/v1/observability', '/v1/virtual-models', '/v1/skills', '/v1/workspaces', '/v1/tunnels', '/v1/proxy-pools', '/v1/provider-nodes', '/v1/translators', '/v1/locale'] as const;
 
 function viewerMayRead(method: string, pathname: string) {
   if (method !== 'GET' && method !== 'HEAD') return false;
   return VIEWER_READ_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+}
+
+/**
+ * A route allowlist confines a key **everywhere**, not only at inference dispatch.
+ *
+ * `allowedRoutes` is documented as "Route paths this key may call"; it used to be checked in
+ * `reserveBudget` alone, which only LLM handlers reach. A key minted with
+ * `allowedRoutes: ['/v1/chat/completions']` could therefore `POST /v1/keys` and receive an unrestricted
+ * owner key, or `POST /v1/backup/export` and take the whole credential vault. An absent or empty list is
+ * the unrestricted owner the dashboard creates, so existing keys keep working.
+ */
+function restrictedKeyMayManage(principal: { allowedRoutes?: string[] }, pathname: string) {
+  const allowed = principal.allowedRoutes;
+  if (!allowed || allowed.length === 0) return true;
+  return allowed.includes(pathname);
 }
 
 async function handleRequest(request: IncomingMessage, response: ServerResponse, service: GatewayService, options: GatewayServerOptions, origin: string | undefined, auth: AuthContext) {
@@ -531,6 +551,9 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse,
         if (principal?.role === 'viewer' && !viewerMayRead(request.method ?? 'GET', requestUrl.pathname)) {
           throw new ProviderError('FORBIDDEN', 'This API key is read-only.', { publicMessage: 'This API key is read-only.' });
         }
+        if (principal && !restrictedKeyMayManage(principal, requestUrl.pathname)) {
+          throw new ProviderError('FORBIDDEN', 'This API key is not allowed to manage the gateway.', { publicMessage: 'This API key is not allowed to manage the gateway.' });
+        }
         // The routes read `auth.apiKey.workspaceId` for scope; the gate is the one place that knows
         // which key survived authentication.
         if (principal) requestAuth = { ...auth, kind: 'api-key', apiKey: principal };
@@ -546,6 +569,15 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse,
     if (isPublicLlmRoute(request.method, requestUrl.pathname) && !isTrustedDashboard(requestAuth)) {
       try {
         const principal = await service.authorizePublicRequest(extractApiKey(request));
+        /**
+         * A read-only key reads. It does not spend: inference, images, video, embeddings and count_tokens
+         * all reach a provider and cost money, and the viewer check used to exist only inside the
+         * management branch, so a viewer key could run paid turns all day. `GET /v1/models` stays open
+         * because discovery is not spend and an agent needs it to start.
+         */
+        if (principal?.role === 'viewer' && !(request.method === 'GET' && requestUrl.pathname === '/v1/models')) {
+          throw new ProviderError('FORBIDDEN', 'This API key is read-only.', { publicMessage: 'This API key is read-only.' });
+        }
         if (principal) requestAuth = { ...requestAuth, kind: 'api-key', apiKey: principal };
       } catch (error) {
         sendError(response, error, false);

@@ -1,4 +1,5 @@
 import { ProviderError } from '@omnihilbras/sdk-shared/errors';
+import { reasoningFrom } from '@omnihilbras/sdk-shared/openai-compatible';
 import { parseSseJson, parseSseStream } from '@omnihilbras/sdk-shared/streaming';
 import { FetchHttpTransport, type HttpTransport } from '@omnihilbras/sdk-shared/transport';
 import { normalizeProviderBaseUrl, resolveProviderUrl, sanitizeProviderHeaders } from '@omnihilbras/sdk-shared/url';
@@ -62,7 +63,7 @@ type OpenAIChatResponse = {
   model?: string;
   created?: number;
   choices?: Array<{
-    message?: { role?: string; content?: string | null; tool_calls?: Array<{ id?: string; type?: string; function?: { name?: string; arguments?: string } }> };
+    message?: { role?: string; content?: string | null; reasoning_content?: string; reasoning?: string; tool_calls?: Array<{ id?: string; type?: string; function?: { name?: string; arguments?: string } }> };
     finish_reason?: string | null;
   }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; prompt_tokens_details?: { cached_tokens?: number }; completion_tokens_details?: { reasoning_tokens?: number } };
@@ -71,7 +72,7 @@ type OpenAIChatResponse = {
 type OpenAIChatChunk = OpenAIChatResponse & {
   error?: { message?: string };
   choices?: Array<{
-    delta?: { role?: string; content?: string | null; tool_calls?: Array<{ index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }> };
+    delta?: { role?: string; content?: string | null; reasoning_content?: string; reasoning?: string; tool_calls?: Array<{ index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }> };
     finish_reason?: string | null;
   }>;
 };
@@ -247,12 +248,15 @@ class KiloCodeAdapter implements ProviderAdapter {
       }
       const choice = payload.choices?.[0];
       const delta = choice?.delta;
+      // A unified gateway serves thinking models too; the reasoning used to be dropped here.
+      const reasoning = reasoningFrom(delta);
       yield {
         id: payload.id ?? `stream-${request.model}`,
         providerId: this.id,
         model: payload.model ?? request.model,
         delta: {
           ...(delta?.role ? { role: normalizeRole(delta.role) } : {}),
+          ...(reasoning ? { reasoning } : {}),
           ...(delta?.content ? { content: delta.content } : {}),
           ...(delta?.tool_calls?.length ? { toolCalls: delta.tool_calls.map(normalizeToolCallDelta) } : {}),
         },
@@ -330,6 +334,7 @@ class KiloCodeAdapter implements ProviderAdapter {
   private toChatResponse(response: OpenAIChatResponse, requestedModel: string): ChatResponse {
     const choice = response.choices?.[0];
     if (!choice?.message) throw invalidResponse(this.id, 'Kilo Code returned no message.');
+    const reasoning = reasoningFrom(choice.message);
     return {
       id: response.id ?? `chat-${requestedModel}`,
       providerId: this.id,
@@ -338,6 +343,7 @@ class KiloCodeAdapter implements ProviderAdapter {
       message: {
         role: 'assistant',
         content: choice.message.content ?? '',
+        ...(reasoning ? { reasoning } : {}),
         // The non-streaming path used to drop these while the streaming path kept them, so the same
         // provider returned tool calls on one lane and an empty answer with `tool_calls` on the other.
         ...(choice.message.tool_calls?.length

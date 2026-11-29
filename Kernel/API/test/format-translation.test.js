@@ -126,3 +126,36 @@ test('chat completion reframes back to Anthropic content blocks', () => {
   assert.equal(withTool.stop_reason, 'tool_use');
   assert.deepEqual(withTool.content, [{ type: 'tool_use', id: 't1', name: 'read', input: { path: 'x' } }]);
 });
+
+test('a non-streaming thinking answer carries its reasoning as a thinking block, not prose', () => {
+  const body = chatToMessagesBody({
+    id: 'resp_1',
+    model: 'm',
+    createdAt: '2026-11-29T00:00:00.000Z',
+    content: '391',
+    reasoning: '17*23 = 391.',
+  });
+  assert.deepEqual(body.content, [
+    { type: 'thinking', thinking: '17*23 = 391.' },
+    { type: 'text', text: '391' },
+  ]);
+});
+
+test('a truncated answer says max_tokens and does not invent a tool call with empty input', () => {
+  const body = chatToMessagesBody({
+    id: 'resp_1',
+    model: 'm',
+    createdAt: '2026-11-29T00:00:00.000Z',
+    content: 'The answer is',
+    finishReason: 'length',
+    // The provider stopped mid-JSON; this parses as neither an object nor a complete call.
+    toolCalls: [{ id: 'call_1', function: { name: 'run', arguments: '{"path":' } }],
+  });
+  assert.equal(body.stop_reason, 'max_tokens', 'a truncated turn looked complete');
+  assert.deepEqual(body.content, [{ type: 'text', text: 'The answer is' }], 'a broken tool call was emitted as a call');
+});
+
+test('a content-filtered answer is reported as a refusal', () => {
+  const body = chatToMessagesBody({ id: 'r', model: 'm', createdAt: '2026-11-29T00:00:00.000Z', content: '', finishReason: 'content_filter' });
+  assert.equal(body.stop_reason, 'refusal');
+});

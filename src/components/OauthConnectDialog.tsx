@@ -278,7 +278,12 @@ export function OauthConnectDialog({ providerId, providerName, riskNotice, signI
       const message = typeof data.message === 'string' ? data.message : 'The sign-in did not complete.';
       finish({ status: 'failed', error: message });
     };
-    const onMessage = (event: MessageEvent) => onPayload(event.data);
+    const onMessage = (event: MessageEvent) => {
+      // The callback page posts from the window this dialog opened. The session id is checked inside
+      // `onPayload`; requiring the source as well means another window cannot present the id at all.
+      if (event.source !== signInWindowRef.current) return;
+      onPayload(event.data);
+    };
     let channel: BroadcastChannel | null = null;
     try {
       channel = new BroadcastChannel('omnihilbras:sign-in');

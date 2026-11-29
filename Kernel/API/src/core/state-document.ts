@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicWrite, defaultStateDirectory, fileStamp, readOptionalText } from './secure-store.js';
 
@@ -136,8 +137,16 @@ function openDatabase(directory: string): SqliteStateDatabase | undefined {
   const existing = databases.get(path);
   if (existing) return existing;
   try {
+    // A fresh install with the SQLite backend used to open this before the directory existed, fail, and
+    // silently fall back to JSON for that process. Create the 0700 directory first, then make the database
+    // and its journal owner-only: unlike every JSON store (`atomicWrite`, 0600) this file held tunnel
+    // tokens, proxy passwords and webhook secrets with the umask's mode.
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
     const { DatabaseSync } = requireNode('node:sqlite') as { DatabaseSync: DatabaseSyncCtor };
     const database = new SqliteStateDatabase(DatabaseSync, path);
+    for (const file of [path, `${path}-wal`, `${path}-shm`]) {
+      if (existsSync(file)) chmodSync(file, 0o600);
+    }
     databases.set(path, database);
     return database;
   } catch {

@@ -148,6 +148,9 @@ export function KiroConnectDialog({ providerName, riskNotice, signInWindow, onCo
     const opened = signInWindowRef.current;
     if (opened && !opened.closed) return true;
     const created = window.open('about:blank', '_blank');
+    // Sever `opener` before this tab is navigated to Kiro: the provider page must not be able to navigate the
+    // dashboard it was opened from.
+    if (created) created.opener = null;
     signInWindowRef.current = created ?? null;
     return Boolean(created);
   }, []);
