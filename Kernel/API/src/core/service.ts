@@ -742,7 +742,7 @@ export class GatewayService {
     this.apiKeys = new ApiKeyManager(this.apiKeyStore);
     this.connections = new ConnectionManager(this.connectionStore, {
       lock: (operation) => this.withProviderLock(connectionMutationLock, operation),
-      canValidate: (providerId) => this.providers.canValidateCredential(providerId),
+      canValidate: (providerId, credential) => this.providers.canValidateCredential(providerId, credential),
       validate: async (providerId, credential, signal) => { await this.validateConnectionCredentialUnlocked(providerId, credential, signal); },
       discover: ({ providerId, credential, policy, signal, pendingEndpoint }) =>
         this.discoverConnectionModels(providerId, credential, policy, signal, pendingEndpoint),
@@ -868,14 +868,19 @@ export class GatewayService {
       .onDemand('clinepass', ({ connection }) => this.clinepassAdapter(connection?.id ?? 'clinepass'), { validation: 'none' })
       .onDemand('apmix', () => this.apmixAdapter(), { validation: 'none' })
       .onDemand('beatapi', () => this.beatapiAdapter(), { validation: 'none' })
-      // `validateOnSave`: Nous publishes its model catalog unauthenticated, so a save that only read
-      // the catalog would accept any string as a key. The adapter proves it with one 1-token inference.
-      .onDemand('nous', ({ providerId, connection }) => this.nousAdapter(connection?.id ?? providerId), { validateOnSave: true, validation: 'credential' })
+      // `validateOnSave: 'api-key'`: a pasted key must be proved — Nous publishes its model catalog
+      // unauthenticated, so a catalog read would accept any string, and the adapter proves a key with
+      // one 1-token inference. An OAuth grant is not re-probed: the device exchange already proved it,
+      // and the inference probe answers 403 for an account whose free probe model is unavailable.
+      // That is not a fact about the sign-in, and re-probing used to discard a grant the portal had
+      // just approved, which the dialog reports as "Sign-in did not finish".
+      .onDemand('nous', ({ providerId, connection }) => this.nousAdapter(connection?.id ?? providerId), { validateOnSave: 'api-key', validation: 'credential' })
       .onDemand('opencode', () => this.zenAdapter(), { validation: 'credential' })
       // OpenCode Go is the same wire on the subscription lane (`/zen/go`), so it is the same adapter with
-      // a different base and id. `validateOnSave`: both lanes judge a key — measured on Zen, where the
-      // listing answers 401 for a bad one — so a save proves it rather than trusting it.
-      .onDemand('opencode-go', () => this.opencodeGoAdapter(), { validateOnSave: true, validation: 'credential' })
+      // a different base and id. A pasted key is judged by the lane — measured on Zen, where the listing
+      // answers 401 for a bad one — but an OAuth sign-in's exchange is its proof; re-probing it can fail
+      // for a plan or quota reason and lose a grant that was just approved.
+      .onDemand('opencode-go', () => this.opencodeGoAdapter(), { validateOnSave: 'api-key', validation: 'credential' })
       .onDemand(opencodeConsoleProviderId, ({ providerId, connection }) => this.opencodeConsoleAdapter(connection?.id ?? providerId), { validation: 'credential' })
       .onDemand(kimiCodeProviderId, ({ providerId, connection }) => this.kimiCodeAdapter(connection?.id ?? providerId), { validation: 'none' })
       .onDemand(claudeCodeProviderId, ({ providerId, connection }) => this.claudeCodeAdapter(connection?.id ?? providerId), { validation: 'none' })

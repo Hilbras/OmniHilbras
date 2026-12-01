@@ -1,6 +1,6 @@
 import { providerRegistryRow } from '@omnihilbras/tools';
 import { OpenAICompatibleAdapter, type OpenAICompatibleAdapterOptions } from '@omnihilbras/sdk-openai';
-import type { ProviderAdapter, ProviderRegistry } from './index.js';
+import type { ProviderAdapter, ProviderCredential, ProviderRegistry } from './index.js';
 import { providerAlias } from './provider-alias.js';
 import { providerClientHeaders } from './provider-client-identity.js';
 import { providerResponsesPath } from './provider-responses-lane.js';
@@ -116,8 +116,13 @@ export type OnDemandOptions = {
    *
    * Defaults to false. Guessing `true` because an adapter happens to have a validator is how a save
    * button starts opening browsers.
+   *
+   * `'api-key'` validates a pasted key but not an OAuth credential. The token exchange already
+   * proved that grant; running the key probe afterwards can reject it for a reason that is not
+   * about the sign-in — Nous answers 403 for an account whose free probe model is unavailable, and
+   * that used to discard a grant the portal had just approved.
    */
-  validateOnSave?: boolean;
+  validateOnSave?: boolean | 'api-key';
   /**
    * What a Check request may do with a candidate key. Defaults to `none` so an undeclared provider
    * cannot silently inherit a catalog read that proves nothing.
@@ -186,11 +191,17 @@ export class ProviderResolver {
    * A registered adapter is asked what it can do. An on-demand one is asked what it *declared*,
    * because a factory cannot be inspected without building the adapter — and building it to answer
    * a question is how a save button ends up opening a browser.
+   *
+   * `'api-key'` depends on the credential, which is why the credential is part of the question: an
+   * OAuth grant was proved by its exchange and must not be re-judged by a probe that can fail for
+   * reasons unrelated to the sign-in.
    */
-  canValidateCredential(providerId: string): boolean {
+  canValidateCredential(providerId: string, credential?: ProviderCredential): boolean {
     const registered = this.registry.get(providerId);
     if (registered) return Boolean(registered.validateCredential);
-    return this.onDemandOptions.get(providerId)?.validateOnSave === true;
+    const policy = this.onDemandOptions.get(providerId)?.validateOnSave;
+    if (policy === 'api-key') return credential?.type !== 'oauth';
+    return policy === true;
   }
 
   /**

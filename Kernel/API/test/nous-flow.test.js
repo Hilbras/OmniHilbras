@@ -144,6 +144,27 @@ test('an approved sign-in saves the connection with the agent key', async () => 
   });
 });
 
+test('an approved sign-in survives a refused free-model probe', async () => {
+  // Regression: `validateOnSave` ran the Nous key probe after the device flow, and Nous answers 403
+  // for an account whose free probe model is unavailable. The exchange had proved the grant; the
+  // probe discarded it and the dialog reported "Sign-in did not finish".
+  const connectionStore = new InMemoryConnectionStore();
+  const scripted = completedSignIn();
+  const { service, key } = await buildService((request) => {
+    if (request.url.includes('/chat/completions')) return { status: 403, data: { error: { message: 'Forbidden' } } };
+    return scripted(request);
+  }, { connectionStore });
+  await withServer(service, async (base) => {
+    const started = await (await startFlow(base, key)).json();
+    const status = await (await fetch(`${base}/v1/oauth/nous/session/${started.sessionId}`, { headers: { authorization: `Bearer ${key}` } })).json();
+    assert.equal(status.status, 'connected', status.error);
+    const saved = (await connectionStore.list()).find((connection) => connection.providerId === 'nous');
+    assert.ok(saved, 'the approved grant is stored even when the probe is refused');
+    const credential = await connectionStore.get(saved.id);
+    assert.equal(credential.value, 'sk-agent-1');
+  });
+});
+
 test('an add-account sign-in reserves its own connection id and keeps the first', async () => {
   const connectionStore = new InMemoryConnectionStore();
   const { service, key } = await buildService(completedSignIn(), { connectionStore });

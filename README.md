@@ -29,7 +29,7 @@
   </p>
 </div>
 
-**Current version: 4.11.3**
+**Current version: 4.11.4**
 
 OmniHilbras sits between your application and the model providers you already use. It gives every client
 one OpenAI-compatible endpoint, keeps credentials on your machine, and decides which saved account serves
@@ -43,9 +43,9 @@ app, an Android companion shell and the `omnihilbras` command line.
 
 <sub>Counts are from this tree: the cards come from `Kernel/SDK/_shared/src/provider-manifests.ts`; the packages are the provider directories under `Kernel/SDK/` (which also holds `_shared` and `tests`). Several cards share one adapter package.</sub>
 
-> **Latest:** [4.11.3](./docs/MIGRATION-4.11.3.md) — a paused connection is a refusal, not a crash, and history
-> trim keeps small and user messages · [4.11.1](./docs/MIGRATION-4.11.1.md) — the desktop window on a custom
-> scheme · [4.11.0](./docs/MIGRATION-4.11.0.md) — thinking reaches the client, plus the first audit fixes.
+> **Latest:** [4.11.4](./docs/MIGRATION-4.11.4.md) — a completed Nous sign-in survives a refused probe ·
+> [4.11.3](./docs/MIGRATION-4.11.3.md) — a paused connection is a refusal, and history trim keeps small and
+> user messages · [4.11.1](./docs/MIGRATION-4.11.1.md) — the desktop window on a custom scheme.
 
 ## Find what you need
 
@@ -736,6 +736,7 @@ record the mutation that first proved them blind; keep that habit when adding on
 | [`docs/SPEC-SDK.md`](./docs/SPEC-SDK.md) | Gateway routes, provider contract, rejection shapes and success criteria |
 | [`docs/CLI.md`](./docs/CLI.md) | The `omnihilbras` verbs, their flags, the auth they use and the exit codes they return |
 | [`docs/INSTALL.md`](./docs/INSTALL.md) | Installing, the first-run check, and uninstalling every version on a machine |
+| [`docs/MIGRATION-4.11.4.md`](./docs/MIGRATION-4.11.4.md) | A completed Nous sign-in is not re-probed, and the dialog follows the device code's lifetime |
 | [`docs/MIGRATION-4.11.3.md`](./docs/MIGRATION-4.11.3.md) | A paused connection is a refusal, and history trimming keeps small and user messages |
 | [`docs/MIGRATION-4.11.1.md`](./docs/MIGRATION-4.11.1.md) | The desktop `app://` origin fix, and why a custom scheme has no serialisable origin |
 | [`docs/MIGRATION-4.11.0.md`](./docs/MIGRATION-4.11.0.md) | Thinking reaches the client, and the first round of security-audit fixes |

@@ -87,7 +87,7 @@ const pkceOnlyProviders = new Set(['claude-code', 'codex']);
 
 /** How often to ask the gateway whether the browser sign-in finished. */
 const pollIntervalMs = 1000;
-/** Matches the gateway's own session lifetime. */
+/** Default wait for redirect flows; a device flow uses the code's own `expiresAt`. */
 const waitTimeoutMs = 5 * 60_000;
 
 /**
@@ -300,7 +300,7 @@ export function OauthConnectDialog({ providerId, providerName, riskNotice, signI
   }, [finish, providerId]);
 
   /** Waits for a session, reporting a dead gateway rather than sitting out the timeout. */
-  const watch = useCallback((sessionId: string, poll: (id: string) => Promise<GatewayOauthSignInStatus>, timeoutMessage: string) => {
+  const watch = useCallback((sessionId: string, poll: (id: string) => Promise<GatewayOauthSignInStatus>, timeoutMessage: string, timeoutMs = waitTimeoutMs) => {
     stopWaiting();
     timeoutRef.current = window.setTimeout(() => {
       settledRef.current = true;
@@ -308,7 +308,7 @@ export function OauthConnectDialog({ providerId, providerName, riskNotice, signI
       discardSignInTab();
       setPhase('failed');
       setError(timeoutMessage);
-    }, waitTimeoutMs);
+    }, timeoutMs);
 
     pollRef.current = window.setInterval(() => {
       void poll(sessionId).then((status) => {
@@ -437,7 +437,19 @@ export function OauthConnectDialog({ providerId, providerName, riskNotice, signI
             ? 'Approve the request in your browser using the code below. This tab will finish the connection.'
             : 'Approve the request in your browser. This tab will finish the connection.')
           : 'Your browser blocked the sign-in tab. Open the link below to approve.');
-        watch(signIn.sessionId, (id) => getDeviceSignInStatus(providerId, id), 'The sign-in timed out. Start again from OmniHilbras.');
+        /**
+         * The code's own lifetime, not a fixed five minutes.
+         *
+         * Nous now issues a ten-minute device code; the dialog gave up halfway through it, so a
+         * sign-in approved at minute six was reported as unfinished while the gateway's session was
+         * still valid. The start response carries `expiresAt`; use it, capped so a provider that
+         * states hours cannot leave the dialog open indefinitely.
+         */
+        const expiresAt = Date.parse(signIn.expiresAt);
+        const timeoutMs = Number.isFinite(expiresAt)
+          ? Math.max(60_000, Math.min(15 * 60_000, expiresAt - Date.now() + 5_000))
+          : waitTimeoutMs;
+        watch(signIn.sessionId, (id) => getDeviceSignInStatus(providerId, id), 'The sign-in link expired before it was approved. Start again from OmniHilbras.', timeoutMs);
       } catch (startError) {
         settledRef.current = true;
         discardSignInTab();

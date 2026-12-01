@@ -174,6 +174,17 @@ test('save-time validation is declared, not inferred from the adapter', async ()
   assert.equal(resolver.canValidateCredential('absent'), false);
 });
 
+test('an api-key policy does not re-probe an OAuth grant', () => {
+  // The MiniMax regression, generalised: a device flow's token exchange is the proof, and the
+  // pre-flight inference probe can refuse for a reason that is not about the sign-in — Nous answers
+  // 403 for an account whose free probe model is unavailable. A pasted key still needs the probe.
+  const resolver = new ProviderResolver(new ProviderRegistry())
+    .onDemand('dual', () => stubAdapter('dual'), { validateOnSave: 'api-key' });
+  assert.equal(resolver.canValidateCredential('dual', { type: 'oauth', value: 'grant' }), false);
+  assert.equal(resolver.canValidateCredential('dual', { type: 'api-key', value: 'key' }), true);
+  assert.equal(resolver.canValidateCredential('dual'), true, 'without a credential the question is conservative');
+});
+
 test('a registered adapter is asked what it can do, rather than declaring', () => {
   const registry = new ProviderRegistry()
     .register({ ...stubAdapter('yes'), validateCredential: async () => ({}) })
@@ -197,7 +208,11 @@ test('THE INVARIANT: the resolver names no provider', () => {
   const source = readFileSync(new URL('../src/core/provider-resolver.ts', import.meta.url), 'utf8');
   // Strip comments and doc text, which *discuss* provider names on purpose.
   const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
-  const offenders = [...code.matchAll(/['"]([a-z0-9]+(?:-[a-z0-9]+)+)['"]/g)].map((match) => match[1]);
+  const offenders = [...code.matchAll(/['"]([a-z0-9]+(?:-[a-z0-9]+)+)['"]/g)]
+    .map((match) => match[1])
+    // `api-key` is the `validateOnSave` policy literal, not a provider id. It is the one
+    // hyphenated string this file may contain; any other one is the leak this test exists for.
+    .filter((value) => value !== 'api-key');
   assert.deepEqual(offenders, [], `the resolver must contain no provider id, found: ${offenders.join(', ')}`);
 });
 

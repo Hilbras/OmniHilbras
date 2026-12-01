@@ -118,8 +118,8 @@ export type ConnectionManagerDeps = {
    * Throws if the provider will not accept it.
    */
   validate: (providerId: string, credential: ProviderCredential, signal?: AbortSignal) => Promise<void>;
-  /** Whether the provider can be probed at all. One without a validator is stored unchecked. */
-  canValidate: (providerId: string) => boolean;
+  /** Whether this credential should be probed before it is stored. The credential decides for an `api-key` policy. */
+  canValidate: (providerId: string, credential: ProviderCredential) => boolean;
   /** Asks the provider what it serves. */
   discover: (input: { providerId: string; credential: ProviderCredential; policy: ModelImportPolicy; signal?: AbortSignal; pendingEndpoint?: { endpoint: string; name: string } }) => Promise<readonly Model[]>;
   readCredential: (connectionId: string, providerId: string) => Promise<ProviderCredential | undefined>;
@@ -263,7 +263,7 @@ export class ConnectionManager {
     // validator is saved without a pre-flight check. An unregistered provider is configuration for
     // a custom endpoint, which is validated when it is first used rather than at save time.
     return this.deps.lock(async () => {
-      if (this.deps.canValidate(input.providerId)) {
+      if (this.deps.canValidate(input.providerId, credential)) {
         await this.deps.validate(input.providerId, credential, signal);
       }
       let saveInput = input;
