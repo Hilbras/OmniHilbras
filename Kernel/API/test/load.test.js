@@ -178,6 +178,24 @@ test('concurrent failures stay attributable: right codes, unique request ids, no
   assert.ok(!/"k"|"key"|apiKey/i.test(serialised.replace(/"(PROVIDER_REQUEST_FAILED)"/g, '')), 'a response body may carry a credential-shaped value');
 });
 
+test('an open breaker is a refusal, not an internal error', async (t) => {
+  const gw = await gateway({ failEvery: 1 });
+  t.after(gw.close);
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const failed = await gw.post();
+    assert.equal(failed.status, 502, 'the first four failures should be provider failures');
+    await failed.arrayBuffer();
+  }
+  assert.equal(gw.provider.calls(), 4, 'the breaker should have counted four dispatches');
+
+  const refused = await gw.post();
+  const body = await refused.json();
+  assert.equal(refused.status, 502, 'a paused connection is a bad gateway, not a crash');
+  assert.equal(body.error?.code, 'PROVIDER_REQUEST_FAILED', `unexpected code ${body.error?.code}`);
+  assert.equal(gw.provider.calls(), 4, 'the breaker should have saved the fifth dispatch');
+});
+
 test('concurrent streams all reach [DONE] and emit every chunk', async (t) => {
   const gw = await gateway({ chunks: 5 });
   t.after(gw.close);

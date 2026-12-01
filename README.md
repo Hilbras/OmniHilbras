@@ -29,7 +29,7 @@
   </p>
 </div>
 
-**Current version: 4.11.2**
+**Current version: 4.11.3**
 
 OmniHilbras sits between your application and the model providers you already use. It gives every client
 one OpenAI-compatible endpoint, keeps credentials on your machine, and decides which saved account serves
@@ -43,9 +43,9 @@ app, an Android companion shell and the `omnihilbras` command line.
 
 <sub>Counts are from this tree: the cards come from `Kernel/SDK/_shared/src/provider-manifests.ts`; the packages are the provider directories under `Kernel/SDK/` (which also holds `_shared` and `tests`). Several cards share one adapter package.</sub>
 
-> **Latest:** [4.11.1](./docs/MIGRATION-4.11.1.md) — the desktop window on a custom scheme ·
-> [4.11.0](./docs/MIGRATION-4.11.0.md) — thinking reaches the client, plus the first audit fixes ·
-> [4.10](./docs/MIGRATION-4.10.md) — a usage surface you can read.
+> **Latest:** [4.11.3](./docs/MIGRATION-4.11.3.md) — a paused connection is a refusal, not a crash, and history
+> trim keeps small and user messages · [4.11.1](./docs/MIGRATION-4.11.1.md) — the desktop window on a custom
+> scheme · [4.11.0](./docs/MIGRATION-4.11.0.md) — thinking reaches the client, plus the first audit fixes.
 
 ## Find what you need
 
@@ -355,8 +355,9 @@ A separate package, not a mode hidden in an adapter:
 
 - **RTK filters** recognise git, build, grep, find, tree, ls, search and log output shapes.
 - **Generic compression** preserves valid JSON, error rows and retrievable originals.
-- **History trimming** stubs whole old turns above a threshold, keeping the system prompt, the first user ask,
-  the recent window and error-bearing tool results.
+- **History trimming** stubs whole old turns above a threshold, keeping the system prompt, **every** user
+  message, the recent window, error-bearing tool results and anything under 600 characters. A 413-character
+  message is cheaper to keep than to replace with a marker.
 - **Output and thinking caps** clamp requests before routing; Anthropic re-clamps its own thinking budget.
 - **`count_tokens`** is an estimate with an explicit `estimated` field; no provider tokenizer is bundled.
 - **Cache anchoring** re-anchors Anthropic cache breakpoints on the final body, after the savers run.
@@ -364,7 +365,9 @@ A separate package, not a mode hidden in an adapter:
   a reason. PXPIPE runs only for adapters that advertise Anthropic image context.
 
 Every lossy rewrite that stores an original is reversible through `GET /v1/token-saver/:id`. Cache reads and
-writes are accounted separately from prompt tokens, and cached input is priced as cached input.
+writes are accounted separately from prompt tokens, and cached input is priced as cached input. The store is
+bounded and in memory: eviction or a gateway restart can expire an id, and the retrieval route says so with a
+404 rather than pretending the bytes are still there.
 
 ```bash
 OMNIHILBRAS_TOKEN_SAVER=1
@@ -733,6 +736,7 @@ record the mutation that first proved them blind; keep that habit when adding on
 | [`docs/SPEC-SDK.md`](./docs/SPEC-SDK.md) | Gateway routes, provider contract, rejection shapes and success criteria |
 | [`docs/CLI.md`](./docs/CLI.md) | The `omnihilbras` verbs, their flags, the auth they use and the exit codes they return |
 | [`docs/INSTALL.md`](./docs/INSTALL.md) | Installing, the first-run check, and uninstalling every version on a machine |
+| [`docs/MIGRATION-4.11.3.md`](./docs/MIGRATION-4.11.3.md) | A paused connection is a refusal, and history trimming keeps small and user messages |
 | [`docs/MIGRATION-4.11.1.md`](./docs/MIGRATION-4.11.1.md) | The desktop `app://` origin fix, and why a custom scheme has no serialisable origin |
 | [`docs/MIGRATION-4.11.0.md`](./docs/MIGRATION-4.11.0.md) | Thinking reaches the client, and the first round of security-audit fixes |
 | [`docs/MIGRATION-4.10.md`](./docs/MIGRATION-4.10.md) | The rebuilt usage surface: reliability, filters and the honesty rules |
@@ -763,7 +767,8 @@ dashboard never receives them, and browser storage is asserted to contain only d
 
 **Does it store my prompts?**
 Not in usage, logs or the request feed. The token saver is the one place an original is stored, and only when
-a lossy rewrite happened and the saver is reversible; it is retrievable by id and stays on your machine.
+a lossy rewrite happened and the saver is reversible; it stays on your machine, in a bounded in-memory store,
+so an id can expire after eviction or a gateway restart.
 
 **Why is a number shown as `—`?**
 Because nobody measured it. Latency, cost and tokens are not estimated to fill a column; a missing price is

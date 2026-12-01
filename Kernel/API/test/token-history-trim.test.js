@@ -6,7 +6,7 @@ import { GatewayService, InMemoryApiKeyStore, InMemoryConnectionStore } from '..
 
 /** History trimming is a whole-turn saver: it keeps the request, the system prompt, the recent window and errors. */
 
-const long = (prefix) => `${prefix} ${'x'.repeat(400)}`;
+const long = (prefix) => `${prefix} ${'x'.repeat(800)}`;
 
 function registry(captured) {
   return new ProviderRegistry().register({

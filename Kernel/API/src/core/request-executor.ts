@@ -492,6 +492,20 @@ export class RequestExecutor {
           : true;
         if (!breakerGranted) {
           attempts.push({ providerId: candidate.providerId, connectionId: candidate.connectionId, attempt, ok: false, latencyMs: 0, errorCode: 'CIRCUIT_OPEN' });
+          /**
+           * The refusal is an answer, not an absence of one.
+           *
+           * Without this, a request whose only candidate was paused left `lastError` undefined; the
+           * final `attachAttempts(undefined)` then threw while reading `.details`, and the client saw
+           * `INTERNAL_ERROR` (HTTP 500) for a connection the breaker had deliberately skipped. Found
+           * by `load.test.js` under CI timing: four consecutive synthetic failures open the breaker,
+           * and the fifth request is the one that used to crash.
+           */
+          lastError = new ProviderError('PROVIDER_REQUEST_FAILED', 'The connection is paused after repeated failures.', {
+            retryable: true,
+            publicMessage: 'The connection is paused after repeated failures. Try again shortly.',
+            details: { circuitOpen: true },
+          });
           break;
         }
         try {
@@ -1040,10 +1054,17 @@ function attachAttempts(error: unknown, attempts: GatewayFailoverAttempt[]) {
   const message = `Every provider route failed.${failedProviders.length > 0 ? ` Tried: ${failedProviders.join(', ')}.` : ''}`;
   // Same reasoning as above: a non-ProviderError still has to leave the ledger *and* anything the throw
   // carried, or the reason a request failed is unavailable on exactly the path that reports failure.
+  // `undefined` is a real case here: a breaker refusal leaves no thrown value, and reading `.details`
+  // off it used to throw a TypeError, turning a skipped connection into an INTERNAL_ERROR 500.
+  const carried = typeof error === 'object' && error !== null
+    && typeof (error as { details?: unknown }).details === 'object'
+    && (error as { details?: unknown }).details !== null
+    ? (error as { details: Record<string, unknown> }).details
+    : {};
   return new ProviderError('PROVIDER_REQUEST_FAILED', message, {
     retryable: true,
     publicMessage: message,
-    details: { ...(typeof (error as { details?: unknown }).details === 'object' && (error as { details?: unknown }).details !== null ? (error as { details: Record<string, unknown> }).details : {}), ...ledger },
+    details: { ...carried, ...ledger },
     cause: error,
   });
 }

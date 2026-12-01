@@ -36,9 +36,9 @@ retrieve(store, id);       // the original
 Every lossy rewrite stores the original in a bounded CCR store and emits
 `<<token-saver:<id> N chars elided; retrieve with this id>>`.
 
-Defaults are for a coding agent: system/tool/assistant content may be compressed, user instructions may
-not, and the last four turns are untouched. A rewrite that is not smaller is discarded, never reported as
-a saving.
+Defaults are for a coding agent: system/tool/assistant content may be compressed, every user message is
+protected, the last four turns are untouched, and any message under 600 characters is left alone. A rewrite
+that is not smaller is discarded, never reported as a saving.
 
 ## Why this is standalone
 
@@ -51,5 +51,7 @@ logic into a library. Gateway integration is a later, explicit opt-in.
 - `estimateTokens` is a bytes/4 estimate, not a provider tokenizer. Stats say "estimate" because claiming
   exact token counts without the provider's tokenizer would be a lie.
 - The ML prose compressor from Headroom is not ported. The text compressor is lexical, not semantic.
-- The CCR store is in-memory by default. Production wiring should back it with a bounded local store.
+- The CCR store is in-memory by default and bounded. Eviction or a process restart expires an id, so a
+  marker is a best-effort pointer, not a durable archive. Production wiring should back it with a bounded
+  local store.
 - Code compression is conservative and opt-in; it will not match an AST compressor.
