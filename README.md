@@ -29,7 +29,7 @@
   </p>
 </div>
 
-**Current version: 4.11.4**
+**Current version: 4.12.0**
 
 OmniHilbras sits between your application and the model providers you already use. It gives every client
 one OpenAI-compatible endpoint, keeps credentials on your machine, and decides which saved account serves
@@ -443,6 +443,7 @@ warnings are in the [gateway specification](./docs/SPEC-SDK.md).
 | `GET /v1/token-saver/stats` | Per-saver savings, skips and cache figures |
 | `GET /v1/logs/stream` | Each finished request as a server-sent event — no prompt content, no credential |
 | `GET /v1/settings` | The configuration this process actually loaded |
+| `GET /v1/mcp/servers` | Outbound MCP servers; `PUT`/`DELETE` manage one, `POST …/test` is a real connection test |
 
 This table is the core inference and management surface. The full list — images, audio, search, fetch, rerank,
 MCP, batches, webhooks, cache, OAuth callbacks and the rest — is in [`docs/SPEC-SDK.md`](./docs/SPEC-SDK.md)
@@ -450,6 +451,34 @@ and served as data by `GET /v1/openapi`.
 
 Management routes use the admin key when enforcement is on. The full contract — OAuth callbacks, backup
 import/export, error shapes, and every rejection — is [`docs/SPEC-SDK.md`](./docs/SPEC-SDK.md).
+
+## MCP servers (outbound)
+
+`/v1/mcp/servers` makes the gateway an MCP **client**. You register a server once — a stdio command or a
+Streamable HTTP URL — and its tools are declared to every tool-capable provider as
+`mcp__<server>__<tool>`. When the model calls one, the gateway executes it, appends the result and asks the
+model again, for streaming and non-streaming turns alike. The client never sees a call it cannot run: a
+gateway-managed call is executed inside the turn rather than handed back.
+
+```bash
+curl -X PUT http://127.0.0.1:20138/v1/mcp/servers/fixture \
+  -H 'content-type: application/json' \
+  -d '{"transport":"stdio","command":"/usr/local/bin/mcp-server","args":["--stdio"]}'
+curl -X POST http://127.0.0.1:20138/v1/mcp/servers/fixture/test   # a real initialize + tools/list
+```
+
+This is **not** `POST /v1/mcp` (this gateway as an MCP server for Claude Desktop/Cursor) and **not**
+`/v1/mcp/plugins` (the browser bridge). Those are inbound surfaces; this one is the gateway connecting out.
+
+- **Only an operator-registered id can start a process.** The command, argv and URL are stored configuration,
+  never request data, and `shell: false` is explicit. A header value is a credential for a remote server and is
+  never returned; the route reports its name, and `PUT` with `headers` absent keeps the stored value.
+- **A call is only offered to a provider that can call a function.** A web-session provider receives nothing.
+  A definition dropped by the schema budget is not executable either.
+- `x-omnihilbras-mcp: off` opts one request out — use it when your agent already runs its own MCP client, so
+  the same tools are not declared twice.
+- Every result is bounded (64 KiB per tool result, 200 tools total) and a server that fails is not retried on
+  every turn; the dashboard's Test button forces a fresh measurement and reports the server's own error.
 
 ## Dashboard
 
@@ -473,6 +502,7 @@ One React Router app mounted at `/dashboard`; client-side navigation never reloa
 | `/dashboard/proxy-pools` | Saved proxy pools from `GET /v1/proxy-pools` |
 | `/dashboard/tunnels` | Saved tunnels from `GET /v1/tunnels` |
 | `/dashboard/skills` | Saved skills from `GET /v1/skills` |
+| `/dashboard/mcp` | Outbound MCP servers whose tools reach every tool-capable provider |
 | `/dashboard/translators` | Read-only format pairs from `GET /v1/translators` |
 | `/dashboard/cli-tools` | Gateway-reported values for a CLI client snippet |
 | `/dashboard/about` | Build provenance and the limits of this installation |
@@ -587,6 +617,9 @@ most people change:
 | `OMNIHILBRAS_THINKING_BUDGET` | none | Thinking-budget cap where supported |
 | `OMNIHILBRAS_HISTORY_TRIM_TOKENS` | none | Trim whole old turns above this estimate |
 | `OMNIHILBRAS_TOOL_SCHEMA_BYTES` | 256 KiB | Total tool-definition bytes per request |
+| `OMNIHILBRAS_MCP` | on | `off` darkens the outbound MCP surface without deleting its registry |
+| `OMNIHILBRAS_MCP_MAX_TOOLS` | 200 | Ceiling on the whole MCP tool surface across servers |
+| `OMNIHILBRAS_MCP_RESULT_BYTES` | 64 KiB | Largest tool result text one MCP call may return |
 | `OMNIHILBRAS_CACHE_ANCHOR` | off | Re-anchor provider cache breakpoints |
 | `OMNIHILBRAS_HEADROOM_URL` / `OMNIHILBRAS_PXPIPE_URL` | none | Optional external savers |
 | `OMNIHILBRAS_MAX_CONNECTIONS` | 250 | How many connections a vault holds |

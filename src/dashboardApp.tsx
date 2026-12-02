@@ -14,6 +14,7 @@ import {
   ProxyPoolsContent,
   TunnelsContent,
   SkillsContent,
+  McpContent,
   ModelsContent,
   ProviderDetailContent,
   ProvidersContent,
@@ -58,6 +59,7 @@ const activePageTitles = {
   'proxy-pools': 'Proxy pools',
   tunnels: 'Tunnels',
   skills: 'Skills',
+  mcp: 'MCP servers',
   translators: 'Translators',
   'cli-tools': 'CLI tools',
 } as const;
@@ -83,6 +85,7 @@ const pageDescriptions = {
   'proxy-pools': 'Saved proxy pools from GET /v1/proxy-pools',
   tunnels: 'Saved tunnels from GET /v1/tunnels',
   skills: 'Saved skills from GET /v1/skills',
+  mcp: 'Outbound MCP servers whose tools reach every tool-capable provider',
   translators: 'Format pairs registered in GET /v1/translators',
   'cli-tools': 'A client snippet assembled from GET /v1/settings and GET /v1/keys',
 } as const;
@@ -156,7 +159,9 @@ function DashboardRoutes() {
                       ? 'tunnels'
                       : location.pathname.startsWith('/skills')
                         ? 'skills'
-                        : location.pathname.startsWith('/translators')
+                        : location.pathname.startsWith('/mcp')
+                          ? 'mcp'
+                          : location.pathname.startsWith('/translators')
                           ? 'translators'
                           : location.pathname.startsWith('/cli-tools')
                             ? 'cli-tools'
@@ -198,6 +203,7 @@ function DashboardRoutes() {
           <Route path={dashboardRoutes.proxyPools} element={<ProxyPoolsContent />} />
           <Route path={dashboardRoutes.tunnels} element={<TunnelsContent />} />
           <Route path={dashboardRoutes.skills} element={<SkillsContent />} />
+          <Route path={dashboardRoutes.mcp} element={<McpContent />} />
           <Route path={dashboardRoutes.translators} element={<TranslatorContent />} />
           <Route path={dashboardRoutes.cliTools} element={<CliToolsContent />} />
           <Route path="*" element={<Navigate to="/providers" replace />} />

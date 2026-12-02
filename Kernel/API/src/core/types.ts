@@ -86,6 +86,15 @@ export type ChatRequest = {
    */
   connectionId?: string;
   providerOptions?: Record<string, unknown>;
+  /**
+   * Gateway-declared MCP tools for this request.
+   *
+   * Absent follows the gateway's registry: when the operator has enabled MCP servers, their tools are
+   * offered to every tool-capable provider. `false` opts one request out (`x-omnihilbras-mcp: off`),
+   * which is what a caller that already runs its own MCP client uses so the same tools are not
+   * declared twice.
+   */
+  mcp?: boolean;
 };
 
 export type TokenUsage = {

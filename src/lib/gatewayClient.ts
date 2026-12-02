@@ -2088,6 +2088,79 @@ export function listGatewayProxyPools(signal?: AbortSignal) { return listOperato
 export function listGatewayTunnels(signal?: AbortSignal) { return listOperatorRecords('/v1/tunnels', signal); }
 export function listGatewaySkills(signal?: AbortSignal) { return listOperatorRecords('/v1/skills', signal); }
 
+/**
+ * An outbound MCP server as `GET /v1/mcp/servers` reports it.
+ *
+ * A header value never crosses the wire; `headerNames` says which are stored so an edit form can say
+ * "stored" without receiving the secret back. The connection fields are the last observation, not a claim
+ * about right now — `connected` is only true when the gateway actually completed the handshake.
+ */
+export type GatewayMcpServer = {
+  id: string;
+  name?: string;
+  transport: 'stdio' | 'http';
+  enabled: boolean;
+  command?: string;
+  args: string[];
+  cwd?: string;
+  url?: string;
+  /** The operator's filter. The server's own tool names are `tools`, below. */
+  toolPolicy: { allow?: string[]; deny?: string[] };
+  timeoutMs: number;
+  headerNames: string[];
+  envNames: string[];
+  connected?: boolean;
+  toolCount?: number;
+  /** The tool names the server actually reported, as the last observation. */
+  tools?: string[];
+  lastError?: string;
+  lastCheckedAt?: string;
+  latencyMs?: number;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+export type GatewayMcpServerInput = {
+  name?: string;
+  transport: 'stdio' | 'http';
+  enabled?: boolean;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  cwd?: string;
+  url?: string;
+  /** Absent keeps stored headers; `{}` clears them. The values are never read back. */
+  headers?: Record<string, string>;
+  tools?: { allow?: string[]; deny?: string[] };
+  timeoutMs?: number;
+};
+
+export type GatewayMcpTest = {
+  id: string;
+  ok: boolean;
+  latencyMs: number;
+  tools: { name: string; description?: string }[];
+  error?: string;
+};
+
+export function listGatewayMcpServers(signal?: AbortSignal) {
+  return requestJson<{ enabled: boolean; data: GatewayMcpServer[] }>('/v1/mcp/servers', { signal });
+}
+
+export function saveGatewayMcpServer(id: string, input: GatewayMcpServerInput, signal?: AbortSignal) {
+  return requestJson<GatewayMcpServer>(`/v1/mcp/servers/${encodeURIComponent(id)}`, {
+    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...input, id }), signal,
+  });
+}
+
+export function removeGatewayMcpServer(id: string, signal?: AbortSignal) {
+  return requestJson<{ id: string; deleted: boolean }>(`/v1/mcp/servers/${encodeURIComponent(id)}`, { method: 'DELETE', signal });
+}
+
+export function testGatewayMcpServer(id: string, signal?: AbortSignal) {
+  return requestJson<GatewayMcpTest>(`/v1/mcp/servers/${encodeURIComponent(id)}/test`, { method: 'POST', signal });
+}
+
 /** One registered format pair, as published by `GET /v1/translators`. No translate function crosses the wire. */
 export type GatewayTranslationPair = { source: string; target: string };
 

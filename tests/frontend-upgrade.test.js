@@ -36,6 +36,8 @@ const PAGES = [
   'TranslatorPage',
   // The CLI-tools snippet page is a route and a lazy chunk like every other page.
   'CliToolsPage',
+  // Outbound MCP servers: the gateway as an MCP client, with its own route and chunk.
+  'McpPage',
 ];
 
 test('no dashboard page is imported into the entry chunk', async () => {

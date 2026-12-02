@@ -45,6 +45,7 @@ import { handleRuntimeRoute } from './routes/runtime.js';
 import { handleMediaRoute } from './routes/media.js';
 import { handleMcpRoute } from './routes/mcp.js';
 import { handleMcpPluginsRoute } from './routes/mcpPlugins.js';
+import { handleMcpServersRoute, handleMcpServerTestRoute } from './routes/mcpServers.js';
 import { handleFetchRoute } from './routes/fetch.js';
 import { handleTranslatorsRoute } from './routes/translators.js';
 import { handleSystemOneRoute } from './routes/systemone.js';
@@ -157,6 +158,10 @@ const routes = [
   handleMediaRoute,
   handleMcpRoute,
   handleMcpPluginsRoute,
+  // The outbound registry: configuration CRUD, and a real connection test. The test handler is registered
+  // first so `/v1/mcp/servers/:id/test` is never read as a server id.
+  handleMcpServerTestRoute,
+  handleMcpServersRoute,
   handleFetchRoute,
   // Static capability inventory: no bodies, no writes, no credentials.
   handleTranslatorsRoute,
@@ -296,7 +301,7 @@ export function createGatewayServer(service: GatewayService, options: GatewaySer
     };
     const responseOrigin = allowedOrigin ? requestOrigin : undefined;
     setCors(response, responseOrigin);
-    if (request.url?.startsWith('/v1/connections') || request.url?.startsWith('/v1/keys') || request.url?.startsWith('/v1/settings') || request.url?.startsWith('/v1/usage') || request.url?.startsWith('/v1/oauth') || request.url?.startsWith('/v1/virtual-models') || request.url?.startsWith('/v1/skills') || request.url?.startsWith('/v1/workspaces') || request.url?.startsWith('/v1/tunnels') || request.url?.startsWith('/v1/mitm') || request.url?.startsWith('/v1/proxy-pools') || request.url?.startsWith('/v1/provider-nodes') || request.url?.startsWith('/v1/observability') || request.url?.startsWith('/v1/pxpipe') || request.url?.startsWith('/v1/locale') || request.url?.startsWith('/v1/runtime') || request.url?.startsWith('/v1/fetch') || request.url?.startsWith('/v1/audio') || request.url?.startsWith('/v1/search') || request.url?.startsWith('/v1/token-saver') || request.url?.startsWith('/v1/backup') || request.url?.startsWith('/v1/translators')) response.setHeader('cache-control', 'no-store');
+    if (request.url?.startsWith('/v1/mcp') || request.url?.startsWith('/v1/connections') || request.url?.startsWith('/v1/keys') || request.url?.startsWith('/v1/settings') || request.url?.startsWith('/v1/usage') || request.url?.startsWith('/v1/oauth') || request.url?.startsWith('/v1/virtual-models') || request.url?.startsWith('/v1/skills') || request.url?.startsWith('/v1/workspaces') || request.url?.startsWith('/v1/tunnels') || request.url?.startsWith('/v1/mitm') || request.url?.startsWith('/v1/proxy-pools') || request.url?.startsWith('/v1/provider-nodes') || request.url?.startsWith('/v1/observability') || request.url?.startsWith('/v1/pxpipe') || request.url?.startsWith('/v1/locale') || request.url?.startsWith('/v1/runtime') || request.url?.startsWith('/v1/fetch') || request.url?.startsWith('/v1/audio') || request.url?.startsWith('/v1/search') || request.url?.startsWith('/v1/token-saver') || request.url?.startsWith('/v1/backup') || request.url?.startsWith('/v1/translators')) response.setHeader('cache-control', 'no-store');
     /**
      * The LLM surface, counted per caller.
      *

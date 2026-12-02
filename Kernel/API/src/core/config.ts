@@ -21,6 +21,8 @@ import { LocalPromptStore } from './prompts.js';
 import { LocalVirtualModelStore } from './virtual-models.js';
 import { LocalSkillStore } from './skills.js';
 import { LocalWorkspaceStore } from './workspaces.js';
+import { LocalMcpServerStore } from './mcp-servers.js';
+import { McpRegistry } from './mcp-registry.js';
 import { LocalAuditStore } from './audit.js';
 import { LocalJobStore } from './jobs.js';
 import { LocalTunnelStore } from './tunnels.js';
@@ -419,6 +421,14 @@ export function createGatewayService(config: GatewayConfig = loadGatewayConfig()
     virtualModels: new LocalVirtualModelStore({ directory: config.dataDir }),
     skills: new LocalSkillStore({ directory: config.dataDir }),
     workspaces: new LocalWorkspaceStore({ directory: config.dataDir }),
+    // Outbound MCP servers. The registry starts nothing until a request needs a tool, and `OMNIHILBRAS_MCP=off`
+    // keeps the whole surface dark without deleting the operator's registry.
+    mcp: new McpRegistry({
+      store: new LocalMcpServerStore({ directory: config.dataDir }),
+      enabled: env.OMNIHILBRAS_MCP?.trim().toLowerCase() !== 'off',
+      maxTools: positiveNumber(env.OMNIHILBRAS_MCP_MAX_TOOLS, 200),
+      maxResultBytes: positiveNumber(env.OMNIHILBRAS_MCP_RESULT_BYTES, 64 * 1024),
+    }),
     tunnels: new LocalTunnelStore({ directory: config.dataDir }),
     mitm: new LocalMitmStore({ directory: config.dataDir }),
     proxyPools: new LocalProxyPoolStore({ directory: config.dataDir }),

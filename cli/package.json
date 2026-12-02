@@ -1,6 +1,6 @@
 {
   "name": "@hilbras/omnihilbras",
-  "version": "4.11.4",
+  "version": "4.12.0",
   "private": false,
   "description": "The OmniHilbras gateway, dashboard and CLI in one command.",
   "license": "MIT",

@@ -33,6 +33,7 @@ export const MitmContent = lazy(() => import('../pages/MitmPage').then((module) 
 export const ProxyPoolsContent = lazy(() => import('../pages/ProxyPoolsPage').then((module) => ({ default: module.ProxyPoolsContent })));
 export const TunnelsContent = lazy(() => import('../pages/TunnelsPage').then((module) => ({ default: module.TunnelsContent })));
 export const SkillsContent = lazy(() => import('../pages/SkillsPage').then((module) => ({ default: module.SkillsContent })));
+export const McpContent = lazy(() => import('../pages/McpPage').then((module) => ({ default: module.McpContent })));
 export const TranslatorContent = lazy(() => import('../pages/TranslatorPage').then((module) => ({ default: module.TranslatorContent })));
 export const CliToolsContent = lazy(() => import('../pages/CliToolsPage').then((module) => ({ default: module.CliToolsContent })));
 
@@ -59,6 +60,7 @@ const prefetchable: Record<string, () => Promise<unknown>> = {
   '/proxy-pools': () => import('../pages/ProxyPoolsPage'),
   '/tunnels': () => import('../pages/TunnelsPage'),
   '/skills': () => import('../pages/SkillsPage'),
+  '/mcp': () => import('../pages/McpPage'),
   '/translators': () => import('../pages/TranslatorPage'),
   '/cli-tools': () => import('../pages/CliToolsPage'),
 };

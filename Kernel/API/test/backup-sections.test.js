@@ -9,6 +9,8 @@ import { InMemoryTunnelStore } from '../dist/src/core/tunnels.js';
 import { InMemoryUsageStore } from '../dist/src/core/usage-store.js';
 import { InMemoryVirtualModelStore } from '../dist/src/core/virtual-models.js';
 import { InMemoryWorkspaceStore } from '../dist/src/core/workspaces.js';
+import { InMemoryMcpServerStore } from '../dist/src/core/mcp-servers.js';
+import { McpRegistry } from '../dist/src/core/mcp-registry.js';
 import { ProviderRegistry } from '../dist/src/core/index.js';
 import { GatewayService, InMemoryApiKeyStore, InMemoryConnectionStore } from '../dist/src/index.js';
 
@@ -65,6 +67,8 @@ async function fullGateway() {
   await proxyPools.save({ id: 'pp-1', name: 'Pool' });
   const providerNodes = new InMemoryProviderNodeStore();
   await providerNodes.save({ id: 'pn-1', name: 'Node' });
+  const mcpServers = new InMemoryMcpServerStore();
+  await mcpServers.save({ id: 'remote', transport: 'http', url: 'https://mcp.example.invalid/mcp', headers: { Authorization: 'Bearer travels' } });
 
   const service = new GatewayService(new ProviderRegistry(), connections, connections, apiKeys, {
     usageStore,
@@ -75,11 +79,12 @@ async function fullGateway() {
     mitm,
     proxyPools,
     providerNodes,
+    mcp: new McpRegistry({ store: mcpServers, logger: () => {} }),
   });
-  return { service, connections, apiKeys, usageStore, virtualModels, skills, workspaces, tunnels, mitm, proxyPools, providerNodes };
+  return { service, connections, apiKeys, usageStore, virtualModels, skills, workspaces, tunnels, mitm, proxyPools, providerNodes, mcpServers };
 }
 
-const sections = ['connections', 'apiKeys', 'usage', 'virtualModels', 'skills', 'workspaces', 'tunnels', 'proxyPools', 'providerNodes', 'mitm'];
+const sections = ['connections', 'apiKeys', 'usage', 'virtualModels', 'skills', 'workspaces', 'tunnels', 'proxyPools', 'providerNodes', 'mitm', 'mcpServers'];
 
 test('an export carries a section for every store the gateway persists', async () => {
   const { service } = await fullGateway();
@@ -94,6 +99,8 @@ test('an export carries a section for every store the gateway persists', async (
   assert.equal(payload.usage.records.length, 1);
   assert.equal(payload.virtualModels.models.length, 1);
   assert.equal(payload.skills.skills.length, 1);
+  assert.equal(payload.mcpServers.servers.length, 1);
+  assert.equal(payload.mcpServers.servers[0].headers.Authorization, 'Bearer travels', 'an MCP header value did not travel in the encrypted backup');
   assert.equal(payload.connections.aliases !== undefined, true, 'the alias map is not carried');
 });
 

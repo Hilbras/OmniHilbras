@@ -37,6 +37,12 @@ export const dashboardRoutes = {
   proxyPools: '/proxy-pools',
   tunnels: '/tunnels',
   skills: '/skills',
+  /**
+   * Outbound MCP servers — the ones whose tools reach providers. Not `/v1/mcp` (this gateway as an MCP
+   * server) and not `/v1/mcp/plugins` (the browser bridge): those are inbound surfaces. Added with
+   * `GET|PUT|POST|DELETE /v1/mcp/servers` and the gateway-side tool loop.
+   */
+  mcp: '/mcp',
   /** Read-only inventory of the source→target format pairs from `GET /v1/translators`. */
   translators: '/translators',
   /**

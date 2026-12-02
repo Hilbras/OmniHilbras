@@ -401,6 +401,8 @@ function finishEmbeddingRequest(body: Record<string, unknown>, model: string, in
 export async function handleResponses(request: IncomingMessage, response: ServerResponse, service: GatewayService, options: GatewayServerOptions, origin: string | undefined, signal: AbortSignal) {
   const body = await readJsonBody(request, options.maxBodyBytes ?? maxInferenceBodyBytes);
   const chatRequest = parseChatRequest(responsesToChatBody(body));
+  const mcp = mcpPreference(request);
+  if (mcp === false) chatRequest.mcp = false;
   const explicitConnectionId = getExplicitConnectionId(request, body);
   if (explicitConnectionId !== undefined) chatRequest.connectionId = explicitConnectionId;
   const explicitProviderId = getExplicitProviderId(request, body);
@@ -655,6 +657,8 @@ export async function handleMessages(request: IncomingMessage, response: ServerR
   const translator = translatorFor('messages-api');
   if (!translator) throw invalidRequest('No direct Anthropic Messages translator is registered.');
   const chatRequest = parseChatRequest(translator.translate(body));
+  const mcp = mcpPreference(request);
+  if (mcp === false) chatRequest.mcp = false;
   const explicitConnectionId = getExplicitConnectionId(request, body);
   if (explicitConnectionId !== undefined) chatRequest.connectionId = explicitConnectionId;
   const explicitProviderId = getExplicitProviderId(request, body);
@@ -1101,6 +1105,8 @@ async function streamResponses(input: {
 export async function handleChat(request: IncomingMessage, response: ServerResponse, service: GatewayService, options: GatewayServerOptions, origin: string | undefined, signal: AbortSignal) {
   const body = await readJsonBody(request, options.maxBodyBytes ?? maxInferenceBodyBytes);
   const chatRequest = parseChatRequest(body);
+  const mcp = mcpPreference(request);
+  if (mcp === false) chatRequest.mcp = false;
   const explicitConnectionId = getExplicitConnectionId(request, body);
   if (explicitConnectionId !== undefined) chatRequest.connectionId = explicitConnectionId;
   const explicitProviderId = getExplicitProviderId(request, body);
@@ -1831,6 +1837,20 @@ export function parseImageUrl(value: string) {
 export function tokenSaverEnabled(request: IncomingMessage): boolean {
   const header = request.headers['x-omnihilbras-token-saver'];
   return !(typeof header === 'string' && header.trim().toLowerCase() === 'off');
+}
+
+/**
+ * `x-omnihilbras-mcp: off` opts one request out of gateway-declared MCP tools.
+ *
+ * Off is the only value that changes anything: absent follows the operator's enabled servers, and `on` is
+ * accepted as an explicit way to say what absence already means. A client that runs its own MCP client
+ * sends `off` so the same tools are not declared twice.
+ */
+export function mcpPreference(request: IncomingMessage): boolean | undefined {
+  const header = request.headers['x-omnihilbras-mcp'];
+  if (Array.isArray(header)) throw invalidRequest('x-omnihilbras-mcp must be a single value.');
+  if (typeof header !== 'string') return undefined;
+  return header.trim().toLowerCase() === 'off' ? false : undefined;
 }
 
 export function getExplicitProviderId(request: IncomingMessage, body: unknown) {

@@ -20,9 +20,12 @@ test('the local tool surface has no shell, write or network capability', () => {
 });
 
 test('local tools are only added to the non-streaming chat path', () => {
+  // The sixth argument is the MCP declaration, and it is true on both paths: a gateway-managed MCP call is
+  // executed inside a stream. The *local* tools remain non-streaming only, which is what the fifth column
+  // (true vs false) still states.
   const service = read('Kernel/API/src/core/service.ts');
-  assert.match(service, /applyToolContract\(providerId, request, true, connectionId, scope\?\.id\)/, 'chat does not request local tools');
-  assert.match(service, /applyToolContract\(providerId, request, false, connectionId, scope\?\.id\)/, 'streaming does not explicitly decline local tools');
+  assert.match(service, /applyToolContract\(providerId, request, true, connectionId, scope\?\.id, true\)/, 'chat does not request local tools');
+  assert.match(service, /applyToolContract\(providerId, request, false, connectionId, scope\?\.id, true\)/, 'streaming does not explicitly decline local tools');
   assert.doesNotMatch(service, /applyToolContract\(providerId, request, true\)/, 'a stale two-argument call remains');
 });
 
@@ -31,7 +34,7 @@ test('a local tool round restores caller names exactly like the direct chat path
   // to omit it. A provider folding `Read` to `read` then returned `read`, and an agent that declared
   // `Read` saw a call it could not recognise — the same drift as the stream path before 3.90.5.
   const service = read('Kernel/API/src/core/service.ts');
-  const start = service.indexOf('private async runLocalToolRounds');
+  const start = service.indexOf('private async runGatewayToolRounds');
   const end = service.indexOf('async chat(', start);
   assert.ok(start >= 0 && end > start, 'the local tool loop could not be located');
   const body = service.slice(start, end);

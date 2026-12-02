@@ -17,8 +17,10 @@ import { createOpencodeLocalService } from './opencode-service.js';
 import { removeChatGptWebProfile } from '../providers/chatgptWeb.js';
 import { ensureOpencodeService } from './opencode-runtime.js';
 import { CLINE_OAUTH } from '@omnihilbras/sdk-cline';
-import { FetchHttpTransport, ProviderError, completeToolRounds, compressToolResults, isPrivateHostname, isLoopbackHostname, isProviderError, toolResultBytes, type AudioSpeechRequest, type AudioSpeechResponse, type AudioTranscriptionRequest, type AudioTranscriptionResponse, type ChatChunk, type ChatMessage, type ChatRequest, type ChatResponse, type EmbeddingRequest, type EmbeddingResponse, type HttpTransport, type ImageRequest, type ImageResponse, type Model, type ModelImportPolicy, type ModelPricing, type ProviderAdapter, type ProviderCredential, type ProviderHealth, type ProviderQuota, type ProviderRegistry, type ProviderRequestContext } from './index.js';
+import { FetchHttpTransport, ProviderError, completeToolRounds, compressToolResults, isPrivateHostname, isLoopbackHostname, isProviderError, toolResultBytes, type AudioSpeechRequest, type AudioSpeechResponse, type AudioTranscriptionRequest, type AudioTranscriptionResponse, type ChatChunk, type ChatMessage, type ChatRequest, type ChatResponse, type EmbeddingRequest, type EmbeddingResponse, type HttpTransport, type ImageRequest, type ImageResponse, type Model, type ModelImportPolicy, type ModelPricing, type ProviderAdapter, type ProviderCredential, type ProviderHealth, type ProviderQuota, type ProviderRegistry, type ProviderRequestContext, type TokenUsage } from './index.js';
 import { narrowedToolCaps } from './modelCapabilities.js';
+import type { McpRegistry } from './mcp-registry.js';
+import { parseMcpServersState } from './mcp-servers.js';
 import { ChatGptWebAdapter, chatGptWebCredential, chatGptWebModels, isFreeChatGptPlan, parseChatGptStorageState, chatGptWebProviderId, type ChatGptWebDriver } from '@omnihilbras/sdk-chatgpt-web';
 import { CLAUDE_CODE, ClaudeCodeAdapter, claudeCodeProviderId } from '@omnihilbras/sdk-claude-code';
 import { CLAUDE, ClaudeAdapter, claudeProviderId } from '@omnihilbras/sdk-claude';
@@ -375,6 +377,13 @@ export type GatewayServiceOptions = {
   providerNodes?: ProviderNodeStore;
   /** Skills, when this gateway is wired with persistence. Absent means no skills surface. */
   skills?: SkillStore;
+  /**
+   * Outbound MCP servers, when wired.
+   *
+   * Absent means no MCP tools are declared and no server process is ever started, which is what every
+   * embedded caller and every test that does not ask for MCP gets.
+   */
+  mcp?: McpRegistry;
   /** Consecutive failures before a connection stops receiving traffic. */
   failureThreshold?: number;
   /** How long an ejected connection waits before one probe request. */
@@ -405,6 +414,34 @@ export type GatewayServiceOptions = {
   geminiWebDriver?: GeminiWebDriver;
   duckDuckGoWebDriver?: DuckDuckGoWebDriver;
 };
+
+/**
+ * Usage across several provider rounds of one turn.
+ *
+ * Every round is a separately billed call, so the numbers add. `estimated` is an OR — one estimated component makes
+ * the sum an estimate — and `cacheTokensIncluded` survives only when every round included cache tokens in the input
+ * count, because a sum that mixes the two conventions is a number nobody can use.
+ */
+function sumTokenUsage(current: TokenUsage | undefined, reported: TokenUsage): TokenUsage {
+  if (!current) return reported;
+  const add = (a?: number, b?: number) => (a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0));
+  const inputTokens = add(current.inputTokens, reported.inputTokens);
+  const outputTokens = add(current.outputTokens, reported.outputTokens);
+  const totalTokens = add(current.totalTokens, reported.totalTokens);
+  const cacheReadTokens = add(current.cacheReadTokens, reported.cacheReadTokens);
+  const cacheWriteTokens = add(current.cacheWriteTokens, reported.cacheWriteTokens);
+  const reasoningTokens = add(current.reasoningTokens, reported.reasoningTokens);
+  return {
+    ...(inputTokens === undefined ? {} : { inputTokens }),
+    ...(outputTokens === undefined ? {} : { outputTokens }),
+    ...(totalTokens === undefined ? {} : { totalTokens }),
+    ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+    ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
+    ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
+    ...(current.estimated || reported.estimated ? { estimated: true } : {}),
+    ...(current.cacheTokensIncluded === false || reported.cacheTokensIncluded === false ? { cacheTokensIncluded: false } : {}),
+  };
+}
 
 export class GatewayService {
   private readonly connectionLocks = new Map<string, Promise<void>>();
@@ -442,6 +479,7 @@ export class GatewayService {
   private readonly proxyPoolStore?: ProxyPoolStore;
   private readonly providerNodeStore?: ProviderNodeStore;
   private readonly skillStore?: SkillStore;
+  private readonly mcp?: McpRegistry;
   /** Round-robin position per virtual model; incremented only when a virtual model is routed. */
   private readonly virtualRotation = new Map<string, number>();
   /** Smart-router choice per (virtual id, conversation), so a sticky answer costs one router turn. */
@@ -693,6 +731,7 @@ export class GatewayService {
     this.proxyPoolStore = options.proxyPools;
     this.providerNodeStore = options.providerNodes;
     this.skillStore = options.skills;
+    this.mcp = options.mcp;
     this.gatewayConfig = options.config;
     this.auditStore = options.auditStore;
     this.jobStore = options.jobStore;
@@ -1247,6 +1286,9 @@ export class GatewayService {
     this.stopHealthMonitor();
     this.stopTokenRenewal();
     this.codexCallbackListener.close();
+    // MCP children are ours, so they are stopped with us. A server the operator started themselves is not
+    // in this map and is never signalled.
+    await this.mcp?.closeAll().catch(() => undefined);
     // Persist the coalesced counters before the process exits. A failed flush is reported by the
     // store, not allowed to keep the gateway alive.
     await this.connectionStore?.flushUsage?.().catch(() => undefined);
@@ -3569,6 +3611,9 @@ export class GatewayService {
       { name: 'providerNodes', store: this.providerNodeStore, parse: parseProviderNodeState },
       { name: 'mitm', store: this.mitmStore, parse: parseMitmState },
       { name: 'prompts', store: this.promptStore, parse: parsePromptState },
+      // The MCP registry carries a remote server's header credentials, which is why it travels in the
+      // encrypted backup rather than in a plain export. A section the file does not carry is left alone.
+      { name: 'mcpServers', store: this.mcp?.store, parse: parseMcpServersState },
       // Last on purpose: a profile belongs to a connection that the connections section has already
       // installed, so this one writes sessions for the vault the import just put in place.
       { name: 'webProfiles', store: this.webProfileStore(), parse: parseWebProfilesState },
@@ -3655,8 +3700,13 @@ export class GatewayService {
         if (snapshot === undefined || !section.store?.importState) continue;
         await section.store.importState(snapshot as never).catch(() => undefined);
       }
+      // The rollback restored the old records, so the cached tool surface describes neither set.
+      await this.mcp?.invalidate().catch(() => undefined);
       throw error;
     }
+    // The MCP surface is a cache over a store that was just replaced, and any running child belongs to a
+    // record that may no longer exist. Drop both; the next request reconnects from the imported registry.
+    await this.mcp?.invalidate().catch(() => undefined);
 
     // Read back what the store actually holds. A write that resolves but stores nothing is the failure mode
     // that looks exactly like "the import did nothing"; the counts must describe the store, not a loop.
@@ -4067,39 +4117,65 @@ export class GatewayService {
     this.blockedCallNotes.set(scopeId, (this.blockedCallNotes.get(scopeId) ?? 0) + count);
   }
 
-  private async applyToolContract(providerId: string, request: ChatRequest, includeLocalTools = false, connectionId?: string, scopeId?: string): Promise<{ request: ChatRequest; declared: readonly string[]; renames: ReadonlyMap<string, string>; cloaked: boolean }> {
+  private async applyToolContract(providerId: string, request: ChatRequest, includeLocalTools = false, connectionId?: string, scopeId?: string, includeMcp = false): Promise<{ request: ChatRequest; declared: readonly string[]; renames: ReadonlyMap<string, string>; cloaked: boolean; mcpTools: ReadonlySet<string> }> {
     try {
       const connection = connectionId ? (await this.connections.list()).find((entry) => entry.id === connectionId) : undefined;
       const effectiveCaps = narrowedToolCaps(request.model, connection, toolCaps(providerId));
-      const { request: normalized, notes } = normalizeToolsRequest(request, providerId, effectiveCaps, {
+      /**
+       * Gateway-declared MCP tools are merged *before* the tool contract is applied, so they pass through
+       * the same sanitiser and byte budget as every client definition. They are also skipped for a provider
+       * that cannot call a function, for `tool_choice: 'none'`, and for a request that opts out — declaring
+       * a tool to a provider that will never be allowed to call it is exactly the silent mismatch the
+       * contract exists to prevent.
+       */
+      let inbound = request;
+      let mcpCandidates = new Set<string>();
+      if (includeMcp && this.mcp && request.mcp !== false && request.toolChoice !== 'none' && (effectiveCaps?.tools ?? toolCaps(providerId).tools)) {
+        const surface = await this.mcp.surface();
+        if (surface.length > 0) {
+          const declaredByClient = new Set((request.tools ?? []).map((tool) => tool.name));
+          const additions = surface
+            .filter((tool) => !declaredByClient.has(tool.name))
+            .map((tool) => ({ name: tool.name, parameters: tool.parameters, ...(tool.description ? { description: tool.description } : {}) }));
+          if (additions.length > 0) {
+            inbound = { ...request, tools: [...(request.tools ?? []), ...additions] };
+            mcpCandidates = new Set(additions.map((tool) => tool.name));
+          }
+        }
+      }
+      const { request: normalized, notes } = normalizeToolsRequest(inbound, providerId, effectiveCaps, {
         ...(this.toolSchemaBytes ? { maxSchemaBytes: this.toolSchemaBytes } : {}),
       });
       const toolContract: ToolContractTelemetry = {
-        declared: (request.tools ?? []).length,
+        declared: (inbound.tools ?? []).length,
         forwarded: 0,
-        stripped: notes.stripped ? (request.tools ?? []).length : 0,
+        stripped: notes.stripped ? (inbound.tools ?? []).length : 0,
         dropped: notes.dropped.length,
       };
       // A client that declared tools which this provider cannot serve gets a stated refusal before any
       // provider call, instead of a normal-looking text turn that ends the agent's tool loop silently.
       // `toolChoice: 'none'` is the caller's own decision, not a capability mismatch.
-      if (notes.stripped && (request.tools ?? []).length > 0 && request.toolChoice !== 'none') {
-        this.noteToolContract(scopeId, { ...toolContract, stripped: (request.tools ?? []).length });
+      if (notes.stripped && (inbound.tools ?? []).length > 0 && request.toolChoice !== 'none') {
+        this.noteToolContract(scopeId, { ...toolContract, stripped: (inbound.tools ?? []).length });
         throw new ToolContractError(
           'TOOLS_UNSUPPORTED',
           providerId,
-          `${providerId} cannot serve the ${(request.tools ?? []).length} declared tool(s); they were stripped.`,
+          `${providerId} cannot serve the ${(inbound.tools ?? []).length} declared tool(s); they were stripped.`,
           `${providerId} cannot serve function tools. Continue this conversation with a tool-capable provider, or send the request without tools.`,
         );
       }
-      if (notes.stripped) console.warn(`[tools] ${providerId} does not serve tools; ${(request.tools ?? []).length} definition(s) removed`);
+      if (notes.stripped) console.warn(`[tools] ${providerId} does not serve tools; ${(inbound.tools ?? []).length} definition(s) removed`);
       if (notes.assumed) console.warn(`[tools] ${providerId} has no capability row; assuming tools with auto/none`);
       for (const drop of notes.dropped) console.warn(`[tools] ${providerId} dropped "${drop.name}": ${drop.reason}`);
       // Only definitions that survived sanitisation reached the adapter, so only those may be called. Reading the
       // raw request here used to leave a rejected name on the allow list, which forwarded a call the client never
       // offered — the exact class of call the guard exists to stop.
       const kept = (normalized.tools ?? []).map((tool) => tool.name);
-      const declared = kept.length > 0 || (request.tools ?? []).length === 0
+      const keptSet = new Set(kept);
+      // A definition the sanitiser dropped is not a tool the gateway may execute, even though the registry still
+      // knows the server. This set is the allow list for calls the gateway runs itself.
+      const mcpTools = new Set([...mcpCandidates].filter((name) => keptSet.has(name)));
+      const declared = kept.length > 0 || (inbound.tools ?? []).length === 0
         ? kept
         // An empty allow list means "the client did not constrain calls" (providers inject their own tools), so it
         // cannot also mean "every definition was rejected". A name outside the sanitised alphabet blocks all calls.
@@ -4138,9 +4214,12 @@ export class GatewayService {
         // The gateway declared these tools, so a call naming one is legitimate even though the client did not.
         declaredNames = [...declaredNames, ...LOCAL_TOOL_NAMES];
       }
+      // MCP names are allowed calls as well. The model calling one is the gateway's own tool round to run, not a
+      // call to hand back to the client — `runGatewayToolRounds` and the streaming loop separate the two.
+      if (mcpTools.size > 0) declaredNames = [...declaredNames, ...mcpTools];
       toolContract.forwarded = (outbound.tools ?? []).length;
       this.noteToolContract(scopeId, toolContract);
-      return { request: outbound, declared: declaredNames, renames, cloaked };
+      return { request: outbound, declared: declaredNames, renames, cloaked, mcpTools };
     } catch (error) {
       if (error instanceof ToolContractError) {
         throw new ProviderError('NOT_SUPPORTED', error.message, { providerId: error.providerId, publicMessage: error.publicMessage });
@@ -4191,25 +4270,41 @@ export class GatewayService {
   }
 
   /**
-   * Runs gateway-local read-only tools for providers that cannot run them themselves.
+   * Runs the tools the gateway itself owns: the read-only local tools and the operator's MCP servers.
    *
    * Native providers get real tool definitions and answer calls over their own function-calling wire; providers
-   * without that surface get an instruction in the system message and answer with a fenced JSON block. Both paths
-   * execute the call here, append the result and ask the model again, for a bounded number of rounds.
+   * without that surface get an instruction in the system message and answer with a fenced JSON block for the local
+   * tools only. Both native paths execute the call here, append the result and ask the model again, for a bounded
+   * number of rounds. A call that names neither a local tool nor a current MCP tool is a client's call and is handed
+   * back untouched, which is what keeps an agent's own tool loop working.
+   *
+   * Usage is summed across rounds, because every round is a paid call. Returning only the last round's usage
+   * undercounts a turn the operator paid for.
    */
-  private async runLocalToolRounds(
+  private async runGatewayToolRounds(
     providerId: string,
-    contracted: { request: ChatRequest; declared: readonly string[]; renames: ReadonlyMap<string, string>; cloaked: boolean },
+    contracted: { request: ChatRequest; declared: readonly string[]; renames: ReadonlyMap<string, string>; cloaked: boolean; mcpTools: ReadonlySet<string> },
     adapter: ProviderAdapter,
     signal: AbortSignal | undefined,
     scope: RequestScope | undefined,
     connectionId: string | undefined,
   ): Promise<ChatResponse | undefined> {
-    if (this.localToolRoots.length === 0) return undefined;
+    const localActive = this.localToolRoots.length > 0;
+    const mcpActive = contracted.mcpTools.size > 0 && this.mcp !== undefined;
+    if (!localActive && !mcpActive) return undefined;
     const native = toolCaps(providerId).tools;
     const messages: ChatMessage[] = [...(contracted.request.messages ?? [])];
-    if (!native) messages.push({ role: 'system', content: LOCAL_TOOL_PROMPT });
+    if (!native) {
+      // MCP tools are only declared to a provider that can call a function, so a prompt-only provider has
+      // nothing to execute beyond the local tools. If that ever changes, the loop must change with it.
+      if (!localActive) return undefined;
+      messages.push({ role: 'system', content: LOCAL_TOOL_PROMPT });
+    }
     let last: ChatResponse | undefined;
+    let usage: TokenUsage | undefined;
+    const addUsage = (reported?: TokenUsage): void => {
+      if (reported) usage = sumTokenUsage(usage, reported);
+    };
 
     for (let round = 0; round < 4; round += 1) {
       const prepared = await this.preparedMessages({ ...contracted.request, messages }, scope, adapter.imageContext === true);
@@ -4219,11 +4314,20 @@ export class GatewayService {
         context,
       ), contracted.renames, contracted.cloaked, scope?.id);
       last = response;
+      addUsage(response.usage);
 
       if (native) {
-        const localCalls = (response.message.toolCalls ?? []).filter((call) => isLocalToolName(call.function.name));
-        if (localCalls.length === 0) return response;
-        messages.push({ role: 'assistant', content: response.message.content, ...(response.message.toolCalls ? { toolCalls: response.message.toolCalls } : {}) });
+        const calls = response.message.toolCalls ?? [];
+        const localCalls = calls.filter((call) => isLocalToolName(call.function.name));
+        const mcpCalls = calls.filter((call) => contracted.mcpTools.has(call.function.name));
+        if (localCalls.length === 0 && mcpCalls.length === 0) return usage ? { ...response, usage } : response;
+        messages.push({
+          role: 'assistant',
+          content: response.message.content,
+          ...(response.message.toolCalls ? { toolCalls: response.message.toolCalls } : {}),
+          ...(typeof response.message.reasoning === 'string' ? { reasoning: response.message.reasoning } : {}),
+          ...(response.message.thinking ? { thinking: response.message.thinking } : {}),
+        });
         for (const call of localCalls) {
           const parsed = parseNativeToolCall(call.function.name, call.function.arguments);
           const result = parsed
@@ -4231,29 +4335,35 @@ export class GatewayService {
             : { content: 'Invalid local tool call.', isError: true };
           messages.push({ role: 'tool', content: result.content, toolCallId: call.id, ...(result.isError ? { isError: true } : {}) });
         }
+        for (const call of mcpCalls) {
+          const result = this.mcp
+            ? await this.mcp.execute(call.function.name, call.function.arguments)
+            : { content: 'MCP is not configured on this gateway.', isError: true };
+          messages.push({ role: 'tool', content: result.content, toolCallId: call.id, ...(result.isError ? { isError: true } : {}) });
+        }
         continue;
       }
 
       const text = typeof response.message.content === 'string' ? response.message.content : '';
       const call = parsePromptToolCall(text);
-      if (!call) return response;
+      if (!call) return usage ? { ...response, usage } : response;
       const result = await executeLocalTool(call, this.localToolRoots);
       messages.push({ role: 'assistant', content: text });
       messages.push({ role: 'user', content: `Local tool result${result.isError ? ' (error)' : ''}: ${result.content}` });
     }
 
     // A model that never settles is refused rather than answered with a half-finished tool round.
-    return last ? { ...last, finishReason: 'stop' } : last;
+    return last ? { ...last, finishReason: 'stop', ...(usage ? { usage } : {}) } : last;
   }
 
   async chat(providerId: string, request: ChatRequest, signal?: AbortSignal, scope?: RequestScope, connectionId?: string): Promise<ChatResponse> {
     const adapter = await this.resolveAdapter(providerId, undefined, connectionId);
     if (!adapter.chat || adapter.capabilities.chat !== true) throw notSupported(adapter, 'chat');
-    const contracted = await this.applyToolContract(providerId, request, true, connectionId, scope?.id);
+    const contracted = await this.applyToolContract(providerId, request, true, connectionId, scope?.id, true);
     const release = await this.acquireConcurrency(connectionId);
     try {
-      const local = await this.runLocalToolRounds(providerId, contracted, adapter, signal, scope, connectionId);
-      if (local) return local;
+      const gatewayTools = await this.runGatewayToolRounds(providerId, contracted, adapter, signal, scope, connectionId);
+      if (gatewayTools) return gatewayTools;
       const response = await adapter.chat(this.withRequestLimits({ ...contracted.request, model: await this.upstreamModelFor(providerId, connectionId, contracted.request.model), messages: await this.preparedMessages(contracted.request, scope, adapter.imageContext === true) }), await this.contextForRequest(providerId, connectionId, signal, scope));
       return this.validatedToolResponse(providerId, contracted.declared, response, contracted.renames, contracted.cloaked, scope?.id);
     } finally {
@@ -4299,12 +4409,150 @@ export class GatewayService {
     }
   }
 
+  /**
+   * Streams a turn while the gateway runs its own MCP tools inside it.
+   *
+   * A streaming client cannot be handed a call to a tool it never declared, and it cannot answer one either. So the
+   * round is observed as it arrives: text and reasoning are forwarded live, every assembled function call is held
+   * until the round ends, and then one of two things happens.
+   *
+   * - **Only MCP calls.** The gateway executes them, appends the assistant turn and the results, and starts another
+   *   round. The client simply sees the answer after the handshake, with no tool call it cannot run.
+   * - **Any client-declared call.** That turn is the client's to continue. Its calls are forwarded, MCP calls in the
+   *   same round are dropped with a warning (executing a tool whose result could not reach a coherent conversation is
+   *   a side effect with no reader), and the stream ends.
+   *
+   * Function-call deltas are therefore forwarded when the round completes rather than piecemeal. That is a deliberate
+   * change of shape for this mode: a piecemeal forward would leak an MCP call before its name was known.
+   */
+  private async *streamWithMcpToolRounds(
+    providerId: string,
+    contracted: { request: ChatRequest; declared: readonly string[]; renames: ReadonlyMap<string, string>; cloaked: boolean; mcpTools: ReadonlySet<string> },
+    adapter: ProviderAdapter,
+    signal: AbortSignal | undefined,
+    scope: RequestScope | undefined,
+    connectionId: string | undefined,
+  ): AsyncIterable<ChatChunk> {
+    const messages: ChatMessage[] = [...(contracted.request.messages ?? [])];
+    let usage: TokenUsage | undefined;
+    let base: { id: string; providerId: ChatChunk['providerId']; model: string } | undefined;
+    let finishReason: ChatChunk['finishReason'];
+
+    for (let round = 0; round < 4; round += 1) {
+      const prepared = await this.preparedMessages({ ...contracted.request, messages }, scope, adapter.imageContext === true);
+      const source = adapter.streamChat!(
+        this.withRequestLimits({ ...contracted.request, model: await this.upstreamModelFor(providerId, connectionId, contracted.request.model), messages: prepared }),
+        await this.contextForRequest(providerId, connectionId, signal, scope),
+      );
+      const report: { allowed: string[]; blocked: { index: number; name: string }[] } = { allowed: [], blocked: [] };
+      const assembled = new Map<number, { id: string; name: string; arguments: string }>();
+      const textParts: string[] = [];
+      const reasoningParts: string[] = [];
+      let roundFinish: ChatChunk['finishReason'];
+      let roundUsage: TokenUsage | undefined;
+      try {
+        for await (const chunk of guardToolStream(
+          this.restoreStreamToolNames(source, contracted.renames, contracted.declared, contracted.cloaked),
+          contracted.declared,
+          report,
+          contracted.renames,
+        )) {
+          base = { id: chunk.id, providerId: chunk.providerId, model: chunk.model };
+          if (chunk.finishReason) roundFinish = chunk.finishReason;
+          if (chunk.usage) roundUsage = chunk.usage;
+          if (typeof chunk.delta.reasoning === 'string' && chunk.delta.reasoning) reasoningParts.push(chunk.delta.reasoning);
+          if (typeof chunk.delta.content === 'string' && chunk.delta.content) textParts.push(chunk.delta.content);
+          const pieces = chunk.delta.toolCalls ?? [];
+          for (const piece of pieces) {
+            const entry = assembled.get(piece.index) ?? { id: piece.id ?? `call_${round}_${piece.index}`, name: '', arguments: '' };
+            if (piece.id) entry.id = piece.id;
+            if (piece.function?.name) entry.name = piece.function.name;
+            if (piece.function?.arguments) entry.arguments += piece.function.arguments;
+            assembled.set(piece.index, entry);
+          }
+          // Forward everything except what this loop owns: the calls (held to the round end), the finish
+          // reason and usage (only the final round's, summed, may reach the client).
+          const { toolCalls: _calls, ...deltaRest } = chunk.delta;
+          const hasDelta = Object.keys(deltaRest).length > 0;
+          if (hasDelta) yield { ...chunk, delta: deltaRest };
+        }
+      } finally {
+        this.noteBlockedCalls(scope?.id, report.blocked.length);
+        for (const blocked of report.blocked) {
+          console.warn(`[tools] ${providerId} streamed a call to "${blocked.name}", which the client did not declare; its deltas were dropped`);
+        }
+      }
+
+      if (roundUsage) usage = sumTokenUsage(usage, roundUsage);
+      const calls = [...assembled.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([, call]) => ({ id: call.id, type: 'function' as const, name: call.name, arguments: call.arguments }));
+      const clientCalls = calls.filter((call) => call.name && !contracted.mcpTools.has(call.name));
+      const mcpCalls = calls.filter((call) => contracted.mcpTools.has(call.name));
+
+      if (clientCalls.length > 0) {
+        if (mcpCalls.length > 0) {
+          console.warn(`[mcp] ${providerId} returned client tools and gateway MCP tools in one streamed round; the MCP calls were dropped so their results cannot be lost`);
+        }
+        if (clientCalls.length > 0) {
+          yield {
+            ...(base ?? { id: '', providerId: providerId as ChatChunk['providerId'], model: contracted.request.model }),
+            delta: {
+              toolCalls: clientCalls.map((call, index) => ({
+                index,
+                id: call.id,
+                type: 'function' as const,
+                function: { name: call.name, arguments: call.arguments },
+              })),
+            },
+          };
+        }
+        finishReason = 'tool_calls';
+        break;
+      }
+
+      if (mcpCalls.length === 0) {
+        finishReason = roundFinish ?? 'stop';
+        break;
+      }
+
+      // Only gateway-managed calls: run them and continue the conversation in another round.
+      messages.push({
+        role: 'assistant',
+        content: textParts.length > 0 ? textParts.join('') : null,
+        toolCalls: calls.map((call) => ({ id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.arguments } })),
+        ...(reasoningParts.length > 0 ? { reasoning: reasoningParts.join('') } : {}),
+      });
+      for (const call of mcpCalls) {
+        const result = this.mcp
+          ? await this.mcp.execute(call.name, call.arguments)
+          : { content: 'MCP is not configured on this gateway.', isError: true };
+        messages.push({ role: 'tool', content: result.content, toolCallId: call.id, ...(result.isError ? { isError: true } : {}) });
+      }
+      // The last permitted round still ends the stream; the model asked for a tool after the gateway's budget.
+      // `stop`, not whatever the provider called it: every call this round was consumed here, so telling the
+      // client `tool_calls` would name a turn with no call it can run.
+      if (round === 3) finishReason = 'stop';
+    }
+
+    yield {
+      ...(base ?? { id: '', providerId: providerId as ChatChunk['providerId'], model: contracted.request.model }),
+      delta: {},
+      ...(finishReason ? { finishReason } : {}),
+      ...(usage ? { usage } : {}),
+    };
+  }
+
   async *streamChat(providerId: string, request: ChatRequest, signal?: AbortSignal, scope?: RequestScope, connectionId?: string): AsyncIterable<ChatChunk> {
     const adapter = await this.resolveAdapter(providerId, undefined, connectionId);
     if (!adapter.streamChat || adapter.capabilities.streaming !== true) throw notSupported(adapter, 'streaming');
-    const contracted = await this.applyToolContract(providerId, request, false, connectionId, scope?.id);
+    const contracted = await this.applyToolContract(providerId, request, false, connectionId, scope?.id, true);
     const release = await this.acquireConcurrency(connectionId);
     try {
+      if (contracted.mcpTools.size > 0 && this.mcp) {
+        yield* this.streamWithMcpToolRounds(providerId, contracted, adapter, signal, scope, connectionId);
+        return;
+      }
       const chunks = adapter.streamChat(this.withRequestLimits({ ...contracted.request, model: await this.upstreamModelFor(providerId, connectionId, contracted.request.model), messages: await this.preparedMessages(contracted.request, scope, adapter.imageContext === true) }), await this.contextForRequest(providerId, connectionId, signal, scope));
       const report: { allowed: string[]; blocked: { index: number; name: string }[] } = { allowed: [], blocked: [] };
       try {
@@ -5448,6 +5696,11 @@ export class GatewayService {
   /** The skill catalog, or `undefined` when this build has no persisted store. */
   get skills(): SkillStore | undefined {
     return this.skillStore;
+  }
+
+  /** The outbound MCP registry, or `undefined` when this build starts no MCP servers. */
+  get mcpRegistry(): McpRegistry | undefined {
+    return this.mcp;
   }
 
   /** Each finished request's record, as it is written, to a listener. Returns how to stop listening. */
