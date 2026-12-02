@@ -429,3 +429,27 @@ test('a period excludes a record outside its window', async (t) => {
   const everything = await (await gw.getUsage('?period=all')).json();
   assert.equal(everything.totals.requests, 2, 'all is bounded by the store, not by a date');
 });
+
+test('the route states what the store retains, so a window cannot claim a history it does not have', async (t) => {
+  const gw = await gateway();
+  t.after(() => gw.close());
+  await (await gw.post({})).json();
+  const body = await (await gw.getUsage()).json();
+  assert.equal(body.retained.backend, 'memory');
+  assert.equal(body.retained.maxRecords, 1_000);
+  assert.equal(body.retained.records, 1);
+  assert.equal(body.retained.atCapacity, false);
+  assert.ok(body.retained.oldestAt, 'the oldest retained timestamp was not reported');
+});
+
+test('cache is a measurement only when a record reported it', async (t) => {
+  const gw = await gateway();
+  t.after(() => gw.close());
+  // One record with a measured zero, one with no cache fields at all. The totals must say one was measured.
+  await gw.usage.record({ at: new Date().toISOString(), model: 'm', providerId: 'p', outcome: 'success', attempts: 1, latencyMs: 1, inputTokens: 10, outputTokens: 2, cacheReadTokens: 0 });
+  await gw.usage.record({ at: new Date().toISOString(), model: 'm', providerId: 'p', outcome: 'success', attempts: 1, latencyMs: 1, inputTokens: 10, outputTokens: 2 });
+  const body = await (await gw.getUsage()).json();
+  assert.equal(body.totals.cacheMeasured, 1, 'a measured zero and silence were counted as the same fact');
+  assert.equal(body.totals.cacheReadTokens, 0);
+  assert.equal(body.totals.reasoningMeasured, 0);
+});

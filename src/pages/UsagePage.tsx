@@ -378,8 +378,9 @@ export function UsageContent({ providerId, connectionId }: { providerId?: string
   const [keys, setKeys] = useState<GatewayApiKey[]>([]);
   const [section, setSection] = useState<Section>('overview');
 
-  const load = useCallback((signal?: AbortSignal) => {
-    setLoading(true);
+  const load = useCallback((signal?: AbortSignal, silent = false) => {
+    // A silent refresh is the live poll: it must not turn the Refresh button into a permanent spinner.
+    if (!silent) setLoading(true);
     const offset = page * REQUESTS_PER_PAGE;
     const base = {
       period,
@@ -388,9 +389,26 @@ export function UsageContent({ providerId, connectionId }: { providerId?: string
       ...(keyFilter ? { apiKeyId: keyFilter } : {}),
       ...(modelFilter ? { model: modelFilter } : {}),
     };
-    // Two reads, deliberately. The cards, cost, charts, reliability reading and key table describe the
-    // window; the outcome filter lives in the table and must not rewrite them. One request with `outcome`
-    // made "Failed 0" appear while failures existed, and "All (7)" report the filtered count.
+    // Two reads when the table is paged or filtered, because the outcome filter lives in the table and must
+    // not rewrite the cards. On the default view (page 0, no outcome filter) one read serves both: the
+    // route's totals and breakdown cover every matched record regardless of `limit`, so the same body can
+    // populate the cards and the first ten rows. At 50k retained records the second read is a full
+    // aggregation, and the page polls every 10 s — halving it is the difference between a 6% and a 12% core.
+    const single = filter === 'all' && page === 0;
+    if (single) {
+      getGatewayUsage({ ...base, limit: REQUESTS_PER_PAGE, offset: 0 }, signal)
+        .then((next) => {
+          setSummary(next);
+          setUsage(next);
+          setError(null);
+        })
+        .catch((cause: unknown) => {
+          if (cause instanceof DOMException && cause.name === 'AbortError') return;
+          setError(cause instanceof Error ? cause.message : 'The gateway did not answer.');
+        })
+        .finally(() => setLoading(false));
+      return;
+    }
     const summaryRequest = getGatewayUsage({ ...base, limit: 1, offset: 0 }, signal);
     const rowsRequest = getGatewayUsage({
       ...base,
@@ -424,6 +442,26 @@ export function UsageContent({ providerId, connectionId }: { providerId?: string
     return () => controller.abort();
   }, []);
   useGatewayReload(load);
+  /**
+   * Live while visible, silent while hidden.
+   *
+   * Usage is written when a request finishes, so the page used to sit still through a working session and look
+   * stale until Refresh was pressed. Ten seconds is short enough to see a turn land and long enough not to put a
+   * read of the retained window on every frame; a hidden tab stops entirely.
+   */
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') load(undefined, true);
+    }, 10_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') load(undefined, true);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [load]);
 
   // The newest row on screen. Deliberately not an "oldest of the window" — the table pages ten at a time, so that
   // would describe the page while sounding like the window.
@@ -453,6 +491,7 @@ export function UsageContent({ providerId, connectionId }: { providerId?: string
   const cost = summary?.cost;
   const records = usage?.records ?? [];
   const breakdown = summary?.breakdown;
+  const retained = summary?.retained;
   const reliability = breakdown?.reliability;
   const latency = reliability?.latency;
   const settled = totals ? totals.succeeded + totals.failed : 0;
@@ -532,7 +571,20 @@ export function UsageContent({ providerId, connectionId }: { providerId?: string
             newest, so that is what it says. */}
         {usage ? ` · showing ${records.length}` : ''}
         {newestRecordAt ? ` · newest ${newestRecordAt}` : ''}
+        {retained ? ` · ${retained.backend} store keeps ${retained.records.toLocaleString()} of ${retained.maxRecords.toLocaleString()}` : ''}
+        {retained?.oldestAt ? ` · oldest ${new Date(retained.oldestAt).toLocaleString()}` : ''}
       </p>
+      {/*
+        The one sentence that makes a window honest. With a bounded store, "30D" older than the oldest record is
+        not zero usage — it is history this installation does not keep. Saying that here prevents the only
+        reading that matters: that the gateway saw nothing.
+      */}
+      {retained?.atCapacity && retained.oldestAt ? (
+        <p className="mt-1 text-[11px] text-gold-text">
+          The store is full: anything older than {new Date(retained.oldestAt).toLocaleString()} has been dropped.
+          A window before that point is missing history, not showing zero usage.
+        </p>
+      ) : null}
 
       <div className="mt-4 flex flex-col gap-3 border-b border-line pb-3 lg:flex-row lg:items-center lg:justify-between">
         {/* The four sections behind one strip, in the order the operator asks: how much, where, how well, which. */}
@@ -691,8 +743,8 @@ export function UsageContent({ providerId, connectionId }: { providerId?: string
                 <SummaryCard
                   label="Cached input"
                   index={6}
-                  value={totals?.tokensUnmeasured ? '—' : `${formatTokens(totals?.cacheReadTokens ?? 0)} read / ${formatTokens(totals?.cacheWriteTokens ?? 0)} write`}
-                  detail={totals?.tokensUnmeasured ? 'no provider reported usage' : 'billed at cache rates'}
+                  value={(totals?.cacheMeasured ?? 0) > 0 ? `${formatTokens(totals?.cacheReadTokens ?? 0)} read / ${formatTokens(totals?.cacheWriteTokens ?? 0)} write` : '—'}
+                  detail={totals?.tokensUnmeasured ? 'no provider reported usage' : (totals?.cacheMeasured ?? 0) > 0 ? 'billed at cache rates' : 'not reported by the provider'}
                   icon={Cpu}
                   tone="border-line bg-bg-soft text-text"
                 />

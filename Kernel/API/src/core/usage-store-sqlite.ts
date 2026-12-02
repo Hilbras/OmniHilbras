@@ -5,44 +5,54 @@ import { readOptionalText } from './secure-store.js';
 import {
   LocalUsageStore,
   selectUsageRecords,
+  matchUsageRecords,
   summarizeUsage,
+  summarizeByKey,
   normalizeRecord,
   isUsageRecord,
-  highestSequence,
   parseUsageState,
-  defaultMaxUsageRecords,
   type UsageStore,
   type UsageRecord,
   type UsageQuery,
   type UsageSummary,
+  type UsageStoreStats,
   type UsageBackupState,
 } from './usage-store.js';
 
 /**
- * An optional SQLite-backed usage store (Phase 3 of the full-system upgrade).
+ * An optional SQLite-backed usage store.
  *
- * ## Why optional, and why JSON stays the default
+ * ## What changed, and why the earlier version was not enough
  *
- * The gateway's ten stores are JSON files, which is the right default for a local-first, zero-dependency
- * install. This adds an optional backend behind the same `UsageStore` interface, selected by config, without
- * changing the default or breaking an existing vault. `node:sqlite` is built into Node ≥22.5; on an older
- * runtime it is absent, so the factory falls back to the JSON store rather than failing to start. The driver
- * is loaded through `createRequire` at construction, never as a top-level import, so the module loads on any
- * Node and the esbuild CLI bundle keeps `node:sqlite` external.
+ * The first version kept the whole bounded set in memory and rewrote every row in one transaction on each
+ * flush. That was explicitly "a durability and on-disk format swap, not a scale implementation" — and the
+ * bound made it unusable for the question the Usage page asks: with the default 1,000 records, a busy
+ * gateway filled the store in under a day, so 7D, 30D and All all displayed the same slice and the window
+ * selector did nothing. **Measured on this installation: 1,000 records covered 15 hours, and every window
+ * returned them.**
  *
- * **Scope, honestly:** this is currently a **durability and on-disk format swap**, not a scale implementation.
- * The bounded set is still held in memory and rewritten in one transaction on flush; there is no SQL-side
- * query, incremental append, or multi-process concurrency path yet. It is the foundation for those — the
- * interface and the migration are in place — but no claim of analytics-at-scale behaviour is made here.
- * (Noted in code review, 2026-11-20.)
+ * This version writes one row per request (WAL, `synchronous=NORMAL`), trims by sequence, and queries the
+ * window in SQL. Retention defaults to **50,000 records** — measured at ~785 bytes per record, roughly a
+ * month of agent traffic — and `OMNIHILBRAS_USAGE_MAX_RECORDS` bounds it explicitly.
+ *
+ * ## Why SQLite is selected automatically, and why JSON remains
+ *
+ * `node:sqlite` is built into Node ≥22.5 (unflagged from 22.13). When the runtime has it, `auto` selects
+ * SQLite and an existing `usage.json` is imported once. When it does not — Electron builds that do not expose
+ * it, Node 20, a restricted runtime — the factory falls back to the JSON store rather than failing to start.
+ * `OMNIHILBRAS_USAGE_STORE=json` forces the JSON store on a runtime that has SQLite.
+ *
+ * The JSON store is deliberately unchanged: one bounded file, cheapest to reason about, and correct for a
+ * small local gateway. It keeps 1,000 records because the file is rewritten whole and read with a 4 MiB cap.
  *
  * ## Contract parity by construction
  *
- * The record/list/summary/size/clear/export/import logic mirrors `LocalUsageStore` and reuses the **same**
- * shared helpers (`selectUsageRecords`, `summarizeUsage`, `normalizeRecord`, `isUsageRecord`,
- * `highestSequence`, `parseUsageState`), so the two stores cannot answer a query differently. SQLite is the
- * durable layer: the whole bounded set is written in one transaction on flush, and read back on load. A
- * shared contract test runs the same assertions against both implementations.
+ * `record/list/summary/size/clear/export/import` reuse the **same** shared helpers as the JSON store
+ * (`selectUsageRecords`, `summarizeUsage`, `summarizeByKey`, `normalizeRecord`, `isUsageRecord`,
+ * `parseUsageState`), so the two cannot answer a query differently. Filters are applied in JavaScript after
+ * the SQL window prefilter, because `limit` must apply **after** `provider`/`model`/`outcome` for the
+ * semantics the JSON store already has — an SQL `LIMIT` before those filters would return fewer rows than
+ * exist.
  */
 
 type SqliteStatement = {
@@ -56,8 +66,15 @@ type SqliteDatabase = {
 };
 export type DatabaseSyncCtor = new (path: string) => SqliteDatabase;
 
+/** A migration source is a whole JSON file; the same cap the JSON store reads with. */
 const maxUsageFileBytes = 4 * 1024 * 1024;
-const usageFileVersion = 1;
+
+/**
+ * Why 50,000: at the measured record size this is a ~40 MiB database, close to a month of one busy agent.
+ * It is a count rather than a day range because the store cannot predict a gateway's traffic, and a bound
+ * the operator can read is better than a calendar rule that silently keeps more or less than it says.
+ */
+export const defaultSqliteMaxUsageRecords = 50_000;
 
 export type SqliteUsageStoreOptions = {
   path?: string;
@@ -71,52 +88,80 @@ export class SqliteUsageStore implements UsageStore {
   private readonly db: SqliteDatabase;
   private readonly maxRecords: number;
   private readonly migrateFrom?: string;
-  private records: UsageRecord[] = [];
-  private sequence = 0;
+  private nextSeq = 1;
   private loaded = false;
-  private dirty = false;
-  private flushTimer?: ReturnType<typeof setTimeout>;
+  private closed = false;
   private mutationQueue: Promise<void> = Promise.resolve();
 
   constructor(DatabaseSync: DatabaseSyncCtor, options: SqliteUsageStoreOptions = {}) {
     const path = options.path ?? join(options.directory ?? defaultConnectionDirectory(), 'usage.db');
-    const max = options.maxRecords ?? defaultMaxUsageRecords;
+    const max = options.maxRecords ?? defaultSqliteMaxUsageRecords;
     if (!Number.isInteger(max) || max < 1) throw new Error('maxRecords must be a positive integer.');
     this.maxRecords = max;
     this.migrateFrom = options.migrateFrom;
     this.db = new DatabaseSync(path);
-    this.db.exec('CREATE TABLE IF NOT EXISTS records (seq INTEGER PRIMARY KEY, id TEXT NOT NULL, json TEXT NOT NULL)');
+    // WAL keeps a reader (the Usage page) from blocking a writer (a finishing request), and NORMAL is the
+    // documented pairing for WAL: durable across a process crash, without an fsync per request.
+    this.db.exec('PRAGMA journal_mode = WAL');
+    this.db.exec('PRAGMA synchronous = NORMAL');
+    this.db.exec('PRAGMA busy_timeout = 5000');
+    this.db.exec('CREATE TABLE IF NOT EXISTS records (seq INTEGER PRIMARY KEY, id TEXT NOT NULL, at TEXT NOT NULL, at_ms INTEGER NOT NULL, json TEXT NOT NULL)');
+    /**
+     * The first SQLite backend shipped a table of `(seq, id, json)` only. A database created by that build must
+     * keep working: adding the two window columns in place is what makes an upgrade a migration rather than a
+     * store that fails on its first insert. The defaults are recognisable, so the backfill below can tell an old
+     * row from a record whose timestamp genuinely did not parse.
+     */
+    const columns = new Set(this.db.prepare('PRAGMA table_info(records)').all().map((row) => String(row.name)));
+    if (!columns.has('at')) this.db.exec("ALTER TABLE records ADD COLUMN at TEXT NOT NULL DEFAULT ''");
+    if (!columns.has('at_ms')) this.db.exec('ALTER TABLE records ADD COLUMN at_ms INTEGER NOT NULL DEFAULT 0');
+    this.db.exec('CREATE INDEX IF NOT EXISTS records_at_ms ON records(at_ms)');
   }
 
   private async ensureLoaded(): Promise<void> {
     if (this.loaded) return;
-    const rows = this.db.prepare('SELECT json FROM records ORDER BY seq DESC').all();
-    this.records = rows
-      .map((row) => {
-        try {
-          return JSON.parse(String(row.json)) as unknown;
-        } catch {
-          return undefined;
+    // Rows written by the pre-4.13 schema have the empty default. Backfill from the JSON payload, which always
+    // carried `at`; a genuinely unparseable timestamp lands at 0 and stays visible regardless of the window.
+    const stale = this.db.prepare("SELECT COUNT(*) AS count FROM records WHERE at = ''").all()[0];
+    if (Number(stale?.count ?? 0) > 0) {
+      const rows = this.db.prepare("SELECT seq, json FROM records WHERE at = ''").all();
+      const update = this.db.prepare('UPDATE records SET at = ?, at_ms = ? WHERE seq = ?');
+      this.db.exec('BEGIN');
+      try {
+        for (const row of rows) {
+          let at = '';
+          try {
+            const parsed = JSON.parse(String(row.json)) as unknown;
+            if (parsed && typeof parsed === 'object' && typeof (parsed as { at?: unknown }).at === 'string') at = (parsed as { at: string }).at;
+          } catch {
+            // The payload is unreadable; the row will be skipped by the reader rather than dropped here.
+          }
+          const ms = Date.parse(at);
+          update.run(at, Number.isNaN(ms) ? 0 : ms, Number(row.seq));
         }
-      })
-      .filter(isUsageRecord)
-      .slice(0, this.maxRecords)
-      .map(normalizeRecord);
-    this.sequence = highestSequence(this.records);
+        this.db.exec('COMMIT');
+      } catch (error) {
+        this.db.exec('ROLLBACK');
+        throw error;
+      }
+    }
+
+    const maxRow = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS maxSeq FROM records').all()[0];
+    this.nextSeq = Number(maxRow?.maxSeq ?? 0) + 1;
 
     // One-time migration from the JSON store, only when the database has nothing yet.
-    if (this.records.length === 0 && this.migrateFrom) {
+    if (this.nextSeq === 1 && this.migrateFrom) {
       const text = await readOptionalText(this.migrateFrom, maxUsageFileBytes);
       if (text) {
         try {
           const parsed: unknown = JSON.parse(text);
           if (typeof parsed === 'object' && parsed !== null && Array.isArray((parsed as { records?: unknown }).records)) {
-            this.records = (parsed as { records: unknown[] }).records
+            const migrated = (parsed as { records: unknown[] }).records
               .filter(isUsageRecord)
               .slice(0, this.maxRecords)
               .map(normalizeRecord);
-            this.sequence = highestSequence(this.records);
-            if (this.records.length > 0) this.persist();
+            // The JSON file is newest-first; insert oldest-first so sequence order matches time order.
+            for (const record of [...migrated].reverse()) this.insert(record);
           }
         } catch {
           // A corrupt JSON file must not stop the gateway; the database stays empty and is written on demand.
@@ -126,21 +171,11 @@ export class SqliteUsageStore implements UsageStore {
     this.loaded = true;
   }
 
-  /** Writes the whole bounded set in one transaction — the durable equivalent of the JSON store's atomicWrite. */
-  private persist(): void {
-    this.db.exec('BEGIN');
-    try {
-      this.db.exec('DELETE FROM records');
-      const insert = this.db.prepare('INSERT INTO records (seq, id, json) VALUES (?, ?, ?)');
-      // Newest first in memory; give the newest the highest seq so ORDER BY seq DESC reproduces that order.
-      this.records.forEach((record, index) => {
-        insert.run(this.records.length - index, record.id, JSON.stringify(record));
-      });
-      this.db.exec('COMMIT');
-    } catch (error) {
-      this.db.exec('ROLLBACK');
-      throw error;
-    }
+  private insert(record: UsageRecord): void {
+    const seq = this.nextSeq++;
+    const atMs = Date.parse(record.at);
+    this.db.prepare('INSERT INTO records (seq, id, at, at_ms, json) VALUES (?, ?, ?, ?, ?)')
+      .run(seq, record.id, record.at, Number.isNaN(atMs) ? 0 : atMs, JSON.stringify(record));
   }
 
   private withMutation<T>(operation: () => Promise<T>): Promise<T> {
@@ -149,89 +184,120 @@ export class SqliteUsageStore implements UsageStore {
     return run;
   }
 
+  private rows(query: UsageQuery = {}): UsageRecord[] {
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+    // An unparseable timestamp is stored with `at_ms = 0` and is kept regardless of the window, matching the
+    // JSON store: hiding it would make the totals disagree with the count on screen.
+    const since = query.since ? Date.parse(query.since) : undefined;
+    if (since !== undefined && !Number.isNaN(since)) { clauses.push('(at_ms = 0 OR at_ms >= ?)'); params.push(since); }
+    const until = query.until ? Date.parse(query.until) : undefined;
+    if (until !== undefined && !Number.isNaN(until)) { clauses.push('(at_ms = 0 OR at_ms <= ?)'); params.push(until); }
+    const sql = `SELECT json FROM records${clauses.length ? ` WHERE ${clauses.join(' AND ')}` : ''} ORDER BY seq DESC`;
+    const stored = this.db.prepare(sql).all(...params);
+    const records: UsageRecord[] = [];
+    for (const row of stored) {
+      try {
+        const parsed = JSON.parse(String(row.json)) as unknown;
+        if (isUsageRecord(parsed)) records.push(normalizeRecord(parsed));
+      } catch {
+        // A single unreadable row is skipped rather than allowed to hide the rest.
+      }
+    }
+    return records;
+  }
+
   async record(entry: Omit<UsageRecord, 'id'>): Promise<UsageRecord> {
     return this.withMutation(async () => {
       await this.ensureLoaded();
-      this.sequence += 1;
-      const record = normalizeRecord({ ...entry, id: `req_${this.sequence.toString(36)}` });
-      this.records.unshift(record);
-      if (this.records.length > this.maxRecords) this.records.length = this.maxRecords;
-      this.dirty = true;
-      this.scheduleFlush();
+      const seq = this.nextSeq;
+      const record = normalizeRecord({ ...entry, id: `req_${seq.toString(36)}` });
+      this.insert(record);
+      // Trim by sequence, not by a subquery over the whole table: one DELETE against the primary key.
+      const cutoff = seq - this.maxRecords;
+      if (cutoff > 0) this.db.prepare('DELETE FROM records WHERE seq <= ?').run(cutoff);
       return record;
-    });
-  }
-
-  private scheduleFlush(): void {
-    if (this.flushTimer) return;
-    this.flushTimer = setTimeout(() => {
-      this.flushTimer = undefined;
-      void this.flush().catch(() => { this.dirty = true; });
-    }, 250);
-    this.flushTimer.unref?.();
-  }
-
-  async flush(): Promise<void> {
-    if (!this.dirty) return;
-    await this.withMutation(async () => {
-      if (!this.dirty) return;
-      this.dirty = false;
-      try {
-        this.persist();
-      } catch (error) {
-        this.dirty = true;
-        throw error;
-      }
     });
   }
 
   async list(query: UsageQuery = {}): Promise<UsageRecord[]> {
     await this.mutationQueue;
     await this.ensureLoaded();
-    return selectUsageRecords(this.records, query);
+    return selectUsageRecords(this.rows(query), query);
   }
 
   async summary(query: UsageQuery = {}): Promise<UsageSummary> {
     await this.mutationQueue;
     await this.ensureLoaded();
-    const records = selectUsageRecords(this.records, { ...query, limit: this.maxRecords });
-    return { totals: summarizeUsage(records), records };
+    // Every retained record that matches, not the newest 10,000: the totals must describe what `retained`
+    // says is kept. The 10,000 clamp belongs to a paged list, not to a summary.
+    const records = matchUsageRecords(this.rows(query), query);
+    return { totals: summarizeUsage(records), records, byKey: summarizeByKey(records) };
   }
 
   async size(): Promise<number> {
     await this.mutationQueue;
     await this.ensureLoaded();
-    return this.records.length;
+    const row = this.db.prepare('SELECT COUNT(*) AS count FROM records').all()[0];
+    return Number(row?.count ?? 0);
+  }
+
+  async stats(): Promise<UsageStoreStats> {
+    await this.mutationQueue;
+    await this.ensureLoaded();
+    const row = this.db.prepare('SELECT COUNT(*) AS count FROM records').all()[0];
+    const count = Number(row?.count ?? 0);
+    const oldest = this.db.prepare('SELECT at FROM records ORDER BY seq ASC LIMIT 1').all()[0];
+    return {
+      backend: 'sqlite',
+      maxRecords: this.maxRecords,
+      records: count,
+      ...(oldest && typeof oldest.at === 'string' ? { oldestAt: oldest.at } : {}),
+      atCapacity: count >= this.maxRecords,
+    };
   }
 
   async clear(): Promise<void> {
     await this.withMutation(async () => {
       await this.ensureLoaded();
-      this.records = [];
-      this.sequence = 0;
-      this.dirty = false;
-      this.persist();
+      this.db.exec('DELETE FROM records');
+      this.nextSeq = 1;
     });
   }
 
   async exportState(): Promise<UsageBackupState> {
     await this.mutationQueue;
     await this.ensureLoaded();
-    return { version: usageFileVersion, records: this.records.map((record) => ({ ...record })) };
+    return { version: 1, records: this.rows() };
   }
 
   async importState(state: UsageBackupState): Promise<void> {
     const next = parseUsageState(state);
-    return this.withMutation(async () => {
+    await this.withMutation(async () => {
       await this.ensureLoaded();
-      this.records = next.records.slice(0, this.maxRecords);
-      this.sequence = highestSequence(this.records);
-      this.persist();
+      this.db.exec('BEGIN');
+      try {
+        this.db.exec('DELETE FROM records');
+        this.nextSeq = 1;
+        // Newest-first input; insert oldest-first so sequence order stays chronological.
+        for (const record of [...next.records].reverse().slice(-this.maxRecords)) this.insert(record);
+        this.db.exec('COMMIT');
+      } catch (error) {
+        this.db.exec('ROLLBACK');
+        throw error;
+      }
     });
+  }
+
+  /** Writes are already durable per record; this exists so the interface is satisfied. */
+  async flush(): Promise<void> {
+    await this.mutationQueue;
   }
 
   /** Releases the database handle. The JSON store has no equivalent; the gateway calls it on close if present. */
   close(): void {
+    if (this.closed) return;
+    this.closed = true;
     try {
       this.db.close();
     } catch {
@@ -242,27 +308,34 @@ export class SqliteUsageStore implements UsageStore {
 
 export type UsageBackend = 'json' | 'sqlite';
 
+/** What the factory accepts: an explicit backend, or `auto` (SQLite when the runtime has it). */
+export type UsageBackendSetting = UsageBackend | 'auto';
+
 /**
- * Builds the usage store for the configured backend. SQLite is attempted only when asked for, and any
- * failure to load the driver (an older Node, a restricted runtime) falls back to the JSON store — the
- * gateway must always start. The JSON file is passed as the migration source so an existing history is
- * carried into the database on first run.
+ * Builds the usage store for the configured backend.
+ *
+ * `auto` is the production default since 4.13.0: SQLite when `node:sqlite` loads, JSON otherwise. An explicit
+ * `sqlite` likewise falls back rather than refusing to start, because a gateway that cannot boot because its
+ * analytics driver is missing is worse than one with a smaller history. The JSON file is passed as the
+ * migration source so an existing history is carried into the database on first run.
  */
-export function createUsageStore(options: { directory?: string; backend?: UsageBackend; maxRecords?: number } = {}): UsageStore {
+export function createUsageStore(options: { directory?: string; backend?: UsageBackendSetting; maxRecords?: number } = {}): UsageStore {
   const directory = options.directory ?? defaultConnectionDirectory();
-  const maxRecords = options.maxRecords;
-  if (options.backend === 'sqlite') {
+  // An omitted backend stays JSON here. The gateway's own factory passes `config.usageBackend`, whose default is
+  // `auto`; keeping this function's default JSON means an embedder or a test that constructs a store directly does
+  // not gain a SQLite file just because its Node happens to have the driver.
+  if (options.backend === 'sqlite' || options.backend === 'auto') {
     try {
       const require = createRequire(import.meta.url);
       const { DatabaseSync } = require('node:sqlite') as { DatabaseSync: DatabaseSyncCtor };
       return new SqliteUsageStore(DatabaseSync, {
         directory,
-        maxRecords,
+        ...(options.maxRecords ? { maxRecords: options.maxRecords } : {}),
         migrateFrom: join(directory, 'usage.json'),
       });
     } catch {
       // node:sqlite absent or unavailable — fall through to the JSON default rather than fail to start.
     }
   }
-  return new LocalUsageStore({ directory, maxRecords });
+  return new LocalUsageStore({ directory, ...(options.maxRecords ? { maxRecords: options.maxRecords } : {}) });
 }

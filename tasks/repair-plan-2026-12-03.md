@@ -1,0 +1,183 @@
+# Repair plan — bugs, speed and unworked sections
+
+**Baseline:** 4.13.0 (2026-12-03). **Scope:** repair only. No new providers, routes, pages or capabilities.
+Every item below is an existing advertised behaviour that is broken, slow, or stored without effect.
+
+This plan was built from three read-only audits of the tree plus measurements on this machine (Node 26.14,
+Linux). Where a number is measured it says so; estimates are labelled. The audits were: (1) unworked/stubbed
+surfaces, (2) performance hotspots, (3) defects the repository itself admits are still open.
+
+---
+
+## 0. Already repaired in 4.13.0 (do not re-open)
+
+| Fix | Evidence before | After |
+| --- | --- | --- |
+| Real usage history: SQLite backend writes one row per request, 50,000-record default, `auto` selection, in-place schema migration from the old opt-in `usage.db` | 1,000 records covered 15 hours; every window returned the same rows | `retained` reports `{backend, records, oldestAt, atCapacity}`; 7D/30D/All have history to cover |
+| `buildUsageBreakdown` formats a date label once per bucket, not once per record | **Measured 2,350–2,900 ms at 10k records**, synchronous on the event loop | **Measured ~135–207 ms at 10k** (12–14× faster) |
+| Summary no longer inherits the 10,000-row page clamp | 50k retained, totals described the newest 10k while `retained` said 50k | `matchUsageRecords` has no limit; a page still clamps |
+| Cache and reasoning report measured counts | `0 read / 0 write` for silence | `cacheMeasured` / `reasoningMeasured`; the card shows `—` when nothing was reported |
+| Usage page live refresh, one request on the default view | Only refreshed on open/Refresh; two full aggregations each time | Silent 10 s poll while visible; one aggregation on page 0 / no outcome filter |
+| MCP timeout test measured the handshake with a 250 ms budget | Flaked under load while `initialize` started a child | Measured against an HTTP peer that hangs `tools/call`; deterministic |
+
+---
+
+## Priority model
+
+- **P0** — data loss, wrong numbers presented as measured, or a synchronous block on the gateway's event loop.
+- **P1** — a security containment gap, spend outside a cap, or a user-facing surface that cannot do what it
+  appears to claim.
+- **P2** — measurable waste, durability risk under concurrency, or a guard that is skipped.
+
+---
+
+## Workstream A — Usage truth and speed
+
+| ID | Pri | Problem | Evidence | Repair | Acceptance |
+| --- | --- | --- | --- | --- | --- |
+| U-01 | P0 | Date label per record in timeline bucketing | measured 2.9 s/10k; `usage-breakdown.ts:150` (old) | **Done in 4.13.0**: key is cheap, label once per bucket | ≤250 ms at 10k (measured 200) |
+| U-04 | P0 | Totals silently capped at the newest 10k of 50k retained | `usage-store.ts:305` clamp used by `summary` | **Done in 4.13.0**: `matchUsageRecords` for totals, `selectUsageRecords` for pages | 10,500 records → totals 10,500, page 10 |
+| U-03 | P1 | SQLite `rows()` parses every matched JSON row before the page limit; aggregation runs in JS | **Measured `list({limit:10})` 418 ms at 50k; `summary` 439 ms** | Push `LIMIT` into SQL for row pages; aggregate `COUNT/SUM` in SQL for totals/byKey; keep full-row shields for breakdown only | page 0 rows ≤50 ms at 50k; summary ≤150 ms |
+| U-02 | P1 | Both page loads aggregate everything; aggregation is recomputed on every poll | **Measured ~2×2.7 s at 10k before U-01; ~2×0.3 s after** | Already: one request on default view. Remaining: cache the computed summary by `(query, store sequence)` for ~10 s, or add `view=rows` so the rows request skips pricing/breakdown | one aggregation per 10 s poll; p95 page load ≤400 ms at 50k |
+| S-01 | P1 | Raising `OMNIHILBRAS_USAGE_MAX_RECORDS` also raises the JSON store's cap, which rewrites the whole file every 250 ms | `usage-store.ts:545-580`; factory passes one `maxRecords` to both | Keep the JSON cap independent (hard 5,000 or lower) or move it to append-only JSONL; refuse a 50k JSON store | JSON store never serializes >4 MiB per flush |
+| S-03 | P1 | Backup materialises all usage rows, encrypts, then decrypts the whole envelope to verify | measured 50k export 1.69 s + 77 ms stringify → 15.25 MB; scrypt twice | Stream rows into the backup; enforce the size bound before encrypting; verify with a MAC/hash | backup of 50k completes <2 s, memory bounded |
+| P-02 | P2 | `/metrics` parses and loops all retained records on each scrape | same 418–518 ms path at 50k | Maintain counters at write time or cache the exposition for 10–30 s | scrape ≤50 ms at 50k |
+
+---
+
+## Workstream B — Request-path speed
+
+| ID | Pri | Problem | Measured | Repair | Acceptance |
+| --- | --- | --- | --- | --- | --- |
+| C-01 | P1 | Five full `connections.list()` calls per routed request; each deep-clones `modelMeta` | **Measured per list: 5.2 / 15.1 / 87 ms at 10×200 / 20×500 / 30×1000 models**; ~26 / 75 / 435 ms per request | Load the connection once per request scope; add a lightweight routing projection without `modelMeta`; use `getRecord(id)` where an id is already known | connection work ≤2 ms on a 20×500 install; one load per request |
+| C-02 | P1 | Usage-counter flush rewrites and fsyncs the whole `connections.json` every 250 ms, blocking `list()` behind the mutation queue | payload 2.93 MB at 20×500; stringify 38 ms; 4 Hz | Move `requestCount`/`lastUsed` counters to their own small document; flush on a longer interval/shutdown; never serialize catalog metadata for a counter | counter writes <20 KB and no hot-path `list()` waits |
+| H-01 | P1 | Full conversation `JSON.stringify` twice per chat request — guardrails serialize before checking the store is disabled; token-saver builds a signature | **Measured 5.99 ms per 1 MB per call → ~12 ms/MB** | Make guardrails accept messages/lazy text; skip when no policy is configured; hash/stream the signature | no stringify when guardrails are off; ≤1 pass for token-saver |
+| H-02 | P2 | `/v1/models` rebuilds and serializes the whole catalog each request | **Measured 162 ms build + 20 ms stringify, 1.77 MB at 10k models** | Cache the projection by connection-store revision; ETag/If-None-Match | p95 ≤20 ms cached, response unchanged |
+| H-03 | P2 | Health sweep hits every adapter at startup and every 60 s, competing with traffic | code note: 8.45 s for 13 providers | Stagger/backoff probes; keep startup sweep out of the first-request window | first request not blocked by sweep |
+| P-03 | P2 | Tool-result preprocessing splits/encodes every tool message per request | `compressToolResults`, `toolResultBytes` | Return the same array when nothing exceeds the threshold; reuse one `TextEncoder`; schema bytes once | no allocations for a 1-tool conversation |
+| P-04 | P2 | `estimatePromptTokens` joins the whole conversation when usage is unreported | one full copy per request | Sum per-message lengths without concatenating; only when a field needs it | no join for ordinary requests |
+| P-05 | P2 | SQLite `record()` prepares the insert per request and is synchronous on completion | **Measured 47–87 µs per insert** | Cache prepared statements; batch/queue off the response path | ≤20 µs amortized |
+| P-01 | P2 | Launcher runs `tsc` on every start; typecheck 23.8 s / 460 MB | measured | `incremental` + `tsBuildInfoFile`; launcher runs built `dist` and rebuilds only when sources are newer | warm start ≤2 s on unchanged sources |
+| D-01 | P2 | Dashboard liveness poll downloads the full connections list every 4 s to read a version | **Measured 2.93 MB / 38 ms stringify / 65 ms parse at 20×500** | Use `/health` or a tiny `/v1/ping`; never parse the list for a version | idle poll ≤10 KB, ≤50 ms client work |
+| D-02 | P2 | `stateFingerprint` rebuilds and stringifies the connection list once per second per SSE client; per-request health counters are in the fingerprint | measured 6 / 17.5 / 91 ms per second per client | Maintain a revision counter bumped only on mutations; exclude `successes/lastCheckedAt` | fingerprint O(1) |
+| D-03 | P2 | `/v1/system` sleeps 120 ms per sample; AppHome polls every 2 s | code | Cache the last sample for 5 s; poll every 5–10 s | sample served from cache |
+| D-04 | P2 | Usage page bundles recharts (361 KB/101 KB gzip) and the provider page pulls zod (115 KB/28 KB gzip) | `pnpm analyze` | Replace the usage timeline with hand-rolled SVG or split it behind another interaction; lazy-load zod only for the schema tab | usage page chunk ≤150 KB raw |
+
+---
+
+## Workstream C — Unworked sections (stored, listed, never applied)
+
+These are the places where the product shows a saved configuration but no code reads it for its stated purpose.
+The repair is **honesty first**: either the section says "stored only, not applied" and stops implying effect, or
+the capability is promoted out of this plan as a feature. Wiring them is not a repair-sized change.
+
+| ID | Pri | Surface | What exists | What actually happens | Repair |
+| --- | --- | --- | --- | --- | --- |
+| X-01 | P1 | **Skills** (`/dashboard/skills`, `/v1/skills`) | Create/update/enable records with content | Only the CRUD route and `/v1/observability` read the store; no inference path injects a skill into a prompt | Either inject enabled skills into the system message (feature; out of scope) or label the page "Stored only — not applied to requests" |
+| X-02 | P1 | **Tunnels** (`/dashboard/tunnels`, `/v1/tunnels`) | Saved tunnel URL/token records | No tunnel process is started or managed anywhere; only the store/list and observability read them | Label "Stored only — this build starts no tunnel", or remove the page until a runtime exists (feature) |
+| X-03 | P1 | **MITM** (`/dashboard/mitm`, `/v1/mitm`) | Saved interception profiles | No proxy/interception listener reads them; the page and store are the whole feature | Same: label as stored configuration, not an active interception surface |
+| X-04 | P1 | **Proxy pools** (`/dashboard/proxy-pools`, `/v1/proxy-pools`) | Saved pools and credentials | A non-`none` pool is refused with `CONFIGURATION_ERROR` at dispatch; no transport applies it | Either enforce egress selection (feature) or state clearly that pools are not applied and remove the selector from connection forms |
+| X-05 | P1 | **Qwen Web card** | `status: available`, three models listed, check route | Every turn is refused by Alibaba's `RGV587_ERROR` bot gate; no connect route exists | Set the card to unavailable/unsupported and keep the reason visible; do not list models as usable |
+| X-06 | P2 | **Provider defect register** (`docs/architecture/provider-defects.md`) | Generated table of 70 cards | `node scripts/build-provider-defects.mjs --check` exits 1 (71 cards now); the guard is skipped without the 9router tree | Regenerate; make the check self-contained in CI (compare cards/registry, not an external tree) |
+| X-07 | P2 | **Android companion** | Debug Capacitor shell | No release signing, no physical-device verification, no QR pairing | State it as a developer preview; do not call it a supported distribution surface |
+| X-08 | P2 | **Desktop update authenticity** | App updates from a feed with user consent | `trustedUpdate()` returns `signed: false`; verification is unimplemented | Keep the consent gate explicit and say "unsigned" in the UI; signing is a feature |
+| X-09 | P2 | **Prompts** | Versioned content with a render route | No automatic application to a request; it is a content library with an explicit render endpoint | Page already reads as a registry; verify no text implies automatic use |
+
+---
+
+## Workstream D — Security and spend containment
+
+| ID | Pri | Defect | Evidence | Repair |
+| --- | --- | --- | --- | --- |
+| D-01 | P1 | Owner keys are full administrators; per-key rpm/budget/route limits are not containment | `api-keys.ts:6-7`; `api-keys.ts:36-45`; `server.ts:553-565` | Require dashboard trust for key CRUD, `/v1/settings` and `/v1/backup/export`; or add an explicit admin capability. State in the key dialog that limits are not containment |
+| D-02 | P1 | Workspace scope is a listing filter, not authorization | `service.ts:3358-3360` vs `:4882`; OAuth saves carry no workspace | Filter/refuse at dispatch; stamp sign-in saves with the key's workspace; or remove the workspace-scope claim |
+| D-03 | P1 | CLI/Vite proxy trusts a browser-set `sec-fetch-site` header to attach the dashboard token | `cli/server-src/static.mjs:163-167`; `vite.config.ts:253-262` | Bind the token to a native channel/OS identity; keep the dev proxy explicitly local-only; document the trust boundary |
+| D-04 | P1 | Only the connection vault has an interprocess lock | `connections.ts:1327`; `state-document.ts:53,164` | Reuse the vault lock for every mutating store, or take one state-directory lock in the gateway |
+| D-05 | P1 | Budget gates missing on paid non-inference routes; `/v1/videos` also bypasses the route allowlist | `media.ts:16-33`; `video.ts:59-69`; `systemone.ts:31-54`; `fetch.ts:45-52`; `server.ts:495-498` | Call `reserveBudget` in those handlers; enforce `allowedRoutes` in the public LLM gate or add video to management paths |
+| D-06 | P2 | Smart-router/fusion/batch turns spend without usage records; batch reservations not settled | `service.ts:5009-5063,5143-5235,5835-5875` | Record and settle one usage entry per internal turn |
+| D-07 | P1 | OpenCode service default allows `external_directory`, so a gateway key reads the user's home | `opencode-service.ts:311-326` | Default to deny; make the wide scope an explicit opt-in with a warning |
+| D-08 | P1 | Live DeepSeek Web tokens remain in git history (`834e5dad`, `f5beab92`) | `docs/reports/security-audit-2026-11-29.md:89-98` | **User action:** sign out/in the account; rewrite history if the repo was shared |
+| D-09 | P2 | Unsigned desktop updates; Docker base image uses a moving tag | `desktop/main.mjs:229-241`; `Dockerfile:2` | Pin the Docker digest; keep the update consent gate explicit |
+| D-15 | P2 | Loopback provider endpoints unrestricted, including the gateway's own proxy | `transport.ts:165-169`; SDK `url.ts:18` | Allowlist known local provider ports; refuse the gateway's own origin |
+| D-16 | P2 | DNS verdict not bound to the dial when cache TTL=0/pool off; verdict map unbounded | `destination-check.ts:158-167`; `provider-http.ts:118,255` | Bind the judged address for TTL=0; prune expired verdicts |
+| D-17 | P2 | Webhook/tunnel/proxy secrets stored in plain JSON | `tunnels.ts:55-56`; `webhooks.ts:115`; `proxy-pools.ts:31-40` | Move them into the encrypted vault |
+| D-18 | P2 | Ten stores read state with no byte cap; settings read whole at boot | `state-document.ts:53,164`; `settings.ts:72` | Pass byte caps to every read |
+| D-19 | P2 | Backup carries auth state but not spend/guardrails/audit/jobs; 8-char passphrase floor | `service.ts:3607-3624`; `backup.ts:13-15` | Decide policy; carry or explicitly exclude; raise passphrase strength |
+| D-20 | P2 | OpenCode runtime extracts an archive with system `tar`/`unzip`, then executes the result | `opencode-runtime.ts:976-989` | Extract one known member with a byte cap; no system tar |
+| D-21 | P2 | DuckDuckGo challenge JavaScript runs in `node:vm` | `duckduckgoChallenge.ts:130-133` | Move out of process; `vm` is not a sandbox |
+| D-23 | P2 | Per-connection limits/retry budgets are process-local | `routing.ts:158-160` | Share the window store or document single-process |
+
+---
+
+## Workstream E — Durability and data
+
+| ID | Pri | Problem | Evidence | Repair |
+| --- | --- | --- | --- | --- |
+| S-02 | P2 | Request-detail store writes a pretty-printed whole file with two fsyncs per request | `request-details.ts:184-204,113-118` | Append one JSONL line; flush on a timer |
+| S-04 | P2 | Spend ledger and connection counters both whole-file rewrite every 250 ms; snapshot scans all buckets | `spend-ledger.ts:196-218,160-181`; `connections.ts:1279-1289` | Append-only/SQLite buckets; indexed snapshot |
+| S-05 | P2 | Opt-in file rate-limit store does synchronous whole-file read+write per request | `rate-limit.ts:75-102` | Keep memory default; use SQLite/append for shared |
+| D-18 | P2 | Store load without a byte cap | see D-18 | Cap reads |
+| D-27 | P2 | Two turns on one web-session account share a profile directory without serialization | `chatgptWeb.ts:172,196`; `geminiWeb.ts:321` | Serialize turns per account/profile in the driver |
+
+---
+
+## Workstream F — Guards that hide defects
+
+| ID | Pri | Guard | Problem | Repair |
+| --- | --- | --- | --- | --- |
+| S1 | P1 | 9router catalog tests | Six tests skip without an external tree; with it, the defect-register test **fails** (X-06) | Make the card/registry comparison self-contained; drop the external-tree requirement for the register check |
+| S2 | P2 | Visual e2e | `providers` and `settings` baselines are `test.fixme` (1,845 / 541 varying pixels) | Stabilise the pages (fonts/animations/clock) and enable baselines |
+| D-22 | P1 | Provider defect register | Stale by one card; `--check` fails | Regenerate in the same commit that adds a card; run the check in `pnpm verify` (offline form) |
+| D-24 | P2 | `CredentialProvisioner` seam | No `create`; service still owns provider-specific sign-in blocks | Add `create` and move the remaining blocks |
+| D-25 | P2 | Adapter harness | Three doubles (transport/fetch/driver) can drift | One seam or a documented split with a contract test |
+| D-26 | P2 | Wire fixtures | 6 captures across provider packages; auth/error/rate-limit/timeout missing for nearly all | Capture when credentials exist; keep explicit "no capture" reasons |
+| S3 | P2 | SQLite tests skip without `node:sqlite` | On Electron/Node 20 the backend is untested | Keep the skip explicit; run the backend in CI on a Node with `node:sqlite` (CI uses 24) |
+
+---
+
+## Sequencing
+
+**Phase 0 — done in 4.13.0.** U-01, U-04, cache measurement, retention metadata, live refresh, default-view
+single request, MCP timeout determinism.
+
+**Phase 1 — correctness and containment (P0/P1).**
+1. U-03 SQL page limit + aggregate path, U-02 summary cache.
+2. C-01 one connection load per request, C-02 counters out of `connections.json`.
+3. D-03 proxy token trust, D-05 budget/allowlist gaps, D-01 owner-key surface, D-02 workspace dispatch.
+4. X-01…X-05 honest labels (skills, tunnels, MITM, proxy pools, Qwen Web).
+5. S1/S-06 defect register regenerated and guarded offline.
+
+**Phase 2 — request path and dashboard.**
+H-01 lazy guardrails/stringify, H-02 models cache, H-03 health staggering, D-01/D-02 liveness and fingerprint,
+P-03/P-04 allocation cuts, D-04 chart/zod weight.
+
+**Phase 3 — durability and security depth.**
+D-04 store locks, D-06 internal usage, D-07 OpenCode default, D-15/D-16 destination binding, D-17 encrypted
+secrets, D-18 caps, S-02…S-05 write paths.
+
+**Phase 4 — test and fixture coverage.**
+S2 visual baselines, D-25 harness, D-26 fixtures, D-24 provisioner `create`.
+
+---
+
+## Acceptance targets
+
+- `/v1/usage` p95 ≤ **250 ms** at 50,000 retained records; one aggregation per page refresh; no synchronous
+  call in the route >100 ms.
+- Routed request overhead from connection state ≤ **2 ms** on a 20×500 install; no full-file write on the
+  request path.
+- Idle dashboard liveness ≤ **10 KB per poll**; `stateFingerprint` O(1).
+- No page lists a configuration as active when no code reads it for that purpose.
+- `pnpm verify` green, plus the specific tests named per workstream.
+- Every P1 has a regression test that fails before the fix.
+
+---
+
+## Explicit non-goals (features, not repairs)
+
+- New providers, model catalogs, routes or dashboard pages.
+- Building a tunnel runtime, an MITM proxy, skill injection, or proxy-pool egress as new capability — these are
+  labelled honestly in Phase 1 and can be promoted by the operator as feature work.
+- RBAC roles beyond closing the owner-key containment gap; workspace isolation is repaired as authorization,
+  not expanded into a tenancy product.
+- 9router feature parity, Android release signing, desktop code signing (tracked, not in this plan).

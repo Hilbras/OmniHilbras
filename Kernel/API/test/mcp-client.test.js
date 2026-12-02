@@ -38,10 +38,41 @@ test('a stdio MCP server initializes, lists tools and answers a call', async (t)
 });
 
 test('a call that never answers is refused by the client timeout, not left hanging', async (t) => {
-  const client = stdioClient({ timeoutMs: 250 });
+  // An HTTP peer that answers the handshake and the list, then leaves `tools/call` open. This measures the
+  // call timeout without also measuring how long a child process takes to boot — the first version used the
+  // stdio fixture with a 250 ms budget for *all* methods and failed under load while `initialize` was still
+  // starting the process, which is a flaky test rather than a client defect.
+  const server = createServer((request, response) => {
+    let body = '';
+    request.on('data', (chunk) => { body += chunk; });
+    request.on('end', () => {
+      const message = JSON.parse(body);
+      if (message.method === 'initialize') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'slow', version: '1' } } }));
+        return;
+      }
+      if (message.method === 'notifications/initialized') {
+        response.writeHead(202);
+        response.end();
+        return;
+      }
+      if (message.method === 'tools/list') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'slow', inputSchema: { type: 'object', properties: {} } }] } }));
+        return;
+      }
+      // tools/call: deliberately no response, and the socket stays open.
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => { server.closeAllConnections?.(); server.close(resolve); }));
+
+  const client = new McpClient({ id: 'slow', transport: 'http', url: `http://127.0.0.1:${server.address().port}/mcp`, timeoutMs: 1_000 });
   t.after(() => client.close());
   await client.connect();
-  await assert.rejects(() => client.callTool('hang', {}), /did not answer tools\/call within 250 ms/);
+  await client.listTools();
+  await assert.rejects(() => client.callTool('slow', {}), /did not answer tools\/call within 1000 ms/);
 });
 
 test('a transport that cannot start is a stated error', async () => {

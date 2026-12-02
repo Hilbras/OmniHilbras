@@ -8,7 +8,7 @@ import { OpenRouterAdapter } from '@omnihilbras/sdk-openrouter';
 import { LocalApiKeyStore, type ApiKeyStore } from './api-keys.js';
 import { assertPublicDestination } from './destination-check.js';
 import { providerHttpFetchFor } from './provider-http.js';
-import { createUsageStore, type UsageBackend } from './usage-store-sqlite.js';
+import { createUsageStore, type UsageBackendSetting } from './usage-store-sqlite.js';
 import { SpendLedger } from './spend-ledger.js';
 import { LocalGuardrailStore } from './guardrails.js';
 import { OtelExporter, otelConfigFromEnv } from './otel.js';
@@ -59,8 +59,10 @@ export type GatewayConfig = {
   recoveryCooldownMs: number;
   corsOrigins: string[];
   dataDir: string;
-  /** Usage persistence backend. JSON is the local-first default; SQLite is opt-in (Phase 3). */
-  usageBackend: UsageBackend;
+  /** Usage persistence backend. `auto` uses SQLite when the runtime has `node:sqlite`, JSON otherwise. */
+  usageBackend: UsageBackendSetting;
+  /** Records the usage store retains. Absent means the backend's own default (50k SQLite, 1k JSON). */
+  usageMaxRecords?: number;
   tokenSaver: {
     enabled: boolean;
     targetRatio: number;
@@ -248,7 +250,10 @@ export function loadGatewayConfig(env: Readonly<Record<string, string | undefine
     recoveryCooldownMs: parseNonNegativeInteger(env.OMNIHILBRAS_RECOVERY_COOLDOWN_MS, 30_000, 'OMNIHILBRAS_RECOVERY_COOLDOWN_MS', 3_600_000),
     corsOrigins: parseCorsOrigins(env.OMNIHILBRAS_CORS_ORIGINS),
     dataDir: env.OMNIHILBRAS_DATA_DIR?.trim() || defaultConnectionDirectory(env),
-    usageBackend: env.OMNIHILBRAS_USAGE_STORE?.trim().toLowerCase() === 'sqlite' ? 'sqlite' : 'json',
+    usageBackend: parseUsageBackend(env.OMNIHILBRAS_USAGE_STORE),
+    ...(parseOptionalLimit(env.OMNIHILBRAS_USAGE_MAX_RECORDS, 100, 1_000_000) !== undefined
+      ? { usageMaxRecords: parseOptionalLimit(env.OMNIHILBRAS_USAGE_MAX_RECORDS, 100, 1_000_000)! }
+      : {}),
     toolSchemaBytes: parseOptionalLimit(env.OMNIHILBRAS_TOOL_SCHEMA_BYTES, 32 * 1024, 8 * 1024 * 1024) ?? 256 * 1024,
     ...(parseOptionalLimit(env.OMNIHILBRAS_MAX_OUTPUT_TOKENS, 1, 1_000_000) !== undefined ? { maxOutputTokensCap: parseOptionalLimit(env.OMNIHILBRAS_MAX_OUTPUT_TOKENS, 1, 1_000_000) } : {}),
     ...(parseOptionalLimit(env.OMNIHILBRAS_THINKING_BUDGET, 1024, 1_000_000) !== undefined ? { thinkingBudgetCap: parseOptionalLimit(env.OMNIHILBRAS_THINKING_BUDGET, 1024, 1_000_000) } : {}),
@@ -393,7 +398,11 @@ export function createGatewayService(config: GatewayConfig = loadGatewayConfig()
     //
     // `LocalUsageStore` writes through `atomicWrite`, so `usage.json` lands at 0600 in the same 0700
     // directory as the credentials, and is bounded by `maxRecords` on write.
-    usageStore: createUsageStore({ directory: config.dataDir, backend: config.usageBackend }),
+    usageStore: createUsageStore({
+      directory: config.dataDir,
+      backend: config.usageBackend,
+      ...(config.usageMaxRecords ? { maxRecords: config.usageMaxRecords } : {}),
+    }),
     // The ledger is a separate document on purpose: usage is bounded to the last thousand records,
     // and a monthly budget that read a rolling window would forget what was spent last week.
     spendLedger: new SpendLedger({ directory: config.dataDir, env }),
@@ -496,6 +505,19 @@ function parseOptionalUrl(value: string | undefined, name: string): string | und
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(`${name} must be an http:// or https:// URL.`);
   return value.trim().replace(/\/$/, '');
+}
+
+/**
+ * `auto` when the operator did not say. SQLite is used only when the runtime has it; the JSON file stays
+ * readable and is migrated once. An unknown value fails to `auto` rather than being silently read as JSON,
+ * because a typo in `OMNIHILBRAS_USAGE_STORE` should not quietly shrink retention by 50×.
+ */
+function parseUsageBackend(value: string | undefined): UsageBackendSetting {
+  const normalized = value?.trim().toLowerCase();
+  if (!normalized) return 'auto';
+  if (normalized === 'json' || normalized === 'sqlite') return normalized;
+  if (normalized === 'auto') return 'auto';
+  throw new Error('OMNIHILBRAS_USAGE_STORE must be auto, json or sqlite.');
 }
 
 function parseCorsOrigins(value: string | undefined) {

@@ -190,6 +190,29 @@ export type UsageTotals = {
    * is "can I trust this number", and the answer is no if even one request contributed a guess.
    */
   tokensEstimated: boolean;
+  /**
+   * Records that reported a cache figure at all.
+   *
+   * The sums above cannot distinguish "the provider said zero" from "the provider said nothing", and most
+   * providers say nothing. A page that renders `0 read / 0 write` for both has turned an absence into a
+   * measurement — exactly the mistake `tokensUnmeasured` exists to prevent for tokens.
+   */
+  cacheMeasured: number;
+  /** Records that reported a reasoning-token figure. Zero with requests above zero is an absence, not a zero. */
+  reasoningMeasured: number;
+};
+
+/** What the store can say about its own retention, so a page can name the window instead of assuming it. */
+export type UsageStoreStats = {
+  backend: 'json' | 'sqlite' | 'memory';
+  /** The hard bound this store enforces on every write. */
+  maxRecords: number;
+  /** Records currently retained. */
+  records: number;
+  /** The oldest retained record's timestamp, when there is one. */
+  oldestAt?: string;
+  /** True when the store is at its bound, so an older record has already been dropped. */
+  atCapacity: boolean;
 };
 
 export type UsageSummary = {
@@ -204,6 +227,8 @@ export interface UsageStore {
   record(entry: Omit<UsageRecord, 'id'>): Promise<UsageRecord>;
   list(query?: UsageQuery): Promise<UsageRecord[]>;
   summary(query?: UsageQuery): Promise<UsageSummary>;
+  /** Retention and backend, for the route that must state what window it actually covers. */
+  stats?(): Promise<UsageStoreStats>;
   /** Total records retained, for the bounded-by-construction test and the dashboard's own honesty. */
   size(): Promise<number>;
   clear(): Promise<void>;
@@ -213,6 +238,8 @@ export interface UsageStore {
   importState?(state: UsageBackupState): Promise<void>;
   /** Persists coalesced records now. Optional for stores that write synchronously. */
   flush?(): Promise<void>;
+  /** Releases a handle (SQLite). Optional; the JSON and memory stores have nothing to release. */
+  close?(): void;
 }
 
 /** The store's own file shape, so a backup is the file it already writes rather than a second format. */
@@ -271,13 +298,18 @@ export const FORBIDDEN_RECORD_FIELDS = [
 
 export const defaultMaxUsageRecords = 1_000;
 
-/** Applies a query to an already-newest-first list. Shared so both stores cannot diverge. */
-export function selectUsageRecords(all: readonly UsageRecord[], query: UsageQuery = {}): UsageRecord[] {
+/**
+ * Every record that matches the query, without a row limit.
+ *
+ * `summary` uses this, not `selectUsageRecords`: the latter clamps a caller-supplied limit at 10,000 to bound
+ * an HTTP page, and using it for the totals silently made "All" describe the newest 10,000 of 50,000 retained
+ * records while `retained.records` said 50,000. A total is not a page.
+ */
+export function matchUsageRecords(all: readonly UsageRecord[], query: UsageQuery = {}): UsageRecord[] {
   const since = query.since ? Date.parse(query.since) : undefined;
   const until = query.until ? Date.parse(query.until) : undefined;
-  const limit = Math.max(0, Math.min(query.limit ?? Number.MAX_SAFE_INTEGER, 10_000));
 
-  const matched = all.filter((record) => {
+  return all.filter((record) => {
     const at = Date.parse(record.at);
     // An unparseable timestamp is not a reason to drop a record: hiding it would make the totals disagree
     // with the count on screen, which is the exact confusion a usage page must not create.
@@ -293,8 +325,12 @@ export function selectUsageRecords(all: readonly UsageRecord[], query: UsageQuer
     if (query.actor !== undefined && (record.actor ?? 'anonymous') !== query.actor) return false;
     return true;
   });
+}
 
-  return matched.slice(0, limit);
+/** Applies a query to an already-newest-first list. Shared so both stores cannot diverge. */
+export function selectUsageRecords(all: readonly UsageRecord[], query: UsageQuery = {}): UsageRecord[] {
+  const limit = Math.max(0, Math.min(query.limit ?? Number.MAX_SAFE_INTEGER, 10_000));
+  return matchUsageRecords(all, query).slice(0, limit);
 }
 
 /** Groups the same records the totals were computed from, so the two cannot describe different windows. */
@@ -332,11 +368,18 @@ export function summarizeUsage(records: readonly UsageRecord[]): UsageTotals {
   let reasoningTokens = 0;
   let metered = 0;
   let estimated = 0;
+  let cacheMeasured = 0;
+  let reasoningMeasured = 0;
 
   for (const record of records) {
     if (record.outcome === 'success') succeeded += 1;
     else if (record.outcome === 'failure') failed += 1;
     else cancelled += 1;
+
+    // Cache and reasoning are counted only when a field was actually reported. A zero that was never sent and a
+    // zero the provider measured are different facts, and the page prints them differently.
+    if (record.cacheReadTokens !== undefined || record.cacheWriteTokens !== undefined) cacheMeasured += 1;
+    if (record.reasoningTokens !== undefined) reasoningMeasured += 1;
 
     // Counted only when at least one number was actually reported. Summing an absent field as 0 would make
     // an unmetered provider indistinguishable from a free one.
@@ -363,6 +406,8 @@ export function summarizeUsage(records: readonly UsageRecord[]): UsageTotals {
     reasoningTokens,
     tokensUnmeasured: metered === 0,
     tokensEstimated: estimated > 0,
+    cacheMeasured,
+    reasoningMeasured,
   };
 }
 
@@ -412,12 +457,25 @@ export class InMemoryUsageStore implements UsageStore {
   }
 
   async summary(query: UsageQuery = {}): Promise<UsageSummary> {
-    const records = await this.list({ ...query, limit: this.maxRecords });
+    // A total is not a page: this deliberately does not pass through the 10,000-row clamp `selectUsageRecords`
+    // applies to callers who asked for a limit. See `matchUsageRecords`.
+    const records = matchUsageRecords(this.records, query);
     return { totals: summarizeUsage(records), records, byKey: summarizeByKey(records) };
   }
 
   async size(): Promise<number> {
     return this.records.length;
+  }
+
+  async stats(): Promise<UsageStoreStats> {
+    const oldest = this.records[this.records.length - 1];
+    return {
+      backend: 'memory',
+      maxRecords: this.maxRecords,
+      records: this.records.length,
+      ...(oldest ? { oldestAt: oldest.at } : {}),
+      atCapacity: this.records.length >= this.maxRecords,
+    };
   }
 
   async clear(): Promise<void> {
@@ -556,7 +614,7 @@ export class LocalUsageStore implements UsageStore {
   async summary(query: UsageQuery = {}): Promise<UsageSummary> {
     await this.mutationQueue;
     await this.ensureLoaded();
-    const records = selectUsageRecords(this.records, { ...query, limit: this.maxRecords });
+    const records = matchUsageRecords(this.records, query);
     return { totals: summarizeUsage(records), records, byKey: summarizeByKey(records) };
   }
 
@@ -564,6 +622,20 @@ export class LocalUsageStore implements UsageStore {
     await this.mutationQueue;
     await this.ensureLoaded();
     return this.records.length;
+  }
+
+  async stats(): Promise<UsageStoreStats> {
+    await this.mutationQueue;
+    await this.ensureLoaded();
+    const oldest = this.records[this.records.length - 1];
+    return {
+      backend: 'json',
+      maxRecords: this.maxRecords,
+      records: this.records.length,
+      ...(oldest ? { oldestAt: oldest.at } : {}),
+      // A JSON store at its bound has already dropped a record, because every write trims.
+      atCapacity: this.records.length >= this.maxRecords,
+    };
   }
 
   async clear(): Promise<void> {

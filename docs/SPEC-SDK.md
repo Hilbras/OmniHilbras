@@ -1,6 +1,6 @@
 # Spec: OmniHilbras Gateway and Provider SDK
 
-**Status:** Current — release 4.12.0
+**Status:** Current — release 4.13.0
 
 This document is the contract behind the gateway and its provider packages. It is intentionally more
 specific than the [README](../README.md): a route, an error code or a provider boundary written here is
@@ -361,7 +361,12 @@ The first local gateway exposes:
   that carried none. Cancellations never enter the error table. **A record holds no prompt, no response, no headers and no
   credential** — the type has no field capable of holding one, so there is nothing to redact. Token totals sum
   only over records whose provider reported usage, and `tokensUnmeasured` is `true` when *no* record did, so an
-  absence is not presented as a measured zero. A gateway started without a usage store answers `recording: false`
+  absence is not presented as a measured zero. `cacheMeasured` and `reasoningMeasured` are the counts of records
+  that reported cache or reasoning fields at all, because a sum of 0 cannot tell "the provider said zero" from
+  "the provider said nothing". **`retained` (4.13.0)** names what the store actually keeps —
+  `{ backend, maxRecords, records, oldestAt, atCapacity }` — so a window older than `oldestAt` reads as dropped
+  history rather than as zero usage; the page prints that sentence when `atCapacity` is true. A gateway started
+  without a usage store answers `recording: false`
   with empty totals rather than zeros that read as "nothing was spent". Behind the admin key when enforcement is
   on, with
   `/v1/routing`: a record describes what this machine talks to.
@@ -379,12 +384,18 @@ The first local gateway exposes:
   dim means it is configured and unused. There is no in-flight state on this page, so "active" does not mean
   "serving right now". Its animation stops when the tab is hidden or the canvas is off-screen, which is why the
   effect is affordable.
-  **Storage backend (3.80.0):** usage persists to `usage.json` by default. `OMNIHILBRAS_USAGE_STORE=sqlite`
-  selects an optional SQLite backend (`usage.db`, via the built-in `node:sqlite`, Node ≥22.5) behind the same
-  `UsageStore` interface; on a runtime without `node:sqlite` the gateway falls back to JSON rather than failing
-  to start. Both backends are bounded by `maxRecords`, share the same query/summary/normalisation helpers, and
-  answer identically (`Kernel/API/test/usage-store-contract.test.js` runs one contract against both). An existing
-  `usage.json` is imported into the database once, on first run. JSON remains the default; the database is opt-in.
+  **Storage backend (4.13.0):** usage persists to SQLite (`usage.db`, via the built-in `node:sqlite`, Node ≥22.5)
+  when the runtime has it, and to `usage.json` otherwise. `OMNIHILBRAS_USAGE_STORE` is `auto` (the default),
+  `sqlite` or `json`; an explicit `sqlite` still falls back to JSON rather than refusing to start when the driver
+  is absent. The SQLite store writes **one row per request** (WAL, `synchronous=NORMAL`), trims by sequence and
+  keeps **50,000 records** by default; `OMNIHILBRAS_USAGE_MAX_RECORDS` (100–1,000,000) bounds either backend.
+  The JSON store remains one bounded file and keeps its 1,000-record default, because it rewrites the file whole.
+  An existing `usage.json` is imported into the database once, on first run, and a database created by the earlier
+  opt-in schema (`seq, id, json`) is migrated in place by adding `at`/`at_ms` and backfilling them. Both backends
+  share the same query/summary/normalisation helpers and answer identically
+  (`Kernel/API/test/usage-store-contract.test.js` runs one contract against both). Before 4.13.0 the default
+  1,000-record cap covered 15 hours on a measured installation, so every window above it returned the same rows;
+  that is what the larger default fixes.
   **State backend (4.0.0-alpha.3):** every other local store now writes through one `StateDocument` seam
   (`Kernel/API/src/core/state-document.ts`). `OMNIHILBRAS_STATE_BACKEND=sqlite` stores each document in
   `<dataDir>/state.db` with WAL, a `documents` row per store and an append-only `events` journal carrying the

@@ -344,7 +344,10 @@ test('the usage page says which window it is showing, and what is in it', () => 
   assert.match(page, /newest \$\{newestRecordAt\}/, 'the newest record in the window is not shown');
   assert.match(page, /showing \$\{records\.length\}/, 'the page does not say how many of the records it is showing');
   assert.doesNotMatch(page, /usage\.records\.length/, 'a body without a records array blanks the page');
-  assert.doesNotMatch(page, /oldest \$\{/, 'the page claims an oldest-of-window figure it cannot know');
+  // Before 4.13.0 the page could not know the oldest record in the window — it only held the ten rows it listed — so
+  // claiming one was a lie. The store now reports `retained.oldestAt`, which is a fact about what it actually keeps.
+  assert.match(page, /retained\?\.oldestAt \? ` · oldest \$\{/, 'the oldest retained record is not taken from the store');
+  assert.doesNotMatch(page, /oldest \$\{new Date\(Math\.min/, 'the page derives an oldest from the ten rows it lists');
   assert.match(page, /totals \? `\$\{totals\.requests\.toLocaleString\(\)\}/, 'the window does not say how many records it contains');
   // `summary.totals` dereferenced directly blanked the page when a response carried no totals — measured against the
   // e2e stub, which answers `{ object: 'list', data: [] }`. A missing figure is a dash, never a crash.

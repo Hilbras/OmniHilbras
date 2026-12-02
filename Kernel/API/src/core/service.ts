@@ -1293,6 +1293,9 @@ export class GatewayService {
     // store, not allowed to keep the gateway alive.
     await this.connectionStore?.flushUsage?.().catch(() => undefined);
     await this.usageStore?.flush?.().catch(() => undefined);
+    // A SQLite store owns a file handle and a WAL; closing is what makes "the write is on disk" a fact rather
+    // than a hope. The JSON store has nothing to release, so the method is optional.
+    this.usageStore?.close?.();
     await this.spendLedger?.flush().catch(() => undefined);
     await this.apiKeyStore?.close?.();
   }

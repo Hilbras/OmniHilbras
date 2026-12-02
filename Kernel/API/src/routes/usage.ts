@@ -162,9 +162,13 @@ export async function handleUsageRoute(context: RouteContext): Promise<boolean> 
       }
       return { ...group, costUsd: Math.round(costUsd * 1e6) / 1e6, pricedRequests: priced, unpricedRequests: unpriced };
     });
+    // What this store actually retains. Without it the page cannot tell "7 days" from "the last 15 hours",
+    // and the window selector looks broken because every window above the cap returns the same rows.
+    const retained = await store.stats?.();
     sendJson(response, 200, {
       recording: true,
       period,
+      ...(retained ? { retained } : {}),
       totals: summary.totals,
       byKey,
       records: listed,

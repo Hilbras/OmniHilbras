@@ -63,10 +63,14 @@ test('failures, retries and unfinished streams are surfaced rather than folded t
   assert.match(page, /uncodedFailures/, 'a failure with no provider code is not counted');
 });
 
-test('the sections are tabs, and the surface still carries its bounded-tail caveat', () => {
+test('the sections are tabs, the surface carries its caveat, and refresh is a gated poll of the same route', () => {
   assert.match(page, /role="tablist"/, 'the section strip lost its tablist role');
   assert.match(page, /aria-selected=\{activeSection === option\.value\}/, 'the active section is not marked for assistive technology');
   assert.match(page, /tail, not a history/, 'the retained-window caveat is gone');
-  // No timer may drive any of this: the reading is what the gateway answered, not a poll.
-  assert.doesNotMatch(page, /setInterval|setTimeout/, 'a timer would make the page a feed it is not');
+  // Since 4.13.0 the page may poll — but only while the tab is visible, and only by re-reading the same
+  // `/v1/usage` answer. It is not a fabricated ticker (the original reason this guard existed) and it is not
+  // a stream: a hidden tab stops, and there is no EventSource/WebSocket behind the numbers.
+  assert.match(page, /setInterval/, 'the live refresh is gone');
+  assert.match(page, /document\.visibilityState === 'visible'/, 'the poll is not gated on visibility');
+  assert.doesNotMatch(page, /EventSource|new WebSocket/, 'the usage page became a stream');
 });

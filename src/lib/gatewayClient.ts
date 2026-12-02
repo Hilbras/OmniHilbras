@@ -1212,6 +1212,10 @@ export type GatewayUsageTotals = {
   tokensUnmeasured: boolean;
   /** True when any counted record was an estimate rather than a provider's own count. */
   tokensEstimated: boolean;
+  /** Records that reported a cache figure. Zero means the cache sums are an absence, not a measured zero. */
+  cacheMeasured?: number;
+  /** Records that reported a reasoning-token figure. */
+  reasoningMeasured?: number;
 };
 
 export type GatewayUsageCost = {
@@ -1303,6 +1307,19 @@ export type GatewayUsage = {
   /** Absent on a gateway too old to send it; the page then shows the cards without the charts. */
   breakdown?: GatewayUsageBreakdown;
   cost?: GatewayUsageCost;
+  /**
+   * What the store actually keeps. Absent on a gateway older than 4.13.0.
+   *
+   * `atCapacity` true means a record has already been dropped, so a window older than `oldestAt` is not
+   * "zero usage" — it is history this installation chose not to retain.
+   */
+  retained?: {
+    backend: 'json' | 'sqlite' | 'memory';
+    maxRecords: number;
+    records: number;
+    oldestAt?: string;
+    atCapacity: boolean;
+  };
   /** Spend per key, priced from the same records as the totals. */
   byKey?: Array<{ apiKeyId: string; apiKeyPrefix?: string; requests: number; inputTokens: number; outputTokens: number; tokensMeasured?: number; costUsd?: number; pricedRequests?: number; unpricedRequests?: number }>;
 };

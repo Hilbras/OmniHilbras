@@ -29,7 +29,7 @@
   </p>
 </div>
 
-**Current version: 4.12.0**
+**Current version: 4.13.0**
 
 OmniHilbras sits between your application and the model providers you already use. It gives every client
 one OpenAI-compatible endpoint, keeps credentials on your machine, and decides which saved account serves
@@ -342,7 +342,16 @@ answered, the ordered attempts, the outcome, tokens, cache reads and writes, lat
   outcome.
 
 A request with no published price is **"Not priced"**, not `$0.00`. A cache read is priced as cached input,
-and an estimated token count is labelled as estimated.
+and an estimated token count is labelled as estimated. Cache is shown as a measurement only when a record
+actually reported it; a provider that says nothing renders `—`, not `0`.
+
+**History is retained, not implied.** Usage is stored in SQLite (`usage.db`) when the runtime has
+`node:sqlite` — one row per request, **50,000 records** by default — and in `usage.json` otherwise (1,000
+records, one bounded file). `OMNIHILBRAS_USAGE_STORE` is `auto` (default), `sqlite` or `json`, and
+`OMNIHILBRAS_USAGE_MAX_RECORDS` bounds either backend. The page states the real retention
+(`backend · records · oldest`) and says plainly when the store is full, so a window older than the oldest
+record is labelled as dropped history rather than as zero usage. It refreshes silently every 10 s while
+visible, so a finishing request appears without pressing Refresh.
 
 **Two receipts.** Provider traffic reuses one keep-alive socket per protocol: four requests 5.5 s apart opened
 four connections on global `fetch` and one through the gateway's connector, and `/metrics` reports the reuse
@@ -617,6 +626,8 @@ most people change:
 | `OMNIHILBRAS_THINKING_BUDGET` | none | Thinking-budget cap where supported |
 | `OMNIHILBRAS_HISTORY_TRIM_TOKENS` | none | Trim whole old turns above this estimate |
 | `OMNIHILBRAS_TOOL_SCHEMA_BYTES` | 256 KiB | Total tool-definition bytes per request |
+| `OMNIHILBRAS_USAGE_STORE` | `auto` | `auto` (SQLite when available), `sqlite` or `json` |
+| `OMNIHILBRAS_USAGE_MAX_RECORDS` | 50,000 SQLite / 1,000 JSON | Usage records retained |
 | `OMNIHILBRAS_MCP` | on | `off` darkens the outbound MCP surface without deleting its registry |
 | `OMNIHILBRAS_MCP_MAX_TOOLS` | 200 | Ceiling on the whole MCP tool surface across servers |
 | `OMNIHILBRAS_MCP_RESULT_BYTES` | 64 KiB | Largest tool result text one MCP call may return |
