@@ -66,6 +66,10 @@ async function prepare(page: Page, theme: 'dark' | 'light') {
   }));
   await page.route('**/v1/connections*', (route) => route.fulfill({ json: { object: 'list', data: [connection], build: { version: '3.64.0' } } }));
   await page.route('**/v1/keys', (route) => route.fulfill({ json: { object: 'list', keys: [apiKey], requireApiKey: true } }));
+  // The shell's liveness badge polls `/`; a refused probe renders "Gateway offline" and is not the page's state.
+  for (const origin of ['**://127.0.0.1:20138/', '**://localhost:20138/']) {
+    await page.route(origin, (route) => route.fulfill({ json: { service: 'omnihilbras-gateway', build: { version: '3.64.0' } } }));
+  }
   await page.route('**/health', (route) => route.fulfill({ json: { status: 'ok', providers: [], build: { version: '3.64.0', startedAt: '2026-11-17T09:00:00.000Z' } } }));
   // **Open, not closed.** `fulfill` with an empty SSE body ends the response immediately; EventSource treats
   // that as an error, reconnects about three seconds later and reports the feed down again, so a toast can
@@ -77,30 +81,19 @@ async function prepare(page: Page, theme: 'dark' | 'light') {
 }
 
 /**
- * Two of the three pages are not deterministic yet, measured rather than felt.
+ * All three pages are deterministic now.
  *
- * Taking the same shot twice in a row and comparing it to itself gave **1,845 different pixels** on `providers` and
- * **541** on `settings` — far above the 40-pixel tolerance that catches a colour change, which means those pages render
- * something that moves between runs (a relative time, a poll, an order). A baseline that differs from itself is not a
- * baseline; it is a coin toss with a screenshot attached.
- *
- * `keys` is stable and stays. The other two are `fixme` with the number, so the gap is visible and the next person
- * knows exactly what to make deterministic first.
+ * `providers` and `settings` were `fixme` with a measured 1,845 / 541 differing pixels between two
+ * identical runs. The cause was the shell's liveness probe: the pages themselves are clock-fixed and
+ * gateway-stubbed, but the probe was not stubbed, so a refused request could render "Gateway offline"
+ * on one run and not the next. The probe now targets `/`, which this spec stubs like every other
+ * gateway call. The numbers stay in the history; the baselines are the claim.
  */
 const ROUTES = [
   ['keys', '/dashboard/keys'],
-] as const;
-
-const NOT_YET_DETERMINISTIC = [
   ['providers', '/dashboard/providers'],
   ['settings', '/dashboard/settings'],
 ] as const;
-
-for (const [name] of NOT_YET_DETERMINISTIC) {
-  test.fixme(`${name} has a deterministic screenshot baseline`, async () => {
-    // 1,845 and 541 pixels respectively between two identical runs. See the note above.
-  });
-}
 
 for (const theme of ['dark', 'light'] as const) {
   for (const [name, path] of ROUTES) {
@@ -119,6 +112,12 @@ for (const theme of ['dark', 'light'] as const) {
       await expect(page).toHaveScreenshot(`dashboard-${name}-${theme}.png`, {
         animations: 'disabled',
         timeout: 20_000,
+        /**
+         * The gateway-status hint is masked because it necessarily names the page's own version
+         * (`local gateway · build 4.14.2`). Without the mask every release rewrites six baselines for a
+         * string that is supposed to change, which teaches people to regenerate without looking.
+         */
+        mask: [page.locator('aside p[title]')],
         // **Absolute pixels, not a ratio.** A 1% ratio on a 1280×720 shot is 9,216 pixels, and changing the gold token
         // to magenta slipped under it — the guard passed while the dashboard was the wrong colour. 40 pixels is
         // enough for subpixel font rendering and far too few to hide a control, a badge or a token change.

@@ -66,6 +66,16 @@ export type FetchHttpTransportOptions = {
    * request is sent as before, so existing callers are unchanged.
    */
   checkDestination?: (hostname: string, signal?: AbortSignal) => Promise<void>;
+  /**
+   * The gateway's own listening port, refused as a provider destination.
+   *
+   * A connection pointed at `http://127.0.0.1:20138/v1` makes the gateway call itself: the request
+   * carries a credential to a route that will route it again, and the simplest outcomes are a
+   * recursion or an operator's key echoed back in an error. Loopback is otherwise the deliberate
+   * local-inference exemption, so this check is by **port**, not by hostname — a local model on
+   * 11434 stays allowed while the gateway's own listener does not.
+   */
+  refuseOwnPort?: number;
 };
 
 type RequestLifecycle = {
@@ -88,6 +98,7 @@ export class FetchHttpTransport implements HttpTransport {
   private readonly maxStreamBytes: number;
   private readonly maxStreamDurationMs: number;
   private readonly checkDestination: ((hostname: string, signal?: AbortSignal) => Promise<void>) | undefined;
+  private readonly refuseOwnPort: number | undefined;
 
   constructor(options: FetchHttpTransportOptions = {}) {
     const fetchImpl = options.fetch ?? globalThis.fetch;
@@ -102,6 +113,7 @@ export class FetchHttpTransport implements HttpTransport {
     this.maxStreamBytes = options.maxStreamBytes ?? defaultMaxStreamBytes;
     this.maxStreamDurationMs = options.maxStreamDurationMs ?? defaultMaxStreamDurationMs;
     this.checkDestination = options.checkDestination;
+    this.refuseOwnPort = options.refuseOwnPort;
   }
 
   async request<T>(request: HttpRequest): Promise<HttpResponse<T>> {
@@ -162,8 +174,18 @@ export class FetchHttpTransport implements HttpTransport {
    * check that refused them would break the default compatible base (`localhost`).
    */
   private async assertDestination(request: HttpRequest) {
+    const target = new URL(request.url);
+    const hostname = target.hostname.replace(/^\[|\]$/g, '');
+    if (isLoopbackHostname(hostname) && this.refuseOwnPort !== undefined) {
+      const port = target.port ? Number(target.port) : target.protocol === 'https:' ? 443 : 80;
+      if (port === this.refuseOwnPort) {
+        throw new ProviderError('CONFIGURATION_ERROR', 'The gateway cannot use its own listener as a provider endpoint.', {
+          providerId: request.providerId,
+          publicMessage: 'This connection points at the gateway itself. Use the provider’s own endpoint instead.',
+        });
+      }
+    }
     if (!this.checkDestination) return;
-    const hostname = new URL(request.url).hostname.replace(/^\[|\]$/g, '');
     if (isLoopbackHostname(hostname)) return;
     try {
       await this.checkDestination(hostname, request.signal);

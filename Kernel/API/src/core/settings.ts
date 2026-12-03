@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultStateDirectory } from './secure-store.js';
 
@@ -69,6 +69,14 @@ export function gatewayEnvFromSettings(env: Readonly<Record<string, string | und
   const path = gatewaySettingsPath(env);
   let text: string;
   try {
+    /**
+     * A settings file is a handful of keys, so a megabyte is already pathological. The cap is checked
+     * before the read: a file that cannot be a real settings document is ignored with a warning
+     * rather than copied into memory at boot.
+     */
+    if (statSync(path).size > 1024 * 1024) {
+      return { path, env: {}, warnings: [`${path} is larger than 1 MiB and was ignored.`] };
+    }
     text = readFileSync(path, 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return { path, env: {}, warnings: [] };

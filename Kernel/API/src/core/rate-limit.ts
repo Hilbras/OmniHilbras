@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { appendFileSync, readFileSync, statSync, writeFileSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
@@ -76,29 +76,85 @@ export class FileRateLimitWindowStore implements RateLimitWindowStore {
   private readonly path: string;
   private cache = new Map<string, RateWindow>();
   private loadedAt = 0;
+  private lastSize = -1;
+  private lastMtime = -1;
   constructor(filePath: string) { this.path = filePath; }
+
+  /**
+   * Replays the append-only journal.
+   *
+   * The old store rewrote the whole JSON document on **every** `set`, synchronously, on the request
+   * path. A shared store is opt-in, but the cost was per request: read the file, parse it, mutate,
+   * write a temporary, rename. The journal keeps the cross-process property (each process appends
+   * its window; replay takes the last write per caller) and makes a write one small append.
+   */
   private reload() {
     try {
-      const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as Record<string, RateWindow>;
-      this.cache = new Map(Object.entries(parsed));
+      const info = statSync(this.path);
+      // Nothing appended since the last replay: keep the map instead of re-parsing the same bytes.
+      if (info.size === this.lastSize && info.mtimeMs === this.lastMtime) return;
+      this.lastSize = info.size;
+      this.lastMtime = info.mtimeMs;
+      const next = new Map<string, RateWindow>();
+      for (const line of readFileSync(this.path, 'utf8').split('\n')) {
+        if (!line.trim()) continue;
+        try {
+          const entry = JSON.parse(line) as { caller?: unknown; window?: RateWindow; deleted?: boolean };
+          if (typeof entry.caller !== 'string') continue;
+          if (entry.deleted) next.delete(entry.caller);
+          else if (entry.window && typeof entry.window.count === 'number' && typeof entry.window.startedAt === 'number') next.set(entry.caller, entry.window);
+        } catch {
+          // One partial trailing line (a crash mid-append) is skipped; the rest is still readable.
+        }
+      }
+      this.cache = next;
     } catch {
       this.cache = new Map();
+      this.lastSize = -1;
+      this.lastMtime = -1;
     }
     this.loadedAt = Date.now();
   }
+
+  /** Compaction only: the journal is the normal write path. */
   private persist() {
+    // Replay first: compaction rewrites the file, and writing only this process's map would drop a
+    // window another process appended since the last load.
+    this.reload();
     const tmp = `${this.path}.${randomUUID()}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(Object.fromEntries(this.cache))}
-`, { mode: 0o600 });
+    const lines = [...this.cache.entries()].map(([caller, window]) => JSON.stringify({ caller, window })).join('\n');
+    writeFileSync(tmp, `${lines}${lines ? '\n' : ''}`, { mode: 0o600 });
     renameSync(tmp, this.path);
+    const info = statSync(this.path);
+    this.lastSize = info.size;
+    this.lastMtime = info.mtimeMs;
   }
+
+  private append(entry: unknown) {
+    try {
+      appendFileSync(this.path, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+      const info = statSync(this.path);
+      // Keep the size bound honest: a journal of every caller's every minute grows forever, so a
+      // megabyte is compacted rather than left for the next process to replay line by line.
+      if (info.size > 1024 * 1024) this.persist();
+    } catch {
+      this.persist();
+    }
+  }
+
   get(caller: string) {
     if (Date.now() - this.loadedAt > 250) this.reload();
     return this.cache.get(caller);
   }
-  set(caller: string, window: RateWindow) { this.reload(); this.cache.set(caller, window); this.persist(); }
+  set(caller: string, window: RateWindow) {
+    this.cache.set(caller, window);
+    this.append({ caller, window });
+  }
   entries() { this.reload(); return [...this.cache.entries()]; }
-  delete(caller: string) { this.reload(); this.cache.delete(caller); this.persist(); }
+  delete(caller: string) {
+    this.cache.delete(caller);
+    this.append({ caller, deleted: true });
+  }
 }
 
 const windowMs = 60_000;

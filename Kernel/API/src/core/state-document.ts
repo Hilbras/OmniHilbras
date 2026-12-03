@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { atomicWrite, defaultStateDirectory, fileStamp, readOptionalText } from './secure-store.js';
+import { atomicWrite, defaultStateDirectory, fileStamp, readOptionalText, withFileLock } from './secure-store.js';
 
 /**
  * The durable document behind one local store.
@@ -55,7 +55,20 @@ class JsonStateDocument implements StateDocument {
   }
 
   write(value: string) {
-    return atomicWrite(this.path, value);
+    /**
+     * One writer at a time, across processes.
+     *
+     * Atomic replacement stops a reader seeing half a document, but it does not stop two gateways
+     * from attempting a whole-file write at the same moment. The connection vault already had this
+     * lock; this is the same rule at the seam every other store writes through. SQLite does not need
+     * it — its own write lock and `busy_timeout` provide it.
+     *
+     * **What this does not fix:** a store that loaded state before another process wrote it can
+     * still replace that process's records with its own snapshot. Closing that needs a
+     * read-modify-write under one lock, which belongs in the store (the vault does exactly that),
+     * not in a byte-level document.
+     */
+    return withFileLock(`${this.path}.lock`, () => atomicWrite(this.path, value));
   }
 
   stamp() {

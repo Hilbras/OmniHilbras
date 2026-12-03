@@ -39,6 +39,12 @@ async function stubGateway(page: import('@playwright/test').Page) {
     json: { object: 'list', data: [], models: [], connections: [], keys: [], requireApiKey: false, failureThreshold: 3, strategies: {}, usage: [] },
   }));
   await page.route('**/v1/connections*', (route) => route.fulfill({ json: { object: 'list', data: [], build: { version: 'test' } } }));
+  // The liveness badge polls the gateway's `/` index — a few hundred bytes with the build version — on every
+  // dashboard route. Without a stub the request is refused, the browser logs a console error, and the shell
+  // reports the gateway offline; both are fixtures of the test, not the page.
+  for (const origin of ['**://127.0.0.1:20138/', '**://localhost:20138/']) {
+    await page.route(origin, (route) => route.fulfill({ json: { service: 'omnihilbras-gateway', build: { version: 'test' } } }));
+  }
   await page.route('**/health', (route) => route.fulfill({ json: { status: 'ok', providers: [], build: { version: 'test', startedAt: new Date().toISOString() } } }));
   // The live log tail and the state-change channel are EventSources, and a JSON body makes the browser refuse
   // the stream with a console error that is about the stub, not the dashboard. `/v1/events` opened on **every**

@@ -332,7 +332,7 @@ export function loadGatewayConfig(env: Readonly<Record<string, string | undefine
   };
 }
 
-export function createProviderRegistry(config: GatewayConfig, transport = new FetchHttpTransport({ timeoutMs: config.timeoutMs, streamIdleTimeoutMs: config.streamIdleTimeoutMs, maxStreamDurationMs: config.maxStreamDurationMs, checkDestination: assertPublicDestination, fetch: providerHttpFetchFor() })) {
+export function createProviderRegistry(config: GatewayConfig, transport = new FetchHttpTransport({ timeoutMs: config.timeoutMs, streamIdleTimeoutMs: config.streamIdleTimeoutMs, maxStreamDurationMs: config.maxStreamDurationMs, checkDestination: assertPublicDestination, refuseOwnPort: config.port, fetch: providerHttpFetchFor() })) {
   const registry = new ProviderRegistry();
   registry.register(new OpenAIAdapter({
     baseUrl: config.openai.baseUrl,

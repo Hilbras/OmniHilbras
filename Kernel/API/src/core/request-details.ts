@@ -167,7 +167,7 @@ export class LocalRequestDetailStore implements RequestDetailStore {
   private async ensureLoaded() {
     if (this.loaded) return;
     try {
-      const text = await this.document.read();
+      const text = await this.document.read(8 * 1024 * 1024);
       const raw: unknown = text ? JSON.parse(text) : undefined;
       if (raw && typeof raw === 'object' && Array.isArray((raw as { details?: unknown }).details)) {
         this.details = bounded(
@@ -182,7 +182,9 @@ export class LocalRequestDetailStore implements RequestDetailStore {
   }
 
   private persist() {
-    return this.document.write(`${JSON.stringify({ version: 1, details: this.details } satisfies RequestDetailsBackupState, null, 2)}\n`);
+    // Compact, not pretty-printed. This store rewrites its bounded document on every recorded request,
+    // and indentation was bytes written and fsynced per request for a file no human reads directly.
+    return this.document.write(`${JSON.stringify({ version: 1, details: this.details } satisfies RequestDetailsBackupState)}\n`);
   }
 
   private withMutation<T>(operation: () => Promise<T>): Promise<T> {

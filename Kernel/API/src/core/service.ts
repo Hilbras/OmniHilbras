@@ -773,6 +773,9 @@ export class GatewayService {
         maxStreamDurationMs: options.config.maxStreamDurationMs,
       } : {}),
       checkDestination: assertPublicDestination,
+      // A connection addressed to this process is refused by port; every other loopback endpoint
+      // stays available to the local-inference exemption.
+      ...(options.config ? { refuseOwnPort: options.config.port } : {}),
       // The gateway owns one connection pool, shared by every adapter on this transport. The SDK's
       // own default stays fetch-based, because it is also bundled into a browser.
       fetch: providerHttpFetchFor(),
@@ -5882,10 +5885,23 @@ export class GatewayService {
         try {
           const request = batchChatRequest(item.body);
           const scope = this.startScope(request.model, undefined, true);
+          const startedAt = Date.now();
           await runWithPrincipal(principal ?? { actor: 'anonymous' }, async () => {
             const refusal = await this.reserveBudget({ requestId: scope.id, model: request.model, messages: request.messages, maxOutputTokens: request.maxOutputTokens });
             if (refusal) throw new ProviderError(refusal.code, refusal.message);
             const outcome = await this.chatWithFailover(request, undefined, signal, scope);
+            // The batch worker bypasses the HTTP route, so this is the only place its spend and its
+            // usage record can be written. Without it the budget was reserved and never settled.
+            this.recordInternalUsage({
+              model: outcome.response.model,
+              providerId: outcome.response.providerId,
+              ...(outcome.attempts.at(-1)?.connectionId ? { connectionId: outcome.attempts.at(-1)!.connectionId } : {}),
+              outcome: 'success',
+              attempts: outcome.attempts.length,
+              latencyMs: Date.now() - startedAt,
+              ...(outcome.response.usage ? { usage: outcome.response.usage } : {}),
+              requestId: scope.id,
+            });
             results.push({
               customId: item.customId,
               ok: true,
@@ -6094,9 +6110,48 @@ export class GatewayService {
     return Math.max(0, Math.round(cost * 1_000_000));
   }
 
+  /**
+   * Records one turn this gateway started for itself — a batch item, not a client request.
+   *
+   * The batch route reserved the budget and then called `chatWithFailover` directly, so the spend
+   * was never settled and the Usage page never saw the request. Attribution comes from the
+   * `publishingUsage` wrapper and the principal the batch worker runs under, exactly as it does for
+   * an HTTP request; this method only supplies the measurement.
+   */
+  private recordInternalUsage(input: {
+    model: string;
+    providerId?: string;
+    connectionId?: string;
+    outcome: 'success' | 'failure';
+    attempts: number;
+    latencyMs: number;
+    errorCode?: string;
+    usage?: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; reasoningTokens?: number };
+    requestId?: string;
+  }): void {
+    const store = this.usageStore;
+    if (!store) return;
+    const usage = input.usage;
+    void store.record({
+      at: new Date().toISOString(),
+      model: input.model,
+      ...(input.providerId ? { providerId: input.providerId as UsageRecord['providerId'] } : {}),
+      ...(input.connectionId ? { connectionId: input.connectionId } : {}),
+      outcome: input.outcome,
+      attempts: Math.max(0, Math.round(input.attempts)),
+      latencyMs: Math.max(0, Math.round(input.latencyMs)),
+      ...(input.errorCode ? { errorCode: input.errorCode } : {}),
+      ...(usage?.inputTokens !== undefined ? { inputTokens: usage.inputTokens } : {}),
+      ...(usage?.outputTokens !== undefined ? { outputTokens: usage.outputTokens } : {}),
+      ...(usage?.cacheReadTokens !== undefined ? { cacheReadTokens: usage.cacheReadTokens } : {}),
+      ...(usage?.cacheWriteTokens !== undefined ? { cacheWriteTokens: usage.cacheWriteTokens } : {}),
+      ...(usage?.reasoningTokens !== undefined ? { reasoningTokens: usage.reasoningTokens } : {}),
+      ...(input.requestId ? { requestId: input.requestId } : {}),
+    }).then((record) => this.settleSpend(record)).catch(() => undefined);
+  }
+
   /** Settles one usage record into the ledger, releasing the reservation it carried. */
-  private async settleSpend(record: UsageRecord): Promise<void> {
-    const ledger = this.spendLedger;
+  private async settleSpend(record: UsageRecord): Promise<void> {    const ledger = this.spendLedger;
     if (!ledger) return;
     const apiKeyId = record.apiKeyId;
     const workspaceId = record.workspaceId;

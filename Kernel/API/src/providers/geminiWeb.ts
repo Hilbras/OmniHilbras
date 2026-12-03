@@ -109,6 +109,31 @@ export async function removeGeminiWebProfile(connectionKey: string): Promise<voi
 }
 
 /**
+ * One turn per Gemini profile directory.
+ *
+ * Two turns on one account open two Chromium instances over the same persistent profile; the second
+ * launch fails on Playwright's profile lock, or the two browsers race the cookie jar and the fresher
+ * session is replaced by an older copy. Held until the page is closed, not only until it opens.
+ */
+const profileLocks = new Map<string, Promise<void>>();
+
+async function acquireProfile(profile: string): Promise<() => void> {
+  const previous = profileLocks.get(profile) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const tail = previous.then(() => gate, () => gate);
+  profileLocks.set(profile, tail);
+  await previous.catch(() => undefined);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    release();
+    if (profileLocks.get(profile) === tail) profileLocks.delete(profile);
+  };
+}
+
+/**
  * Whether an error is Chromium not being installed.
  *
  * Classified because the fix is different in kind from every other failure here: nothing about the credential
@@ -313,6 +338,22 @@ export function createGeminiWebDriver(connectionKey = 'default'): GeminiWebDrive
 
   /** Launches the persistent profile, injects the cookies, and returns a closer that always runs. */
   async function open(key: string, cookie: string): Promise<{ context: PlaywrightContext; close: () => Promise<void> }> {
+    const release = await acquireProfile(geminiWebProfileDir(key));
+    try {
+      const opened = await openUnlocked(key, cookie);
+      return {
+        context: opened.context,
+        close: async () => {
+          try { await opened.close(); } finally { release(); }
+        },
+      };
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+
+  async function openUnlocked(key: string, cookie: string): Promise<{ context: PlaywrightContext; close: () => Promise<void> }> {
     const playwright = await loadPlaywright();
     if (!playwright) {
       const message = 'Gemini Web needs a browser, and Playwright is not installed. Run `pnpm add playwright-core` in the gateway, then `npx playwright install chromium`.';

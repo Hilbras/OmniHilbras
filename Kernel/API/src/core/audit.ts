@@ -55,7 +55,7 @@ export class LocalAuditStore implements AuditStore {
 
   private async ensureLoaded() {
     if (this.loaded) return;
-    const text = await this.document.read();
+    const text = await this.document.read(16 * 1024 * 1024);
     if (text) {
       try {
         const parsed: unknown = JSON.parse(text);

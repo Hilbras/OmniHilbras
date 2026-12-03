@@ -183,3 +183,42 @@ test('the cache can be turned off, so a caller that needs a fresh answer gets on
     clearDestinationCache();
   }
 });
+
+test('TTL 0 still hands the connector the address it just judged', async () => {
+  // Turning the verdict cache off means every request re-checks. It must not also mean the connector
+  // resolves the name a second time and dials an answer the check never saw — that is the rebinding
+  // gap reopened by the switch that asks for the strictest mode.
+  const { assertPublicDestination, cachedDestinationAddresses, clearDestinationCache } = await import('../dist/src/core/destination-check.js');
+  const previous = process.env.OMNIHILBRAS_DNS_CACHE_TTL_MS;
+  process.env.OMNIHILBRAS_DNS_CACHE_TTL_MS = '0';
+  clearDestinationCache();
+  try {
+    assert.equal(cachedDestinationAddresses('cache-rescue.test'), undefined);
+    await assertPublicDestination('cache-rescue.test');
+    assert.deepEqual(cachedDestinationAddresses('cache-rescue.test'), ['203.0.113.9'], 'the judged address was not bound to the connection');
+  } finally {
+    if (previous === undefined) delete process.env.OMNIHILBRAS_DNS_CACHE_TTL_MS;
+    else process.env.OMNIHILBRAS_DNS_CACHE_TTL_MS = previous;
+    clearDestinationCache();
+  }
+});
+
+test('the gateway refuses its own listener as a provider, without refusing other loopback endpoints', async () => {
+  const { FetchHttpTransport } = await import('../dist/src/core/index.js');
+  const own = new FetchHttpTransport({ refuseOwnPort: 20138, fetch: async () => { throw new Error('the fetch should not be reached'); } });
+  await assert.rejects(
+    () => own.request({ method: 'GET', url: 'http://127.0.0.1:20138/v1/models', providerId: 'self' }),
+    (error) => {
+      assert.equal(error.code, 'CONFIGURATION_ERROR');
+      assert.match(error.toJSON().message, /gateway itself/i, 'the refusal does not say what is wrong');
+      return true;
+    },
+  );
+
+  // A local inference server on its own port stays allowed — the exemption is by port, not by
+  // hostname, because refusing loopback outright breaks the default compatible base.
+  let called = false;
+  const local = new FetchHttpTransport({ refuseOwnPort: 20138, fetch: async () => { called = true; throw new Error('reached the local provider'); } });
+  await assert.rejects(() => local.request({ method: 'GET', url: 'http://127.0.0.1:11434/v1/models', providerId: 'ollama' }));
+  assert.equal(called, true, 'a local model on another port was refused');
+});

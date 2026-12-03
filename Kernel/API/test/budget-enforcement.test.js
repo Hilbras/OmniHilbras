@@ -33,7 +33,6 @@ const connection = {
 
 async function harness(t, { budget, workspaceBudget, workspaceId } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'omni-budget-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
   const registry = new ProviderRegistry().register(provider());
   const store = new InMemoryConnectionStore();
   await store.save(connection, { type: 'api-key', value: 'k1' });
@@ -53,7 +52,19 @@ async function harness(t, { budget, workspaceBudget, workspaceId } = {}) {
   service.setHealthInterval(0);
   const server = createGatewayServer(service, { corsOrigins: ['http://localhost:5173'] });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise((resolve) => { server.closeAllConnections?.(); server.close(resolve); }));
+  /**
+   * Flush and close before removing the directory.
+   *
+   * A request returns before the zero-delay ledger flush has finished. Removing the directory under that
+   * write left an interprocess lock file behind (`ENOTEMPTY`) and a test runner waiting on a promise whose
+   * event loop had already drained. Draining the store first is the same order a shutdown takes.
+   */
+  t.after(async () => {
+    await new Promise((resolve) => { server.closeAllConnections?.(); server.close(resolve); });
+    await service.close().catch(() => undefined);
+    await ledger.flush().catch(() => undefined);
+    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+  });
   const base = `http://127.0.0.1:${server.address().port}`;
   return { service, usage, ledger, key, base, apiKeys };
 }

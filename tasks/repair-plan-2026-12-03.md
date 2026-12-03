@@ -69,6 +69,57 @@ surfaces, (2) performance hotspots, (3) defects the repository itself admits are
 - **F12 (second batch):** behaviour tests for prompts, webhooks (and `/v1/webhooks/test`), workspaces,
   provider nodes and `/v1/pxpipe`.
 
+### Phase 3 shipped in 4.14.2
+
+- **D-18:** every core store reads its state document with an explicit byte cap (the ten that read without
+  one: audit, MITM, provider nodes, jobs, proxy pools, virtual models, skills, tunnels, workspaces,
+  request details); the boot-time settings file is refused above 1 MiB before it is read. A source guard
+  fails on a future `document.read()` with no bound.
+- **D-16:** a TTL of zero still binds the address the check just judged to the connection (one-second
+  binding, not a reused verdict), and both verdict and binding maps are pruned and bounded.
+- **D-15 (partial):** a connection addressed to the gateway's own listening port is refused by port, so
+  every other loopback endpoint keeps the local-inference exemption.
+- **D-27:** both web-session drivers hold one profile lock for the whole turn and release it when the page
+  closes, so two turns on one account cannot race the same browser profile.
+- **S-05:** the opt-in file rate-limit store appends a line per window instead of read-parse-rewrite on the
+  request path, with an mtime/size check and a 1 MiB compaction bound.
+- **D-06 (partial):** batch items now write a usage record and settle the spend they reserved.
+- **D-04 (partial):** every JSON state-document write takes the same interprocess lock the vault uses, so
+  two writers cannot interleave a replacement.
+- **S-02 (partial):** the request-detail document is written compactly instead of pretty-printed.
+- **E2E:** the liveness probe's `/` index is stubbed like the other gateway calls, so the visual baselines
+  and the route-chunk test measure the page rather than a refused probe (4.14.1's e2e failure).
+
+**Deliberately not done, with the reason:**
+- **D-07** (deny `external_directory` by default) contradicts a measured result recorded in `AGENTS.md`:
+  denying it refused every file the caller's agent asked about while the turn still looked successful.
+  The default stays `auto`, `project` is the confined mode, and `all` remains opt-in.
+- **D-17** (tunnel/webhook/proxy secrets in the vault) needs a store-level secret-reference redesign and a
+  backup migration; moving one field without the other would leave a restore that silently drops it.
+- **S-03/S-04** (streaming backup, bucket-instead-of-whole-file spend ledger) are storage redesigns, not
+  repairs of a wrong answer; the current paths are bounded and measured.
+- **D-04's lost-update half** needs a read-modify-write API per store. The write lock removes interleaved
+  replacement; it cannot merge a store that loaded before another process wrote.
+- **Fusion/smart-router inner turns** still contribute only the outer usage record; recording each panel
+  member needs a per-member attribution decision (which key? which request id?) that is a product choice.
+
+### Phase 4 shipped in 4.14.2
+
+- **S2:** all three visual baselines are enabled (`keys`, `providers`, `settings`, dark and light). The
+  measured 1,845 / 541-pixel instability was the shell's liveness probe, which this spec did not stub;
+  the probe now targets `/` and is stubbed like every other gateway call. Two consecutive runs of the
+  full suite pass against the committed baselines.
+- **D-25:** the adapter doubles already meet through one import seam
+  (`Kernel/SDK/tests/harness/index.js`), which re-exports the transport, fetch and driver doubles and
+  states why three interfaces cannot be one. No second seam was added.
+- **D-26:** every adapter without a capture already states a reason in `fixture-coverage.test.js`, and
+  the guard fails on a new adapter that has neither. No capture was manufactured for this pass; the
+  entries that need a credential still say so.
+- **D-24 (not done):** `CredentialProvisioner.create` cannot be added honestly: the adapter contract
+  has no sign-in-start method, and the remaining blocks are provider-specific browser/device flows.
+  Specifying `create` would be a new abstraction, not a fixture, and the unused `describe`/`revoke`
+  half was removed in 4.14.1 so the seam states only what it does.
+
 ---
 
 ## Priority model

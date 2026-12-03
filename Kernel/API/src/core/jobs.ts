@@ -40,7 +40,7 @@ export class LocalJobStore implements JobStore {
 
   private async ensureLoaded() {
     if (this.loaded) return;
-    const text = await this.document.read();
+    const text = await this.document.read(8 * 1024 * 1024);
     if (text) {
       try {
         const parsed: unknown = JSON.parse(text);

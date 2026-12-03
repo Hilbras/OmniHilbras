@@ -110,9 +110,10 @@ export async function resolveForDestinationCheck(hostname: string, signal?: Abor
  *
  * The gateway's provider pool (`provider-http.ts`) closes it: the judged addresses are cached with the
  * verdict and handed to the connector's `lookup`, so the address dialled is the address judged and no
- * second resolution happens. That covers every gateway provider request. The limit that remains is for
- * the SDK used on its own (which has no Node connector) and for `OMNIHILBRAS_DNS_CACHE_TTL_MS=0`, where
- * there is no cached address to hand over. `cachedDestinationAddresses` is the seam between the two.
+ * second resolution happens. With `OMNIHILBRAS_DNS_CACHE_TTL_MS=0` the verdict is not reused, but the
+ * addresses just judged are still bound for one second so the same request dials them;
+ * `cachedDestinationAddresses` is the seam between the two. The limit that remains is the SDK used on
+ * its own, which has no Node connector to hand an address to.
  */
 export async function assertPublicDestination(hostname: string, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
@@ -136,14 +137,19 @@ export async function assertPublicDestination(hostname: string, signal?: AbortSi
   const addresses = await raceAbort(work, signal);
   if (addresses.length === 0) throw new Error(`The host ${hostname} did not resolve.`);
   const isPrivate = addresses.some((address) => isPrivateHostname(address));
-  if (ttl > 0) destinationVerdicts.set(hostname, {
-    verdict: isPrivate ? 'private' : 'public',
-    // A public verdict carries the addresses it judged, so the connector can dial one of them instead
-    // of resolving the name again. A private verdict carries none: the request is refused first.
-    addresses: isPrivate ? [] : addresses,
-    expiresAt: Date.now() + ttl,
-  });
   if (isPrivate) throw new Error(`The host ${hostname} resolves to a private address.`);
+  const now = Date.now();
+  // Written on every public check, including TTL 0: the connector reads it to dial the address this
+  // check judged rather than resolving the name again.
+  judgedBindings.set(hostname, { addresses, at: now });
+  if (ttl > 0) destinationVerdicts.set(hostname, {
+    verdict: 'public',
+    // A public verdict carries the addresses it judged, so the connector can dial one of them instead
+    // of resolving the name again. A private verdict is never stored: it is refused above.
+    addresses,
+    expiresAt: now + ttl,
+  });
+  pruneDestinationMaps(now);
 }
 
 /**
@@ -166,6 +172,44 @@ type DestinationVerdict = 'public' | 'private';
 type CachedDestination = { verdict: DestinationVerdict; addresses: string[]; expiresAt: number };
 const destinationVerdicts = new Map<string, CachedDestination>();
 const pendingResolutions = new Map<string, Promise<string[]>>();
+/**
+ * The addresses a check just approved, even when the verdict cache is off.
+ *
+ * With `OMNIHILBRAS_DNS_CACHE_TTL_MS=0` the verdict is not cached, which is what makes every request
+ * re-check — but the connector still asked for the address to dial and, finding nothing, resolved the
+ * name a second time and dialled whatever that answer was. That is the DNS-rebinding gap the verdict
+ * cache exists to narrow, reopened by the switch that says "check every request". This map is a
+ * **binding**, not a cache: the transport writes it immediately before the request, and the connector
+ * reads it within the same turn. One second is enough for check→dial and far too short to skip a check
+ * for a later request.
+ */
+const judgedBindings = new Map<string, { addresses: string[]; at: number }>();
+const bindingWindowMs = 1_000;
+const maxCachedVerdicts = 512;
+
+/** Deletes expired verdicts and bindings, keeping both maps bounded on a long-lived gateway. */
+function pruneDestinationMaps(now: number) {
+  if (destinationVerdicts.size >= maxCachedVerdicts) {
+    for (const [hostname, entry] of destinationVerdicts) {
+      if (entry.expiresAt <= now) destinationVerdicts.delete(hostname);
+    }
+    while (destinationVerdicts.size >= maxCachedVerdicts) {
+      const oldest = destinationVerdicts.keys().next();
+      if (oldest.done) break;
+      destinationVerdicts.delete(oldest.value);
+    }
+  }
+  if (judgedBindings.size >= maxCachedVerdicts) {
+    for (const [hostname, entry] of judgedBindings) {
+      if (now - entry.at > bindingWindowMs) judgedBindings.delete(hostname);
+    }
+    while (judgedBindings.size >= maxCachedVerdicts) {
+      const oldest = judgedBindings.keys().next();
+      if (oldest.done) break;
+      judgedBindings.delete(oldest.value);
+    }
+  }
+}
 
 /**
  * The public addresses a hostname was last judged on, or `undefined` when there is no fresh verdict.
@@ -180,14 +224,24 @@ const pendingResolutions = new Map<string, Promise<string[]>>();
  * socket, and a test should be able to assert the tie without watching a TLS handshake.
  */
 export function cachedDestinationAddresses(hostname: string): string[] | undefined {
+  const now = Date.now();
   const cached = destinationVerdicts.get(hostname);
-  if (!cached || cached.expiresAt <= Date.now() || cached.verdict !== 'public') return undefined;
-  return cached.addresses.length > 0 ? [...cached.addresses] : undefined;
+  if (cached && cached.expiresAt > now) {
+    if (cached.verdict !== 'public') return undefined;
+    return cached.addresses.length > 0 ? [...cached.addresses] : undefined;
+  }
+  // With the verdict cache off, the binding written by the check immediately before this request is
+  // still what the connector must dial — otherwise it resolves again and the judged address is not
+  // the connected one.
+  const binding = judgedBindings.get(hostname);
+  if (binding && now - binding.at <= bindingWindowMs) return [...binding.addresses];
+  return undefined;
 }
 
 /** Exported for tests and for a caller that wants a re-check after a network change. */
 export function clearDestinationCache() {
   destinationVerdicts.clear();
+  judgedBindings.clear();
   pendingResolutions.clear();
 }
 

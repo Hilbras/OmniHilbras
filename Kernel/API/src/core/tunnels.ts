@@ -135,7 +135,7 @@ export class LocalTunnelStore implements TunnelStore {
   private async ensureLoaded() {
     if (this.loaded) return;
     try {
-      const text = await this.document.read();
+      const text = await this.document.read(4 * 1024 * 1024);
       const raw: unknown = text ? JSON.parse(text) : undefined;
       if (raw && typeof raw === 'object' && Array.isArray((raw as { tunnels?: unknown }).tunnels)) {
         for (const candidate of (raw as { tunnels: unknown[] }).tunnels) {

@@ -1,6 +1,6 @@
 # Spec: OmniHilbras Gateway and Provider SDK
 
-**Status:** Current — release 4.14.1
+**Status:** Current — release 4.14.2
 
 This document is the contract behind the gateway and its provider packages. It is intentionally more
 specific than the [README](../README.md): a route, an error code or a provider boundary written here is
@@ -406,7 +406,12 @@ The first local gateway exposes:
   read, and a row that already exists wins over a stale file. An explicit `path` always means a JSON file, so
   fixtures and callers that name a file keep that file. JSON remains the default for the alpha line; the
   default flips after the migration has been exercised against every store. `GET /v1/events` accepts
-  `Last-Event-ID` and replays the journal before resuming live notifications.
+  `Last-Event-ID` and replays the journal before resuming live notifications. Every store passes an explicit
+  byte cap to `read()` (the setting is a boot-time file, refused above 1 MiB before it is read), and every JSON
+  document write takes the same interprocess lock the vault uses, so two writers cannot interleave a
+  replacement. A store that loaded before another process wrote can still overwrite that process's records:
+  closing that needs a per-store read-modify-write under one lock, which the vault does and the other stores
+  do not yet.
   **Trace export (4.2.0):** `OMNIHILBRAS_OTEL_ENDPOINT` (an OTLP/HTTP JSON receiver, e.g.
   `http://127.0.0.1:4318/v1/traces`) turns on spans for every finished request. `OMNIHILBRAS_OTEL_HEADERS`
   is a JSON object of header values, `OMNIHILBRAS_OTEL_SERVICE_NAME` defaults to `omnihilbras`, and
@@ -3614,9 +3619,17 @@ Behavior when serving a request:
   **60 s**; `0` disables it), and concurrent checks for the same host share one
   lookup. The gateway's provider pool now caches the addresses with the verdict
   and hands them to its connector's `lookup`, so the socket dials the address the
-  check judged rather than resolving the name again; the documented narrowing
-  remains for the SDK used without the gateway, and for a cache disabled with
-  `OMNIHILBRAS_DNS_CACHE_TTL_MS=0`.
+  check judged rather than resolving the name again. With
+  `OMNIHILBRAS_DNS_CACHE_TTL_MS=0` the verdict is not reused, but the addresses the
+  check just judged are bound to the connection for one second, so the same request
+  still dials them instead of resolving a second time. Verdict and binding maps are
+  pruned and bounded; the documented narrowing remains only for the SDK used without
+  the gateway.
+- The **gateway refuses its own listening port as a provider destination**. Loopback
+  is the deliberate local-inference exemption, so this is checked by port: a
+  connection pointed at `127.0.0.1:<OMNIHILBRAS_PORT>` fails with
+  `CONFIGURATION_ERROR` instead of making the gateway call (and credential) itself,
+  while a local model on another port remains usable.
 - **Identical requests already in flight are coalesced.** The response cache
   helps a request that arrives after the first one *finished*; a burst of
   identical requests all missed it and all reached the provider. Requests the

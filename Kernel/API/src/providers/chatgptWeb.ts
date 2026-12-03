@@ -169,7 +169,51 @@ function toPlaywrightCookie(cookie: ChatGptCookie) {
  * navigation retried, and the two failure modes told apart from each other — so it is one
  * function rather than two copies that drift.
  */
+/**
+ * One turn per profile directory.
+ *
+ * Two concurrent turns on one account launch two Chromium instances over the same persistent
+ * profile. Playwright's own profile lock turns the second launch into an error, or — without one —
+ * the two browsers write the same cookie jar and the session that made the provider work is
+ * replaced by an older copy mid-turn. The lock is in-process because the profile is a local
+ * directory this gateway owns; a second gateway would need a file lock for the same reason the
+ * vault has one.
+ */
+const profileLocks = new Map<string, Promise<void>>();
+
+async function acquireProfile(profile: string): Promise<() => void> {
+  const previous = profileLocks.get(profile) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const tail = previous.then(() => gate, () => gate);
+  profileLocks.set(profile, tail);
+  await previous.catch(() => undefined);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    release();
+    if (profileLocks.get(profile) === tail) profileLocks.delete(profile);
+  };
+}
+
 async function openSignedInPage(cookies: readonly ChatGptCookie[], profile: string): Promise<{ page: PageLike; close: () => Promise<void> }> {
+  const release = await acquireProfile(profile);
+  try {
+    const opened = await openSignedInPageUnlocked(cookies, profile);
+    return {
+      page: opened.page,
+      close: async () => {
+        try { await opened.close(); } finally { release(); }
+      },
+    };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+async function openSignedInPageUnlocked(cookies: readonly ChatGptCookie[], profile: string): Promise<{ page: PageLike; close: () => Promise<void> }> {
   const playwright = await loadPlaywright();
   if (!playwright) {
     const message =

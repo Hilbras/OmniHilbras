@@ -236,7 +236,7 @@ export class LocalVirtualModelStore implements VirtualModelStore {
   private async ensureLoaded() {
     if (this.loaded) return;
     try {
-      const text = await this.document.read();
+      const text = await this.document.read(8 * 1024 * 1024);
       const raw: unknown = text ? JSON.parse(text) : undefined;
       if (raw && typeof raw === 'object' && Array.isArray((raw as { models?: unknown }).models)) {
         for (const candidate of (raw as { models: unknown[] }).models) {
