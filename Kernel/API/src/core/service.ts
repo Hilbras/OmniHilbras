@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { executeLocalTool, localToolRootsFromEnv } from './local-tool-executor.js';
 import { readStateEventsSince } from './state-document.js';
+import { parseAuditState } from './audit.js';
 import type { AuditStore } from './audit.js';
 import type { JobStore } from './jobs.js';
 import { OWN_PROVIDER_ADAPTERS } from './own-provider-adapters.js';
@@ -1208,7 +1209,9 @@ export class GatewayService {
     const resolved = this.resolvedModel(requested);
     const bare = bareModelFor(resolved, providerId);
     if (!connectionId) return bare;
-    const connection = (await this.connections.list()).find((entry) => entry.id === connectionId);
+    // One record by id, not the whole vault: this runs on every request and every streaming tool round, and
+    // `list()` deep-clones every connection's model catalog (measured 15 ms at 20 connections × 500 models).
+    const connection = await this.connections.get(connectionId);
     if (!connection?.modelMeta) return bare;
     // NVIDIA's own ids begin with `nvidia/`, which is also its provider id. Stripping that prefix sent
     // `nemotron-3.5-super-vl-120b-a12b` upstream and got a 404; the catalog lists the whole id, so the
@@ -3335,7 +3338,7 @@ export class GatewayService {
     const adapter = new ClinePassAdapter({
       transport: this.transport,
       onTokensRefreshed: async (tokens) => {
-        const record = (await this.connections.list()).find((connection) => connection.id === connectionId);
+        const record = await this.connections.get(connectionId);
         await this.connectionStore?.set(record?.credentialConnectionId ?? connectionId, toClineCredential(tokens));
       },
     });
@@ -3614,6 +3617,10 @@ export class GatewayService {
       { name: 'providerNodes', store: this.providerNodeStore, parse: parseProviderNodeState },
       { name: 'mitm', store: this.mitmStore, parse: parseMitmState },
       { name: 'prompts', store: this.promptStore, parse: parsePromptState },
+      // The audit trail is a store with export/import of its own; it was omitted while the About page said
+      // "every store". Spend, guardrails, jobs, batches and settings have no export/import shape yet and are
+      // named as not travelling rather than silently left behind.
+      { name: 'audit', store: this.auditStore, parse: parseAuditState },
       // The MCP registry carries a remote server's header credentials, which is why it travels in the
       // encrypted backup rather than in a plain export. A section the file does not carry is left alone.
       { name: 'mcpServers', store: this.mcp?.store, parse: parseMcpServersState },
@@ -4070,7 +4077,7 @@ export class GatewayService {
    * left" look identical from outside and mean opposite things.
    */
   async connectionQuota(connectionId: string, signal?: AbortSignal, scope?: RequestScope): Promise<ProviderQuota> {
-    const connection = (await this.connections.list()).find((entry) => entry.id === connectionId);
+    const connection = await this.connections.get(connectionId);
     if (!connection) throw new ProviderError('NOT_FOUND', 'That connection no longer exists.', { publicMessage: 'That connection no longer exists.' });
     const adapter = await this.resolveAdapter(connection.providerId, undefined, connection.id);
     if (!adapter.quota) throw notSupported(adapter, 'quota');
@@ -4122,7 +4129,7 @@ export class GatewayService {
 
   private async applyToolContract(providerId: string, request: ChatRequest, includeLocalTools = false, connectionId?: string, scopeId?: string, includeMcp = false): Promise<{ request: ChatRequest; declared: readonly string[]; renames: ReadonlyMap<string, string>; cloaked: boolean; mcpTools: ReadonlySet<string> }> {
     try {
-      const connection = connectionId ? (await this.connections.list()).find((entry) => entry.id === connectionId) : undefined;
+      const connection = connectionId ? await this.connections.get(connectionId) : undefined;
       const effectiveCaps = narrowedToolCaps(request.model, connection, toolCaps(providerId));
       /**
        * Gateway-declared MCP tools are merged *before* the tool contract is applied, so they pass through
@@ -4584,7 +4591,7 @@ export class GatewayService {
    */
   private async acquireConcurrency(connectionId?: string): Promise<() => void> {
     if (!connectionId) return () => {};
-    const connection = (await this.connections.list()).find((entry) => entry.id === connectionId);
+    const connection = await this.connections.get(connectionId);
     const limit = connection?.resilience.maxConcurrentRequests ?? 0;
     if (!limit) return () => {};
     const active = this.inFlight.get(connectionId) ?? 0;
@@ -5378,7 +5385,7 @@ export class GatewayService {
    * its adapter to validate it, so a row tests its own account.
    */
   async probeConnection(connectionId: string, signal?: AbortSignal): Promise<GatewayConnectionValidation> {
-    const connection = (await this.connections.list()).find((entry) => entry.id === connectionId);
+    const connection = await this.connections.get(connectionId);
     if (!connection) throw new ProviderError('NOT_FOUND', 'That connection no longer exists.', { publicMessage: 'That connection no longer exists.' });
     const adapter = await this.resolveAdapter(connection.providerId, undefined, connection.id);
     const context = await this.credentials.context(connectionId, connection.providerId, signal);
@@ -5427,7 +5434,15 @@ export class GatewayService {
    * is a registration rather than a new case in someone else's control flow.
    */
   private async resolveAdapter(providerId: string, pendingEndpoint?: { endpoint: string; name: string }, connectionId?: string): Promise<ProviderAdapter> {
-    return this.providers.resolve(providerId, pendingEndpoint, () => this.listConnections(), connectionId);
+    // A named account is one record, not the whole vault. Passing the list here made every routed request clone
+    // every connection's model catalog so the resolver could find one id in it (measured 15 ms at 20 × 500).
+    const listConnections = connectionId
+      ? async () => {
+        const record = await this.connections.get(connectionId);
+        return record ? [record] : [];
+      }
+      : () => this.listConnections();
+    return this.providers.resolve(providerId, pendingEndpoint, listConnections, connectionId);
   }
 
   /**
@@ -5891,7 +5906,8 @@ export class GatewayService {
 
   async modelPrice(connectionId: string | undefined, model: string): Promise<ModelPricing | undefined> {
     if (!connectionId) return undefined;
-    const record = (await this.connections.list()).find((connection) => connection.id === connectionId);
+    // Pricing runs while settling every keyed request; a whole-vault list here was the same clone on the hot path.
+    const record = await this.connections.get(connectionId);
     return pricingFromConnection(record, model);
   }
 

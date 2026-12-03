@@ -15,6 +15,7 @@
 import type { RouteContext } from './route-context.js';
 import { invalidRequest, isRecord, readJsonBody, requestIdOf, sendJson } from '../core/http.js';
 import { ProviderError } from '../core/provider-error.js';
+import { enforceBudget } from './inference.js';
 
 const FETCH_PATH = '/v1/fetch';
 
@@ -43,6 +44,7 @@ export async function handleFetchRoute(ctx: RouteContext): Promise<boolean> {
   }
   const startedAt = Date.now();
   const scope = service.startScope('web-fetch', undefined, undefined, requestIdOf(request));
+  if (await enforceBudget(service, response, origin, { requestId: scope.id, model: 'web-fetch', route: '/v1/fetch', inputTokens: 1 })) return true;
   try {
     const result = await service.fetchDocument({
       url: body.url.trim(),

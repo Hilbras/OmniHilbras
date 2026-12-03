@@ -19,7 +19,7 @@ import {
   TimerOff,
   Undo2,
 } from 'lucide-react';
-import { getGatewayUsage, getProviderQuota, isNotSupported, listGatewayApiKeys, type GatewayApiKey, type GatewayProviderQuota, type GatewayUsage, type GatewayUsageRecord } from '../lib/gatewayClient';
+import { getGatewayUsage, getGatewayUsageRows, getProviderQuota, isNotSupported, listGatewayApiKeys, type GatewayApiKey, type GatewayProviderQuota, type GatewayUsage, type GatewayUsageRecord, type GatewayUsageRows } from '../lib/gatewayClient';
 import { providerUsageRoute } from '../lib/routes';
 import { useGatewayReload } from '../lib/useGatewayStatus';
 import { badgeTone } from '../ui/primitives';
@@ -366,7 +366,7 @@ function RecordRow({ record }: { record: GatewayUsageRecord }) {
  * section rather than only from the table it started in.
  */
 export function UsageContent({ providerId, connectionId }: { providerId?: string; connectionId?: string } = {}) {
-  const [usage, setUsage] = useState<GatewayUsage | null>(null);
+  const [usage, setUsage] = useState<GatewayUsageRows | null>(null);
   const [summary, setSummary] = useState<GatewayUsage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -410,7 +410,7 @@ export function UsageContent({ providerId, connectionId }: { providerId?: string
       return;
     }
     const summaryRequest = getGatewayUsage({ ...base, limit: 1, offset: 0 }, signal);
-    const rowsRequest = getGatewayUsage({
+    const rowsRequest = getGatewayUsageRows({
       ...base,
       limit: REQUESTS_PER_PAGE,
       offset,

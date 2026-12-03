@@ -453,3 +453,19 @@ test('cache is a measurement only when a record reported it', async (t) => {
   assert.equal(body.totals.cacheReadTokens, 0);
   assert.equal(body.totals.reasoningMeasured, 0);
 });
+
+test('view=rows answers the table without running the window aggregation', async (t) => {
+  const gw = await gateway();
+  t.after(() => gw.close());
+  await (await gw.post({})).json();
+
+  const rows = await (await gw.getUsage('?view=rows&limit=5')).json();
+  assert.equal(rows.recording, true);
+  assert.equal(rows.records.length, 1);
+  assert.equal(rows.totals, undefined, 'a rows view computed totals it never returns');
+  assert.equal(rows.breakdown, undefined, 'a rows view built a breakdown it never returns');
+  assert.equal(rows.cost, undefined);
+
+  const invalid = await gw.getUsage('?view=all');
+  assert.equal(invalid.status, 400);
+});

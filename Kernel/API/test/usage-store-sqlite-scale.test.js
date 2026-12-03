@@ -216,3 +216,23 @@ test('a summary covers every retained record, not the newest 10,000', { skip: !D
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a filtered page is filtered and limited in SQL, not after parsing the window', { skip: !DatabaseSync }, async () => {
+  const dir = sandbox();
+  try {
+    const store = new SqliteUsageStore(DatabaseSync, { directory: dir, maxRecords: 100 });
+    for (let index = 0; index < 12; index += 1) {
+      await store.record(entry({ providerId: index % 2 === 0 ? 'even' : 'odd', model: `m${index}`, outcome: index % 3 === 0 ? 'failure' : 'success' }));
+    }
+    const even = await store.list({ providerId: 'even', limit: 2 });
+    assert.equal(even.length, 2);
+    assert.ok(even.every((record) => record.providerId === 'even'), 'a provider filter was applied after the limit');
+    const failures = await store.list({ outcome: 'failure', providerId: 'odd', limit: 10 });
+    assert.ok(failures.length > 0);
+    assert.ok(failures.every((record) => record.outcome === 'failure' && record.providerId === 'odd'));
+    assert.equal((await store.list({ limit: 0 })).length, 0);
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

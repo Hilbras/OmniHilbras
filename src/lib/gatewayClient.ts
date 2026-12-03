@@ -1560,6 +1560,28 @@ export function getGatewayUsage(query?: { period?: string; provider?: string; co
   return requestJson<GatewayUsage>(`/v1/usage${suffix ? `?${suffix}` : ''}`, { signal });
 }
 
+/** The table page only: no totals, pricing or breakdown. Same filters, same store, one cheap read. */
+export type GatewayUsageRows = {
+  recording: boolean;
+  reason?: string;
+  period?: string;
+  records: GatewayUsageRecord[];
+};
+
+export function getGatewayUsageRows(query?: { period?: string; provider?: string; connection?: string; model?: string; apiKeyId?: string; outcome?: 'success' | 'failure' | 'cancelled'; limit?: number; offset?: number }, signal?: AbortSignal) {
+  const params = new URLSearchParams();
+  if (query?.period) params.set('period', query.period);
+  if (query?.provider) params.set('provider', query.provider);
+  if (query?.connection) params.set('connection', query.connection);
+  if (query?.model) params.set('model', query.model);
+  if (query?.apiKeyId) params.set('apiKeyId', query.apiKeyId);
+  if (query?.outcome) params.set('outcome', query.outcome);
+  if (query?.limit !== undefined) params.set('limit', String(query.limit));
+  if (query?.offset !== undefined) params.set('offset', String(query.offset));
+  params.set('view', 'rows');
+  return requestJson<GatewayUsageRows>(`/v1/usage?${params.toString()}`, { signal });
+}
+
 /**
  * The configuration this gateway process loaded, after defaults, parsing and validation.
  *

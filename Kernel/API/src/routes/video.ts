@@ -19,7 +19,7 @@ import { type GatewayFailoverAttempt } from '../core/request-executor.js';
 import { invalidRequest, isRecord, maxInferenceBodyBytes, readJsonBody, requestIdOf, sendJson } from '../core/http.js';
 import { ProviderError, isProviderError } from '../core/provider-error.js';
 import {
-  VIDEO_POLL_PREFIX, extractApiKey, getExplicitConnectionId, getExplicitProviderId, isVideoRoute,
+  VIDEO_POLL_PREFIX, enforceBudget, extractApiKey, getExplicitConnectionId, getExplicitProviderId, isVideoRoute,
 } from './inference.js';
 import { isTrustedDashboard } from '../core/runtime.js';
 
@@ -98,6 +98,7 @@ export async function handleVideoRoute(ctx: RouteContext): Promise<boolean> {
       const explicit = getExplicitProviderId(request, body);
       const slash = model.indexOf('/');
       providerId = explicit ?? (slash > 0 ? model.slice(0, slash) : undefined);
+      if (await enforceBudget(service, response, origin, { requestId: scope.id, model, route: url.pathname, inputTokens: 1 })) return true;
       const supplied = request.headers['idempotency-key'];
       if (typeof supplied === 'string' && supplied.trim()) {
         replayHash = createHash('sha256').update(JSON.stringify({ action, body })).digest('hex');

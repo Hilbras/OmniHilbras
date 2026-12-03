@@ -1275,6 +1275,11 @@ export class LocalConnectionStore implements ConnectionStore, ConnectionSecretSt
    * Writing the whole metadata file and `fsync`ing it on every successful request was a disk write
    * on the hot path. The counters stay in memory and are coalesced here; a crash between flushes
    * loses the last window, which is the same trade the API-key counter already documents.
+   *
+   * The window is five seconds, not 250 ms. At 20 connections × 500 models the metadata file is 2.93 MB
+   * (measured), so the earlier cadence rewrote and fsynced that payload four times a second while every
+   * `list()` waited behind it. Five seconds keeps the counter fresh enough for a dashboard and cuts the
+   * write volume and the hot-path waits by 20×; splitting the counters out of this file is the durable fix.
    */
   private scheduleUsageFlush() {
     if (this.usageFlushTimer) return;
@@ -1285,7 +1290,7 @@ export class LocalConnectionStore implements ConnectionStore, ConnectionSecretSt
         // dropping a counter.
         this.usageDirty = true;
       });
-    }, 250);
+    }, 5_000);
     this.usageFlushTimer.unref?.();
   }
 

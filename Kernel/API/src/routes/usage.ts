@@ -105,6 +105,21 @@ export async function handleUsageRoute(context: RouteContext): Promise<boolean> 
     return true;
   }
 
+  /**
+   * `view=rows` answers the table page only: no totals, no pricing, no breakdown.
+   *
+   * The page's rows request used to repeat the whole window aggregation just to read ten rows, which is two full
+   * passes per refresh. The aggregation is unchanged for every other caller; this is a read of the same store,
+   * not a second source of numbers.
+   */
+  const viewParam = url.searchParams.get('view');
+  if (viewParam !== null && viewParam !== 'rows') {
+    sendJson(response, 400, {
+      error: { code: 'INVALID_REQUEST', message: 'view must be rows when present.' },
+    }, origin);
+    return true;
+  }
+
   for (const name of ['since', 'until'] as const) {
     const value = url.searchParams.get(name);
     if (value !== null && value !== '' && Number.isNaN(Date.parse(value))) {
@@ -120,7 +135,9 @@ export async function handleUsageRoute(context: RouteContext): Promise<boolean> 
     // describe the same slice. An explicit `since` still wins, because a caller that asked for exact bounds
     // meant them.
     const explicitSince = url.searchParams.get('since');
-    const summary = await store.summary({
+    const offset = offsetParam !== null ? Number(offsetParam) : 0;
+    const pageSize = limitParam !== null ? Number(limitParam) : recentRequestsDefault;
+    const query = {
       ...(url.searchParams.get('provider') ? { providerId: url.searchParams.get('provider')! } : {}),
       ...(url.searchParams.get('model') ? { model: url.searchParams.get('model')! } : {}),
       ...(url.searchParams.get('apiKeyId') ? { apiKeyId: url.searchParams.get('apiKeyId')! } : {}),
@@ -130,12 +147,19 @@ export async function handleUsageRoute(context: RouteContext): Promise<boolean> 
       ...(explicitSince ? { since: explicitSince } : window.since ? { since: window.since.toISOString() } : {}),
       ...(url.searchParams.get('until') ? { until: url.searchParams.get('until')! } : {}),
       ...(outcomeParam ? { outcome: outcomeParam as UsageOutcome } : {}),
-    });
+    };
+    if (viewParam === 'rows') {
+      // `offset` is applied after the store read. The store's list is already capped at 10,000; asking for
+      // `offset + pageSize` keeps a deep page as cheap as a shallow one without adding an offset to the
+      // shared store interface.
+      const rows = await store.list({ ...query, limit: Math.min(10_000, offset + pageSize) });
+      sendJson(response, 200, { recording: true, period, records: rows.slice(offset) }, origin);
+      return true;
+    }
+    const summary = await store.summary(query);
     // Totals and cost cover every retained record that matches; only the listed rows are capped. A cap
     // applied to the store query would shrink the totals with it, so the page would report fewer requests
     // than the gateway recorded.
-    const offset = offsetParam !== null ? Number(offsetParam) : 0;
-    const pageSize = limitParam !== null ? Number(limitParam) : recentRequestsDefault;
     const listed = summary.records.slice(offset, offset + pageSize);
     const untilParam = url.searchParams.get('until');
     const breakdownSince = explicitSince ? new Date(explicitSince) : window.since;

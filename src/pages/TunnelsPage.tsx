@@ -7,7 +7,7 @@ export function TunnelsContent() {
   return (
     <OperatorRecordsPage
       title='Tunnels'
-      description='Saved tunnel configurations. Tokens are never returned by the gateway; `hasToken` says whether one is stored.'
+      description='Stored tunnel configurations. Tokens are never returned by the gateway; `hasToken` says whether one is stored. Stored only: this build starts and supervises no tunnel process.'
       fields={['id', 'provider', 'publicUrl', 'enabled', 'hasToken']}
       load={load}
     />

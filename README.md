@@ -29,7 +29,7 @@
   </p>
 </div>
 
-**Current version: 4.13.0**
+**Current version: 4.14.0**
 
 OmniHilbras sits between your application and the model providers you already use. It gives every client
 one OpenAI-compatible endpoint, keeps credentials on your machine, and decides which saved account serves
@@ -82,8 +82,9 @@ plausible-looking number.
 reversible savers. A lossy rewrite stores its original and can be retrieved; a skipped saver says it was
 skipped.
 
-**One API, many shapes.** OpenAI chat, Anthropic Messages, OpenAI Responses, embeddings, images, audio,
-search, fetch, rerank and MCP go through one provider-neutral core. Provider wire formats stay in adapters.
+**One API, many shapes.** OpenAI chat, Anthropic Messages, OpenAI Responses, embeddings, images, search, fetch,
+rerank and MCP go through one provider-neutral core. The audio routes exist, but no bundled adapter declares
+them yet, so they answer `501` rather than pretending a provider can serve them. Provider wire formats stay in adapters.
 
 ### What makes it different
 
@@ -454,8 +455,8 @@ warnings are in the [gateway specification](./docs/SPEC-SDK.md).
 | `GET /v1/settings` | The configuration this process actually loaded |
 | `GET /v1/mcp/servers` | Outbound MCP servers; `PUT`/`DELETE` manage one, `POST …/test` is a real connection test |
 
-This table is the core inference and management surface. The full list — images, audio, search, fetch, rerank,
-MCP, batches, webhooks, cache, OAuth callbacks and the rest — is in [`docs/SPEC-SDK.md`](./docs/SPEC-SDK.md)
+This table is the core inference and management surface. The full list — images, audio (no bundled provider yet),
+search, fetch, rerank, MCP, batches, webhooks, cache, OAuth callbacks and the rest — is in [`docs/SPEC-SDK.md`](./docs/SPEC-SDK.md)
 and served as data by `GET /v1/openapi`.
 
 Management routes use the admin key when enforcement is on. The full contract — OAuth callbacks, backup
@@ -549,13 +550,14 @@ The desktop shell owns the local gateway so the app can start and stop it withou
   downloading and asks again before installing. Declining leaves the badge in place. Windows NSIS and the Linux
   AppImage replace themselves; a `.deb` opens the system installer; macOS needs a zip in the feed, so a
   dmg-only release offers the release page instead of a button that could only fail.
-- **Encrypted backup** import and export. The file carries every store the gateway keeps — connections with
-  their credentials, provider strategies and model aliases, the gateway's API keys, usage history, virtual
-  models, skills, workspaces, tunnels, proxy pools, provider nodes, the MITM policy, and the session files of
-  the ChatGPT Web and Gemini Web browser profiles. The master key and the dashboard token are deliberately
-  excluded: credentials travel decrypted inside the AES-256-GCM envelope and are re-wrapped under the
-  destination's own master key. Import validates the whole payload before writing anything and reports the
-  sections it applied.
+- **Encrypted backup** import and export. The file carries the stores that support export/import — connections
+  with their credentials, provider strategies and model aliases, the gateway's API keys, usage history, virtual
+  models, skills, workspaces, tunnels, proxy pools, provider nodes, the MITM policy, the audit trail, and the
+  session files of the ChatGPT Web and Gemini Web browser profiles. The master key and the dashboard token are
+  deliberately excluded: credentials travel decrypted inside the AES-256-GCM envelope and are re-wrapped under
+  the destination's own master key. The spend ledger, guardrail policy, job and batch history, webhook
+  registrations and `settings.json` have no export shape yet and are left in place by a restore. Import
+  validates the whole payload before writing anything and reports the sections it applied.
 
 The renderer never holds the dashboard token and never calls `127.0.0.1` directly: requests, chat streams and
 logs cross a narrow preload bridge. The packaged dashboard is served from `app://omnihilbras` out of `dist/`

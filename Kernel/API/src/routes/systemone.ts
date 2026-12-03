@@ -19,7 +19,7 @@
 import type { RouteContext } from './route-context.js';
 import { invalidRequest, isRecord, maxInferenceBodyBytes, readJsonBody, requestIdOf, sendJson } from '../core/http.js';
 import { ProviderError, isProviderError } from '../core/provider-error.js';
-import { extractApiKey, getExplicitConnectionId, getExplicitProviderId } from './inference.js';
+import { enforceBudget, extractApiKey, getExplicitConnectionId, getExplicitProviderId } from './inference.js';
 import { isTrustedDashboard } from '../core/runtime.js';
 
 const SYSTEMONE_PATH = '/v1/systemone';
@@ -38,6 +38,7 @@ export async function handleSystemOneRoute(ctx: RouteContext): Promise<boolean> 
   if (!isRecord(parsed.questions)) throw invalidRequest('questions must be an object of questions.');
 
   const scope = service.startScope(model, undefined, undefined, requestIdOf(request));
+  if (await enforceBudget(service, response, origin, { requestId: scope.id, model, route: SYSTEMONE_PATH, inputTokens: 1 })) return true;
   const startedAt = Date.now();
   let providerId: string | undefined;
   let attempts = 1;

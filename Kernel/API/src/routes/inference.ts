@@ -106,7 +106,7 @@ export async function handleInferenceRoute(ctx: RouteContext): Promise<boolean> 
  * The gate lives at the handler boundary because that is the first point where the model and the
  * requested output size are known; a check at the route table would have to guess both.
  */
-async function enforceBudget(
+export async function enforceBudget(
   service: GatewayService,
   response: ServerResponse,
   origin: string | undefined,
@@ -186,7 +186,7 @@ export async function handleEmbeddings(request: IncomingMessage, response: Serve
   const explicitProviderId = getExplicitProviderId(request, body);
   const scope = service.startScope(embeddingRequest.model, explicitProviderId, undefined, requestIdOf(request));
   if (await enforceBudget(service, response, origin, { requestId: scope.id, model: embeddingRequest.model, route: request.url, inputTokens: estimateTokens(JSON.stringify(embeddingRequest.input ?? '')) })) return;
-  if (await enforceGuardrails(service, response, origin, { text: JSON.stringify(embeddingRequest.input ?? ''), maxOutputTokens: 0 })) return;
+  if (service.guardrails && await enforceGuardrails(service, response, origin, { text: JSON.stringify(embeddingRequest.input ?? ''), maxOutputTokens: 0 })) return;
 
   const startedAt = Date.now();
   let responseBody: { response: EmbeddingResponse; attempts: GatewayFailoverAttempt[] };
@@ -261,7 +261,7 @@ export async function handleImages(request: IncomingMessage, response: ServerRes
   const explicitProviderId = getExplicitProviderId(request, body);
   const scope = service.startScope(imageRequest.model, explicitProviderId, undefined, requestIdOf(request));
   if (await enforceBudget(service, response, origin, { requestId: scope.id, model: imageRequest.model, route: request.url })) return;
-  if (await enforceGuardrails(service, response, origin, { text: String((imageRequest as { prompt?: unknown }).prompt ?? '') })) return;
+  if (service.guardrails && await enforceGuardrails(service, response, origin, { text: String((imageRequest as { prompt?: unknown }).prompt ?? '') })) return;
 
   const startedAt = Date.now();
   let responseBody: { response: ImageResponse; attempts: GatewayFailoverAttempt[] };
@@ -408,7 +408,10 @@ export async function handleResponses(request: IncomingMessage, response: Server
   const explicitProviderId = getExplicitProviderId(request, body);
   const scope = service.startScope(chatRequest.model, explicitProviderId, tokenSaverEnabled(request), requestIdOf(request));
   if (await enforceBudget(service, response, origin, { requestId: scope.id, model: chatRequest.model, route: request.url, messages: chatRequest.messages, maxOutputTokens: chatRequest.maxOutputTokens })) return;
-  if (await enforceGuardrails(service, response, origin, { text: JSON.stringify(chatRequest.messages), messages: chatRequest.messages.length, tools: chatRequest.tools?.map((tool) => tool.name), ...(chatRequest.maxOutputTokens === undefined ? {} : { maxOutputTokens: chatRequest.maxOutputTokens }) })) return;
+  // Serialise the conversation only when a policy can evaluate it. The expression used to be an argument, so
+  // a gateway with no guardrail store still ran a full JSON.stringify of the prompt on every request (measured
+  // ~6 ms per 1 MB). `enforceGuardrails` also checks the store; this guard is the one that saves the work.
+  if (service.guardrails && await enforceGuardrails(service, response, origin, { text: JSON.stringify(chatRequest.messages), messages: chatRequest.messages.length, tools: chatRequest.tools?.map((tool) => tool.name), ...(chatRequest.maxOutputTokens === undefined ? {} : { maxOutputTokens: chatRequest.maxOutputTokens }) })) return;
   if (chatRequest.stream) {
     await streamResponses({ response, service, origin, signal, scope, chatRequest, explicitProviderId });
     return;
@@ -664,7 +667,10 @@ export async function handleMessages(request: IncomingMessage, response: ServerR
   const explicitProviderId = getExplicitProviderId(request, body);
   const scope = service.startScope(chatRequest.model, explicitProviderId, tokenSaverEnabled(request), requestIdOf(request));
   if (await enforceBudget(service, response, origin, { requestId: scope.id, model: chatRequest.model, route: request.url, messages: chatRequest.messages, maxOutputTokens: chatRequest.maxOutputTokens })) return;
-  if (await enforceGuardrails(service, response, origin, { text: JSON.stringify(chatRequest.messages), messages: chatRequest.messages.length, tools: chatRequest.tools?.map((tool) => tool.name), ...(chatRequest.maxOutputTokens === undefined ? {} : { maxOutputTokens: chatRequest.maxOutputTokens }) })) return;
+  // Serialise the conversation only when a policy can evaluate it. The expression used to be an argument, so
+  // a gateway with no guardrail store still ran a full JSON.stringify of the prompt on every request (measured
+  // ~6 ms per 1 MB). `enforceGuardrails` also checks the store; this guard is the one that saves the work.
+  if (service.guardrails && await enforceGuardrails(service, response, origin, { text: JSON.stringify(chatRequest.messages), messages: chatRequest.messages.length, tools: chatRequest.tools?.map((tool) => tool.name), ...(chatRequest.maxOutputTokens === undefined ? {} : { maxOutputTokens: chatRequest.maxOutputTokens }) })) return;
   const startedAt = Date.now();
   if (chatRequest.stream) {
     return await streamMessages({ response, service, origin, signal, scope, chatRequest, explicitProviderId });
@@ -1116,7 +1122,10 @@ export async function handleChat(request: IncomingMessage, response: ServerRespo
   // and an operator can find it.
   const scope = service.startScope(chatRequest.model, explicitProviderId, tokenSaverEnabled(request), requestIdOf(request));
   if (await enforceBudget(service, response, origin, { requestId: scope.id, model: chatRequest.model, route: request.url, messages: chatRequest.messages, maxOutputTokens: chatRequest.maxOutputTokens })) return;
-  if (await enforceGuardrails(service, response, origin, { text: JSON.stringify(chatRequest.messages), messages: chatRequest.messages.length, tools: chatRequest.tools?.map((tool) => tool.name), ...(chatRequest.maxOutputTokens === undefined ? {} : { maxOutputTokens: chatRequest.maxOutputTokens }) })) return;
+  // Serialise the conversation only when a policy can evaluate it. The expression used to be an argument, so
+  // a gateway with no guardrail store still ran a full JSON.stringify of the prompt on every request (measured
+  // ~6 ms per 1 MB). `enforceGuardrails` also checks the store; this guard is the one that saves the work.
+  if (service.guardrails && await enforceGuardrails(service, response, origin, { text: JSON.stringify(chatRequest.messages), messages: chatRequest.messages.length, tools: chatRequest.tools?.map((tool) => tool.name), ...(chatRequest.maxOutputTokens === undefined ? {} : { maxOutputTokens: chatRequest.maxOutputTokens }) })) return;
 
   // A refusal is where the id matters most — it is the case where the user needs to quote
   // something — so the error is given the id on its way out rather than only on the success path.

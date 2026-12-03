@@ -7,7 +7,7 @@ export function SkillsContent() {
   return (
     <OperatorRecordsPage
       title='Skills'
-      description='Saved skills. Descriptions and enabled state come from the gateway store; the skill body is not read here.'
+      description='Stored skills. Descriptions and enabled state come from the gateway store; the skill body is not read here. Stored only: no request path applies a skill to a provider turn yet.'
       fields={['id', 'description', 'enabled', 'updatedAt']}
       load={load}
     />

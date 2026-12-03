@@ -7,7 +7,7 @@ export function ProxyPoolsContent() {
   return (
     <OperatorRecordsPage
       title='Proxy pools'
-      description="Saved proxy pools with the gateway's own membership and health figures."
+      description="Stored proxy pools. Membership and health figures are the gateway's own values. Stored only: dispatch refuses a non-&quot;none&quot; pool rather than applying it, and local connections are sent direct."
       fields={['id', 'proxy', 'enabled', 'size']}
       load={load}
     />

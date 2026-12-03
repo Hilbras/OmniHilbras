@@ -33,6 +33,16 @@ export type AuditFile = { version: 1; records: AuditRecord[] };
 const maxAuditRecords = 5000;
 const version = 1;
 
+/** Reads a backup section strictly, so an import cannot install a record the loader would drop on restart. */
+export function parseAuditState(value: unknown): AuditFile {
+  if (!value || typeof value !== 'object' || (value as { version?: unknown }).version !== version || !Array.isArray((value as { records?: unknown }).records)) {
+    throw new Error('The backup\'s audit section is not readable.');
+  }
+  const records = (value as { records: unknown[] }).records;
+  if (!records.every(isRecord)) throw new Error('The backup contains an unreadable audit record.');
+  return { version, records: records.slice(-maxAuditRecords) };
+}
+
 export class LocalAuditStore implements AuditStore {
   private readonly document: StateDocument;
   private records: AuditRecord[] = [];
@@ -90,8 +100,8 @@ export class LocalAuditStore implements AuditStore {
   }
 
   async importState(state: AuditFile) {
-    if (!state || state.version !== version || !Array.isArray(state.records)) throw new Error('The backup\'s audit section is not readable.');
-    const records = state.records.filter(isRecord).slice(-maxAuditRecords);
+    const parsed = parseAuditState(state);
+    const records = parsed.records;
     const run = this.mutationQueue.then(async () => {
       await this.ensureLoaded();
       this.records = records;

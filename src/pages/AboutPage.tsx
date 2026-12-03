@@ -107,19 +107,21 @@ function BackupPanel() {
     <section className="card p-5" aria-labelledby="backup-title">
       <h2 id="backup-title" className="flex items-center gap-2 text-sm font-semibold"><FileKey2 className="h-4 w-4 text-gold-text" aria-hidden="true" />Encrypted backup</h2>
       <p className="muted mt-1 text-xs leading-relaxed">
-        Exports every store this gateway keeps: connections and their credentials (API keys, OAuth sign-ins and
-        keyless providers such as Ollama), provider strategies, model aliases, the API-key store, usage history,
-        virtual models, skills, workspaces, tunnels, proxy pools, provider nodes, the MITM policy, and the
-        signed-in browser sessions of ChatGPT Web and Gemini Web (their session files only — never Chromium's
-        caches). The file is
+        Exports the stores that support export and import: connections and their credentials (API keys, OAuth
+        sign-ins and keyless providers such as Ollama), provider strategies, model aliases, the API-key store,
+        usage history, virtual models, skills, workspaces, tunnels, proxy pools, provider nodes, the MITM
+        policy, the audit trail, and the signed-in browser sessions of ChatGPT Web and Gemini Web (their session
+        files only — never Chromium's caches). The file is
         AES-256-GCM with a scrypt-derived key; the passphrase is not stored anywhere. API keys are exported as
         their stored hashes, so they keep working after import but cannot be shown again.
       </p>
       <p className="muted mt-2 text-xs leading-relaxed">
-        Not in the file, deliberately: the master key and this installation's dashboard token. Credentials travel
+        Not in the file: the master key and this installation's dashboard token. Credentials travel
         decrypted inside the envelope and are re-wrapped under the destination's own master key, so a backup never
-        carries the key that opens the machine it came from. Settings are environment variables rather than stored
-        state, and the token saver's cache lives only in memory, so neither has anything to export.
+        carries the key that opens the machine it came from. The spend ledger, guardrail policy, job and batch
+        history, webhook registrations and <code>settings.json</code> do not have an export shape yet, so a
+        restore leaves those files in place rather than clearing them. The token saver's cache lives only in
+        memory.
       </p>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <label className="block text-xs font-medium">Passphrase

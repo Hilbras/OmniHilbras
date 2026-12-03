@@ -3,7 +3,7 @@ import { readJsonBody, invalidRequest, requestIdOf, sendJson } from '../core/htt
 import { providerHttpFetch } from '../core/provider-http.js';
 import { ProviderError } from '../core/provider-error.js';
 import { attachRequestId } from '../core/request-context.js';
-import { getExplicitProviderId, getExplicitConnectionId, toPublicAttempt } from './inference.js';
+import { enforceBudget, getExplicitProviderId, getExplicitConnectionId, toPublicAttempt } from './inference.js';
 import type { AudioSpeechRequest, AudioTranscriptionRequest } from '../core/types.js';
 
 const notImplemented = (name: string) => new ProviderError('NOT_SUPPORTED', `${name} is not implemented yet.`, { publicMessage: `${name} is not implemented yet.` });
@@ -29,6 +29,10 @@ export async function handleMediaRoute(ctx: RouteContext): Promise<boolean> {
     const audioRequest = explicitConnectionId === undefined ? parsed : { ...parsed, connectionId: explicitConnectionId };
     const explicitProviderId = getExplicitProviderId(request, body);
     const scope = service.startScope(audioRequest.model, explicitProviderId, undefined, requestIdOf(request));
+    if (await enforceBudget(service, response, origin, {
+      requestId: scope.id, model: parsed.model, route: '/v1/audio/speech',
+      inputTokens: Math.max(1, Math.ceil(parsed.input.length / 4)),
+    })) return true;
 
     const startedAt = Date.now();
     try {
@@ -85,6 +89,10 @@ export async function handleMediaRoute(ctx: RouteContext): Promise<boolean> {
     const transcriptionRequest = explicitConnectionId === undefined ? parsed : { ...parsed, connectionId: explicitConnectionId };
     const explicitProviderId = getExplicitProviderId(request, body);
     const scope = service.startScope(transcriptionRequest.model, explicitProviderId, undefined, requestIdOf(request));
+    if (await enforceBudget(service, response, origin, {
+      requestId: scope.id, model: parsed.model, route: '/v1/audio/transcriptions',
+      inputTokens: Math.max(1, Math.ceil(parsed.audio.length / 4)),
+    })) return true;
 
     const startedAt = Date.now();
     try {
@@ -127,6 +135,11 @@ export async function handleMediaRoute(ctx: RouteContext): Promise<boolean> {
     const record = body as Record<string, unknown>;
     const query = record.query;
     if (typeof query !== 'string' || !query.trim()) throw invalidRequest('query must be a non-empty string.');
+    const scope = service.startScope('web-search', undefined, undefined, requestIdOf(request));
+    if (await enforceBudget(service, response, origin, {
+      requestId: scope.id, model: 'web-search', route: '/v1/search',
+      inputTokens: Math.max(1, Math.ceil(query.trim().length / 4)),
+    })) return true;
 
     const ddgUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(query.trim())}&format=json&no_html=1&skip_disambig=1`;
     let ddgJson: Record<string, unknown> = {};

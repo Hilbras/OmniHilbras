@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
 const OUT = join(ROOT, 'docs', 'architecture', 'provider-defects.md');
-const CARDS = join(ROOT, 'src', 'data', 'providers.ts');
+const CARDS = join(ROOT, 'Kernel', 'SDK', '_shared', 'src', 'provider-manifests.ts');
 
 const rootArg = process.argv.indexOf('--root');
 const NINE_ROOT = rootArg >= 0
@@ -107,8 +107,11 @@ const escapeCell = (value) => String(value).replace(/\|/g, '\\|').replace(/\n/g,
 function cardIds() {
   const source = readFileSync(CARDS, 'utf8');
   const rows = [];
+  // The manifest is one JSON object per line and is the one description the dashboard cards are built from.
+  // The earlier parser read literal `id: '...'` entries from `src/data/providers.ts`, but that file became a
+  // projection of this manifest — so it found zero cards and regenerating produced an empty register.
   source.split('\n').forEach((line, index) => {
-    const match = /^\s*id:\s*'([^']+)'/.exec(line);
+    const match = /^\s*\{"id":"([^"]+)"/.exec(line);
     if (match) rows.push({ id: match[1], line: index + 1 });
   });
   return rows;
@@ -141,7 +144,7 @@ out();
 out('**Generated file — do not edit by hand.** Regenerate with `node scripts/build-provider-defects.mjs`;');
 out('`node scripts/build-provider-defects.mjs --check` fails when the committed file is stale.');
 out(`Source for the external half: \`open-sse/providers/registry/*.js\` in \`${NINE_ROOT}\`.`);
-out(`Source for the OmniHilbras half: \`src/data/providers.ts\` (${cards.length} cards).`);
+out(`Source for the OmniHilbras half: \`Kernel/SDK/_shared/src/provider-manifests.ts\` (${cards.length} cards).`);
 out();
 out('| | Count |');
 out('| --- | --- |');
@@ -160,7 +163,7 @@ for (const id of ids) {
   const defect = DEFECTS[id];
   const ohLine = oh.get(id)?.line;
   const nineFile = nine.get(id)?.file;
-  out(`| \`${escapeCell(id)}\` | ${ohLine ? `src/data/providers.ts:${ohLine}` : '—'} | ${nineFile ? `9router/open-sse/providers/registry/${nineFile}` : '—'} | ${escapeCell(defect?.failure ?? 'No defect recorded.')} | ${escapeCell(defect?.source ?? '—')} | ${escapeCell(defect?.status ?? 'no recorded defect')} | ${escapeCell(defect?.test ?? '—')} |`);
+  out(`| \`${escapeCell(id)}\` | ${ohLine ? `Kernel/SDK/_shared/src/provider-manifests.ts:${ohLine}` : '—'} | ${nineFile ? `9router/open-sse/providers/registry/${nineFile}` : '—'} | ${escapeCell(defect?.failure ?? 'No defect recorded.')} | ${escapeCell(defect?.source ?? '—')} | ${escapeCell(defect?.status ?? 'no recorded defect')} | ${escapeCell(defect?.test ?? '—')} |`);
 }
 out();
 

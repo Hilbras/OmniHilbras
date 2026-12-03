@@ -1,6 +1,6 @@
 # Spec: OmniHilbras Gateway and Provider SDK
 
-**Status:** Current — release 4.13.0
+**Status:** Current — release 4.14.0
 
 This document is the contract behind the gateway and its provider packages. It is intentionally more
 specific than the [README](../README.md): a route, an error code or a provider boundary written here is
@@ -343,8 +343,8 @@ The first local gateway exposes:
 - `GET /v1/usage` — recorded per-request usage: totals, the newest records first, a `cost` object, and a
   `breakdown`. Rendered by `UsagePage.tsx` at `/dashboard/usage`. Optional query
   parameters `period` (`today`/`24h`/`7d`/`30d`/`60d`/`all`, default `7d`), `provider`, `model`, `connection`,
-  `apiKeyId`, `since`, `until`, `outcome` (`success`/`failure`/`cancelled`), `offset`
-  and `limit` (0–10000); an unknown `period` or `outcome`, or a malformed `limit`, is a 400 rather than a filter
+  `apiKeyId`, `since`, `until`, `outcome` (`success`/`failure`/`cancelled`), `offset`, `view`
+  (`rows` returns only the page records, with no totals, cost or breakdown) and `limit` (0–10000); an unknown `period` or `outcome`, or a malformed `limit`, is a 400 rather than a filter
   that silently matches nothing. `period` resolves server-side to one window (local midnight for `today`) that
   applies to the totals, the breakdown and the listed rows alike, so a chart cannot disagree with the card above
   it; an explicit `since`/`until` still wins, and drives the timeline as well as the totals. `breakdown` is built over **every** matched record, not the listed page
@@ -606,7 +606,7 @@ The dashboard reads these four stores read-only on `/dashboard/mitm`, `/dashboar
   `config.dataDir` (`~/.config/omnihilbras`) into every runtime call while the gateway's own boot, supervisor
   and shutdown used `~/.omnihilbras`, so one gateway ran two instances and recorded two pid files: shutdown
   read one and stopped nothing, because the instance actually running was recorded in the other.
-- `POST /v1/audio/speech` — TTS (implemented). `POST /v1/audio/transcriptions` — STT (implemented). `POST /v1/search` — search (DuckDuckGo instant answer).
+- `POST /v1/audio/speech` — TTS route. `POST /v1/audio/transcriptions` — STT route. **No bundled adapter declares `capabilities.audio`**, so both answer `501 NOT_SUPPORTED` by name before a provider is asked; the route shape exists, the provider capability does not. `POST /v1/search` — search (DuckDuckGo instant answer).
 - `POST /v1/mcp` — Model Context Protocol JSON-RPC 2.0 endpoint over **Streamable HTTP**. Methods: `initialize`, `tools/list`, `tools/call`; notifications (a request with no `id`) are acknowledged with `202` and no body. Tools: `list_connections`, `list_models`, `gateway_status`. `2025-11-25` is negotiated by default, `2024-11-05` is accepted and returned when a client asks for it, and a version this build does not know falls back to `2025-11-25`; an invalid `MCP-Protocol-Version` header is refused with 400. Clients must send `Accept: application/json, text/event-stream` (otherwise 406), and a browser `Origin` outside the gateway's allowlist is refused with 403. `GET` is answered with an explicit 405 (`Allow: POST, OPTIONS`) because this gateway has no server-initiated messages to stream; the keep-alive tools remain three introspection calls. Authenticated like the LLM surface (gateway API key or trusted dashboard origin). Management route.
 - `GET /v1/mcp/plugins` — operator-registered stdio plugin ids from `<gateway state>/mcp-plugins.json` (each entry: `id`, absolute `command`, optional `args`); a request can never name a command. `GET /v1/mcp/plugins/stream/:id` — SSE stream of newline-delimited JSON-RPC frames from that plugin's child, bounded to 50,000 characters per tool-result text block; the child is killed when the last subscriber leaves or the client aborts. `POST /v1/mcp/plugins/message/:id` — send one newline-delimited JSON-RPC frame to that child (202 on accept); a tool named `shell` is refused by name and filtered out of `tools/list` answers. Children spawn with `shell: false` and an argv array, are supervised per id, and require the same gateway key and browser `Origin` gates as `/v1/mcp`. No plugin id is spawned unless the operator registered it.
 - `GET /v1/mcp/servers` — the operator's outbound MCP registry, **without credential values**. Each record carries `id`, `name?`, `transport` (`stdio` or `http`), `enabled`, `args`, `toolPolicy` (`allow`/`deny` server-tool names), `timeoutMs`, `headerNames` and `envNames` (names only), plus the last observed `connected`, `toolCount`, `tools?` (the server's own names), `lastError?`, `lastCheckedAt?` and `latencyMs?`. `PUT /v1/mcp/servers/:id` — create or replace one record; the body names the policy `tools` and the response reports it as `toolPolicy`. A `stdio` record needs an absolute `command`; an `http` record needs an `http(s)` `url`. `headers` absent keeps the stored values and an empty object clears them, so an edit form never has to receive a secret back. `GET /v1/mcp/servers/:id` returns one record in the same projection; `DELETE /v1/mcp/servers/:id` removes it and stops its child. `POST /v1/mcp/servers/:id/test` performs a real `initialize` + `tools/list` and answers `{ ok, latencyMs, tools, error? }` — a refused connection is `ok: false` with the server's own error, not an HTTP failure. In every case a server can only be spawned by an id the operator registered; a request never names a command, an argument or a URL. Management route.

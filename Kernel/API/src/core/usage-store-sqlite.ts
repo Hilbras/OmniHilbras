@@ -4,7 +4,6 @@ import { defaultConnectionDirectory } from './connections.js';
 import { readOptionalText } from './secure-store.js';
 import {
   LocalUsageStore,
-  selectUsageRecords,
   matchUsageRecords,
   summarizeUsage,
   summarizeByKey,
@@ -105,39 +104,52 @@ export class SqliteUsageStore implements UsageStore {
     this.db.exec('PRAGMA journal_mode = WAL');
     this.db.exec('PRAGMA synchronous = NORMAL');
     this.db.exec('PRAGMA busy_timeout = 5000');
-    this.db.exec('CREATE TABLE IF NOT EXISTS records (seq INTEGER PRIMARY KEY, id TEXT NOT NULL, at TEXT NOT NULL, at_ms INTEGER NOT NULL, json TEXT NOT NULL)');
+    this.db.exec('CREATE TABLE IF NOT EXISTS records (seq INTEGER PRIMARY KEY, id TEXT NOT NULL, at TEXT NOT NULL, at_ms INTEGER NOT NULL, json TEXT NOT NULL, provider_id TEXT, model TEXT, connection_id TEXT, outcome TEXT, api_key_id TEXT, workspace_id TEXT, actor TEXT, enriched INTEGER NOT NULL DEFAULT 1)');
     /**
      * The first SQLite backend shipped a table of `(seq, id, json)` only. A database created by that build must
-     * keep working: adding the two window columns in place is what makes an upgrade a migration rather than a
-     * store that fails on its first insert. The defaults are recognisable, so the backfill below can tell an old
-     * row from a record whose timestamp genuinely did not parse.
+     * keep working: every column a page filter needs is added in place, and `enriched` marks rows whose filter
+     * columns have not been filled from their JSON payload yet. The defaults are recognisable, so the backfill
+     * can tell an old row from a record whose value is genuinely absent.
      */
     const columns = new Set(this.db.prepare('PRAGMA table_info(records)').all().map((row) => String(row.name)));
     if (!columns.has('at')) this.db.exec("ALTER TABLE records ADD COLUMN at TEXT NOT NULL DEFAULT ''");
     if (!columns.has('at_ms')) this.db.exec('ALTER TABLE records ADD COLUMN at_ms INTEGER NOT NULL DEFAULT 0');
+    for (const column of ['provider_id', 'model', 'connection_id', 'outcome', 'api_key_id', 'workspace_id', 'actor']) {
+      if (!columns.has(column)) this.db.exec(`ALTER TABLE records ADD COLUMN ${column} TEXT`);
+    }
+    if (!columns.has('enriched')) this.db.exec('ALTER TABLE records ADD COLUMN enriched INTEGER NOT NULL DEFAULT 0');
     this.db.exec('CREATE INDEX IF NOT EXISTS records_at_ms ON records(at_ms)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS records_provider ON records(provider_id)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS records_outcome ON records(outcome)');
   }
 
   private async ensureLoaded(): Promise<void> {
     if (this.loaded) return;
-    // Rows written by the pre-4.13 schema have the empty default. Backfill from the JSON payload, which always
-    // carried `at`; a genuinely unparseable timestamp lands at 0 and stays visible regardless of the window.
-    const stale = this.db.prepare("SELECT COUNT(*) AS count FROM records WHERE at = ''").all()[0];
+    // Rows written before the filter columns existed are backfilled from the JSON payload once. A single pass
+    // keeps `at`, `at_ms` and all filter columns consistent with one record; an unreadable payload is marked
+    // enriched so it is not reparsed on every boot and is skipped by the reader.
+    const stale = this.db.prepare('SELECT COUNT(*) AS count FROM records WHERE enriched = 0').all()[0];
     if (Number(stale?.count ?? 0) > 0) {
-      const rows = this.db.prepare("SELECT seq, json FROM records WHERE at = ''").all();
-      const update = this.db.prepare('UPDATE records SET at = ?, at_ms = ? WHERE seq = ?');
+      const rows = this.db.prepare('SELECT seq, json FROM records WHERE enriched = 0').all();
+      const update = this.db.prepare('UPDATE records SET at = ?, at_ms = ?, provider_id = ?, model = ?, connection_id = ?, outcome = ?, api_key_id = ?, workspace_id = ?, actor = ?, enriched = 1 WHERE seq = ?');
       this.db.exec('BEGIN');
       try {
         for (const row of rows) {
-          let at = '';
+          let record: UsageRecord | undefined;
           try {
             const parsed = JSON.parse(String(row.json)) as unknown;
-            if (parsed && typeof parsed === 'object' && typeof (parsed as { at?: unknown }).at === 'string') at = (parsed as { at: string }).at;
+            if (isUsageRecord(parsed)) record = normalizeRecord(parsed);
           } catch {
-            // The payload is unreadable; the row will be skipped by the reader rather than dropped here.
+            // The payload is unreadable; mark it enriched and let the reader skip it.
           }
+          const at = record?.at ?? '';
           const ms = Date.parse(at);
-          update.run(at, Number.isNaN(ms) ? 0 : ms, Number(row.seq));
+          update.run(
+            at, Number.isNaN(ms) ? 0 : ms,
+            record?.providerId ?? null, record?.model ?? null, record?.connectionId ?? null,
+            record?.outcome ?? null, record?.apiKeyId ?? null, record?.workspaceId ?? null, record?.actor ?? null,
+            Number(row.seq),
+          );
         }
         this.db.exec('COMMIT');
       } catch (error) {
@@ -174,8 +186,26 @@ export class SqliteUsageStore implements UsageStore {
   private insert(record: UsageRecord): void {
     const seq = this.nextSeq++;
     const atMs = Date.parse(record.at);
-    this.db.prepare('INSERT INTO records (seq, id, at, at_ms, json) VALUES (?, ?, ?, ?, ?)')
-      .run(seq, record.id, record.at, Number.isNaN(atMs) ? 0 : atMs, JSON.stringify(record));
+    this.db.prepare('INSERT INTO records (seq, id, at, at_ms, json, provider_id, model, connection_id, outcome, api_key_id, workspace_id, actor, enriched) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)')
+      .run(
+        seq, record.id, record.at, Number.isNaN(atMs) ? 0 : atMs, JSON.stringify(record),
+        record.providerId ?? null, record.model, record.connectionId ?? null, record.outcome,
+        record.apiKeyId ?? null, record.workspaceId ?? null, record.actor ?? null,
+      );
+  }
+
+  /** Parses only the rows the query already selected; one unreadable payload does not hide the rest. */
+  private parseStored(stored: Record<string, unknown>[]): UsageRecord[] {
+    const records: UsageRecord[] = [];
+    for (const row of stored) {
+      try {
+        const parsed = JSON.parse(String(row.json)) as unknown;
+        if (isUsageRecord(parsed)) records.push(normalizeRecord(parsed));
+      } catch {
+        // A single unreadable row is skipped rather than allowed to hide the rest.
+      }
+    }
+    return records;
   }
 
   private withMutation<T>(operation: () => Promise<T>): Promise<T> {
@@ -194,17 +224,33 @@ export class SqliteUsageStore implements UsageStore {
     const until = query.until ? Date.parse(query.until) : undefined;
     if (until !== undefined && !Number.isNaN(until)) { clauses.push('(at_ms = 0 OR at_ms <= ?)'); params.push(until); }
     const sql = `SELECT json FROM records${clauses.length ? ` WHERE ${clauses.join(' AND ')}` : ''} ORDER BY seq DESC`;
-    const stored = this.db.prepare(sql).all(...params);
-    const records: UsageRecord[] = [];
-    for (const row of stored) {
-      try {
-        const parsed = JSON.parse(String(row.json)) as unknown;
-        if (isUsageRecord(parsed)) records.push(normalizeRecord(parsed));
-      } catch {
-        // A single unreadable row is skipped rather than allowed to hide the rest.
-      }
-    }
-    return records;
+    return this.parseStored(this.db.prepare(sql).all(...params));
+  }
+
+  /**
+   * A page query, with every filter in SQL.
+   *
+   * `limit` is pushed into the statement, so a ten-row page does not parse 50,000 JSON payloads first. The
+   * predicate set matches `matchUsageRecords` exactly: unparseable timestamps stay visible regardless of the
+   * window, an absent actor reads as `anonymous`, and every other filter is an exact column match.
+   */
+  private listRows(query: UsageQuery = {}): UsageRecord[] {
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+    const since = query.since ? Date.parse(query.since) : undefined;
+    if (since !== undefined && !Number.isNaN(since)) { clauses.push('(at_ms = 0 OR at_ms >= ?)'); params.push(since); }
+    const until = query.until ? Date.parse(query.until) : undefined;
+    if (until !== undefined && !Number.isNaN(until)) { clauses.push('(at_ms = 0 OR at_ms <= ?)'); params.push(until); }
+    if (query.providerId !== undefined) { clauses.push('provider_id = ?'); params.push(query.providerId); }
+    if (query.model !== undefined) { clauses.push('model = ?'); params.push(query.model); }
+    if (query.connectionId !== undefined) { clauses.push('connection_id = ?'); params.push(query.connectionId); }
+    if (query.outcome !== undefined) { clauses.push('outcome = ?'); params.push(query.outcome); }
+    if (query.apiKeyId !== undefined) { clauses.push('api_key_id = ?'); params.push(query.apiKeyId); }
+    if (query.workspaceId !== undefined) { clauses.push('workspace_id = ?'); params.push(query.workspaceId); }
+    if (query.actor !== undefined) { clauses.push("COALESCE(actor, 'anonymous') = ?"); params.push(query.actor); }
+    const limit = Math.max(0, Math.min(query.limit ?? 10_000, 10_000));
+    const sql = `SELECT json FROM records${clauses.length ? ` WHERE ${clauses.join(' AND ')}` : ''} ORDER BY seq DESC LIMIT ?`;
+    return this.parseStored(this.db.prepare(sql).all(...params, limit));
   }
 
   async record(entry: Omit<UsageRecord, 'id'>): Promise<UsageRecord> {
@@ -223,7 +269,7 @@ export class SqliteUsageStore implements UsageStore {
   async list(query: UsageQuery = {}): Promise<UsageRecord[]> {
     await this.mutationQueue;
     await this.ensureLoaded();
-    return selectUsageRecords(this.rows(query), query);
+    return this.listRows(query);
   }
 
   async summary(query: UsageQuery = {}): Promise<UsageSummary> {

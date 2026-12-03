@@ -20,6 +20,22 @@ surfaces, (2) performance hotspots, (3) defects the repository itself admits are
 | Usage page live refresh, one request on the default view | Only refreshed on open/Refresh; two full aggregations each time | Silent 10 s poll while visible; one aggregation on page 0 / no outcome filter |
 | MCP timeout test measured the handshake with a 250 ms budget | Flaked under load while `initialize` started a child | Measured against an HTTP peer that hangs `tools/call`; deterministic |
 
+### Phase 1 shipped in 4.14.0
+
+- **U-03/U-02:** SQLite page queries push every filter and `LIMIT` into SQL (the page no longer parses the whole
+  window); `view=rows` answers the table without pricing or a breakdown; the default page view makes one request.
+- **C-01/C-02:** connection lookups by id use `getRecord` instead of cloning the whole vault; `planRoute` keeps the
+  one list it needs; the counter flush window moved from 250 ms to 5 s (2.93 MB rewrite measured at 20×500).
+- **D-05:** `reserveBudget` now runs on audio, video create, system-one, fetch and search; the video surface
+  honours a key's `allowedRoutes`.
+- **H-01:** guardrail prompt serialisation is skipped when no guardrail store is configured.
+- **X-01…X-04:** skills, tunnels, MITM and proxy pools say "stored only" and what that means.
+- **X-10:** the audit trail travels in the encrypted backup; About/README enumerate the sections that do not.
+- **X-11:** audio is documented as a route with no bundled capability and a behaviour test pins the 501.
+- **X-06/S1:** the defect-register generator reads the manifest (the old parser found zero cards); the register is
+  regenerated and an offline test requires every card to have a row.
+- **F12 (first batch):** audio and video-gate behaviour tests.
+
 ---
 
 ## Priority model
@@ -82,6 +98,17 @@ the capability is promoted out of this plan as a feature. Wiring them is not a r
 | X-07 | P2 | **Android companion** | Debug Capacitor shell | No release signing, no physical-device verification, no QR pairing | State it as a developer preview; do not call it a supported distribution surface |
 | X-08 | P2 | **Desktop update authenticity** | App updates from a feed with user consent | `trustedUpdate()` returns `signed: false`; verification is unimplemented | Keep the consent gate explicit and say "unsigned" in the UI; signing is a feature |
 | X-09 | P2 | **Prompts** | Versioned content with a render route | No automatic application to a request; it is a content library with an explicit render endpoint | Page already reads as a registry; verify no text implies automatic use |
+| X-10 | P1 | **Backup “every store” claim** | About page and README say the encrypted backup exports every store | `backupSections()` omits `audit` (which already implements export/import), `webhooks`, `guardrails`, spend ledger, jobs, batches and `settings.json`; restore silently leaves them behind. `backup-sections.test.js` checks a hard-coded 11-item list, so it cannot catch an omission. Evidence: `service.ts:3599-3622`; `AboutPage.tsx:110,119-122`; `README.md:552-553`; `audit.ts:27-28,86-96` | Carry the omitted stores, or state exactly which sections travel and which do not; make the test enumerate the gateway's stores rather than a list |
+| X-11 | P1 | **Audio API advertised, unreachable** | SPEC says `POST /v1/audio/speech` and `/v1/audio/transcriptions` are “implemented”; README lists speech/transcription | No bundled adapter declares `capabilities.audio` (`grep "audio: true"` returns nothing), so every request ends `501 NOT_SUPPORTED` before a provider; the route has only a membership test. Evidence: `SPEC-SDK.md:609`; `README.md:85,457`; `service.ts:4644-4658`; `openai/adapter/index.ts:32` | Either declare and implement audio on the OpenAI adapter (promote as feature), or mark the routes “route exists; no bundled provider serves it” in SPEC/README and add a behaviour test for the 501 |
+| X-12 | P2 | **`DELETE /v1/cache` leaves the semantic cache** | Migration note says the endpoint empties the opt-in semantic cache | `clearResponseCache()` clears only `ResponseCache`; `SemanticCache` has no `clear`, and the route still answers `{cleared:true}`. Evidence: `MIGRATION-4.3.md:36`; `routes/cache.ts:6`; `service.ts:5801-5804`; `semantic-cache.ts` | Add `SemanticCache.clear()`, call it from `clearResponseCache`, and answer with both counts |
+| X-13 | P2 | **`omnihilbras setup --yes` is a no-op for fixes without a TTY** | CLI docs say `--yes` performs the fixes | The non-TTY branch installs only the shortcut and prints every detected gap; only the interactive branch runs `gap.fix`. Evidence: `docs/CLI.md:77`; `cli/commands/setup.mjs:118-146,172-187` | Run `gap.fix` in the non-TTY branch when `--yes` is set; test with a fake non-TTY |
+| X-14 | P2 | **`omnihilbras providers --all` is accepted and ignored** | Usage text documents the flag | `run()` destructures `{client,out,args}` and never reads `flags.all`; output is identical with and without it. Evidence: `cli/commands/providers.mjs:13-15`; `docs/CLI.md:85` | Read the flag and change the query/output, or remove it from the usage text and the declared flags |
+| X-15 | P2 | **`GET /v1/settings` reports `localOnly: true` in a container** | The route says loopback is enforced twice | `OMNIHILBRAS_CONTAINER=1` allows `OMNIHILBRAS_HOST=0.0.0.0`, and the shipped Dockerfile sets both; the response still says local-only. Evidence: `routes/settings.ts:105-106`; `config.ts:226-229`; `Dockerfile:27-28` | Report the actual bind host/interface policy, and state container mode explicitly |
+| X-16 | P2 | **`GET /v1/pxpipe` is a constant** | Documented as a pipe health check | Always returns `{pxpipe:'ok'}` with a timestamp; never reads `config.pxpipe`, calls the configured URL, or reports “not configured”. Evidence: `routes/pxpipe.ts:8-10`; `SPEC-SDK.md:548`; `config.ts:237,277-283` | Return `not_configured` when unset, and a real probe (bounded, fail-open) when configured — or rename the route to a status read |
+| X-17 | P2 | **Dashboard surfaces render unmeasured values as zero** | The repo's own rule is “missing is missing” | ApiKeys spend falls back to `'0.00'` on a failed read; TokenSaver cards use `?? 0` for totals/cache, so a partial response shows `0 tokens`, `0 / 0` requests and `0 / 0` cache. Evidence: `ApiKeysPage.tsx:180,465`; `TokenSaverPage.tsx:62-64,86-89` | Render `—` when the read failed/partial; add a test that asserts no fallback to `0` on error |
+| X-18 | P2 | **i18n catalogue and RTL are dead code** | The subsystem claims two languages ship and RTL is proven | `I18nProvider` wraps only the marketing `App`; no component calls `useI18n()`/`translate()`, and `dashboard.tsx` mounts without the provider; `tests/i18n.test.js` only checks catalogue text. Evidence: `src/i18n/index.tsx:4-8,65-81`; `src/main.tsx:5,20-27`; `src/dashboard.tsx` | Wire the provider and at least the dashboard shell, or delete the subsystem and the tests that imply it is shipped |
+| X-19 | P2 | **OpenCode Go errors name OpenCode Zen** | A provider subscriber needs the right name | The adapter identifies as “OpenCode Go” but its model-list, auth, rejection, streaming and free-tier errors all say “OpenCode Zen”. Evidence: `Kernel/SDK/opencode-go/adapter/index.ts:406,477,505-507,590-592,608-610,640,820` | Replace the copied labels; add a test asserting the error names the adapter's own provider |
+| X-20 | P2 | **Dead stub code remains** | Code that no route reaches hides missing capabilities | Unused `notImplemented()` (`routes/media.ts:9`), an unreachable `pending` “Soon” branch (`DashboardShell.tsx:55,116-128`; no `pending: true`), `UsageStore.clear()/size()` implemented and tested but never routed, `CredentialProvisioner.describe()/revoke()` only `refresh()` called. Evidence above | Delete what is unreachable; if a clear/revoke capability is intended, add the route/test (not in this plan) |
 
 ---
 
@@ -132,6 +159,7 @@ the capability is promoted out of this plan as a feature. Wiring them is not a r
 | D-25 | P2 | Adapter harness | Three doubles (transport/fetch/driver) can drift | One seam or a documented split with a contract test |
 | D-26 | P2 | Wire fixtures | 6 captures across provider packages; auth/error/rate-limit/timeout missing for nearly all | Capture when credentials exist; keep explicit "no capture" reasons |
 | S3 | P2 | SQLite tests skip without `node:sqlite` | On Electron/Node 20 the backend is untested | Keep the skip explicit; run the backend in CI on a Node with `node:sqlite` (CI uses 24) |
+| F12 | P1 | **28 advertised concrete routes have no behaviour test** | An advertised route can return `NOT_SUPPORTED` for every provider and the suite stays green — X-11 is exactly that | Route scan: `/v1/pxpipe`, `/v1/prompts`, `/v1/workspaces`, `/v1/provider-nodes`, `/v1/webhooks`, `/v1/webhooks/test` and others appear only in a membership list or store-level test. `route-policy.test.js:8-9` is not a behaviour test | One dispatch test per advertised route: a real request, a real response shape, and the documented failure mode. Start with the routes above and the paid media routes |
 
 ---
 
@@ -144,12 +172,15 @@ single request, MCP timeout determinism.
 1. U-03 SQL page limit + aggregate path, U-02 summary cache.
 2. C-01 one connection load per request, C-02 counters out of `connections.json`.
 3. D-03 proxy token trust, D-05 budget/allowlist gaps, D-01 owner-key surface, D-02 workspace dispatch.
-4. X-01…X-05 honest labels (skills, tunnels, MITM, proxy pools, Qwen Web).
-5. S1/S-06 defect register regenerated and guarded offline.
+4. X-01…X-05 honest labels (skills, tunnels, MITM, proxy pools, Qwen Web); X-10 backup scope stated and
+   carried where it already has export/import; X-11 audio routes stop claiming a working surface.
+5. S1/X-06 defect register regenerated and guarded offline; first batch of F12 route behaviour tests.
 
 **Phase 2 — request path and dashboard.**
 H-01 lazy guardrails/stringify, H-02 models cache, H-03 health staggering, D-01/D-02 liveness and fingerprint,
-P-03/P-04 allocation cuts, D-04 chart/zod weight.
+P-03/P-04 allocation cuts, D-04 chart/zod weight, X-12 cache clear, X-13/X-14 CLI flags, X-15 container fact,
+X-16 pxpipe health, X-17 zero-vs-absent in ApiKeys/TokenSaver, X-18 i18n decision, X-19 provider labels,
+X-20 dead-code cleanup, remaining F12 routes.
 
 **Phase 3 — durability and security depth.**
 D-04 store locks, D-06 internal usage, D-07 OpenCode default, D-15/D-16 destination binding, D-17 encrypted
