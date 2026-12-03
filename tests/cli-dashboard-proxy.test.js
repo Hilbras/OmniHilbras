@@ -80,7 +80,7 @@ async function startPair(t) {
   const staticPort = await listenOnEphemeral(staticServer);
   t.after(() => new Promise((resolve) => staticServer.close(resolve)));
 
-  return { env, gatewayPort, staticPort, dashboardRoot, gatewayServer: gateway, staticServer };
+  return { env, gatewayPort, staticPort, dashboardRoot, dashboardToken, gatewayServer: gateway, staticServer };
 }
 
 /**
@@ -143,6 +143,23 @@ test('a fresh install opens its own dashboard with key enforcement on', async (t
     headers: { host: DASHBOARD_HOST_HEADER, 'sec-fetch-site': 'same-origin', accept: 'application/json' },
   });
   assert.equal(viaProxy.status, 200, `a same-origin management call through the shipped proxy must succeed with enforcement on, got ${viaProxy.status}`);
+});
+
+test('a dashboard call in the token-publish window waits instead of returning 401', async (t) => {
+  // The gateway writes its token only after a successful bind, deliberately, so a process that lost the port
+  // race cannot clobber the winner's token. That leaves a few milliseconds where the gateway answers but the
+  // file is absent; a dashboard loaded exactly then got a 401 that "reload" fixed. The proxy now waits out
+  // that window. This reproduces it: remove the token, answer the request before it is re-published.
+  const { env, gatewayPort, staticPort, dashboardToken } = await startPair(t);
+  const tokenPath = path.join(env.XDG_CONFIG_HOME, 'omnihilbras', `dashboard-token-${gatewayPort}`);
+  fs.rmSync(tokenPath, { force: true });
+  const republish = new Promise((resolve) => setTimeout(() => {
+    fs.writeFileSync(tokenPath, dashboardToken, { mode: 0o600 });
+    resolve();
+  }, 75));
+  const proxied = await raw(staticPort, { path: '/v1/connections', headers: { host: DASHBOARD_HOST_HEADER, 'sec-fetch-site': 'same-origin' } });
+  await republish;
+  assert.equal(proxied.status, 200, 'a call made while the token was being published was refused');
 });
 
 test('the proxied token is the dashboard token the gateway itself published', async (t) => {

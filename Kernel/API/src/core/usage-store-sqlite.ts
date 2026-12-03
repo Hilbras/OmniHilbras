@@ -4,6 +4,7 @@ import { defaultConnectionDirectory } from './connections.js';
 import { readOptionalText } from './secure-store.js';
 import {
   LocalUsageStore,
+  defaultMaxUsageRecords,
   matchUsageRecords,
   summarizeUsage,
   summarizeByKey,
@@ -74,6 +75,15 @@ const maxUsageFileBytes = 4 * 1024 * 1024;
  * the operator can read is better than a calendar rule that silently keeps more or less than it says.
  */
 export const defaultSqliteMaxUsageRecords = 50_000;
+
+/**
+ * The most a whole-file JSON store will hold, regardless of the SQLite setting.
+ *
+ * Measured record size is ~785 bytes, so 5,000 is a ~4 MiB file — the same ceiling the JSON reader
+ * accepts. Above that a flush is writing tens of megabytes to keep a history the runtime chose not to
+ * store in SQLite in the first place.
+ */
+export const maxJsonUsageRecords = 5_000;
 
 export type SqliteUsageStoreOptions = {
   path?: string;
@@ -393,5 +403,15 @@ export function createUsageStore(options: { directory?: string; backend?: UsageB
       // node:sqlite absent or unavailable — fall through to the JSON default rather than fail to start.
     }
   }
-  return new LocalUsageStore({ directory, ...(options.maxRecords ? { maxRecords: options.maxRecords } : {}) });
+  /**
+   * The JSON fallback keeps its own, lower bound.
+   *
+   * `maxRecords` is chosen for SQLite, whose per-record insert is measured in microseconds. The JSON
+   * store rewrites the whole file on every flush, so handing it the same 50,000 would serialize tens of
+   * megabytes every 250 ms on the very runtime (`node:sqlite` absent) that cannot afford it. The cap is
+   * independent, and a caller asking for more gets the JSON store's safe ceiling rather than a slower
+   * gateway that looks configured.
+   */
+  const jsonMax = Math.min(options.maxRecords ?? defaultMaxUsageRecords, maxJsonUsageRecords);
+  return new LocalUsageStore({ directory, maxRecords: jsonMax });
 }

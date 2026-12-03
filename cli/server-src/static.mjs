@@ -149,7 +149,7 @@ function readBody(file) {
  * Forwards one management call to the gateway, presenting the dashboard token only when the browser says the
  * request came from this very page. Mirrors the dev proxy in `vite.config.ts` and the reason it exists.
  */
-function proxyToGateway(request, response, { gatewayHost, gatewayPort, env }) {
+async function proxyToGateway(request, response, { gatewayHost, gatewayPort, env }) {
   const headers = {};
   for (const [name, value] of Object.entries(request.headers)) {
     // Drop the framing that belongs to this hop, and any origin/token the caller sent — the gateway's trust
@@ -161,7 +161,18 @@ function proxyToGateway(request, response, { gatewayHost, gatewayPort, env }) {
   }
   headers.host = `${gatewayHost}:${gatewayPort}`;
   if (request.headers['sec-fetch-site'] === 'same-origin') {
-    const token = readDashboardToken(env, gatewayPort);
+    /**
+     * The gateway publishes its token **after** a successful bind, deliberately: a process that lost the
+     * port race must not clobber the winner's token. That leaves a few milliseconds where the gateway
+     * answers but the token file is not written yet, and a dashboard loaded exactly then got a 401 that
+     * "reload" fixes — the CI smoke test hit it once. Wait out that window instead of forwarding without
+     * the token; after ~250 ms, fall through as before so a genuinely missing token is still a 401.
+     */
+    let token = readDashboardToken(env, gatewayPort);
+    for (let attempt = 0; !token && attempt < 10; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      token = readDashboardToken(env, gatewayPort);
+    }
     if (token) {
       headers.origin = `http://${request.headers.host ?? 'localhost'}`;
       headers['x-omnihilbras-dashboard-token'] = token;
@@ -227,7 +238,12 @@ export function createDashboardServer(options = {}) {
         response.end('Method not allowed.');
         return;
       }
-      proxyToGateway(request, response, { gatewayHost, gatewayPort, env });
+      void proxyToGateway(request, response, { gatewayHost, gatewayPort, env }).catch(() => {
+        if (!response.headersSent) {
+          response.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+          response.end('The gateway did not answer.');
+        }
+      });
       return;
     }
 

@@ -33,6 +33,17 @@ import { readHostSystemStats } from '../core/system-stats.js';
  */
 export const gatewayShutdownPath = '/v1/system/shutdown';
 
+/**
+ * The host sample is cached for five seconds.
+ *
+ * `readHostSystemStats` measures CPU twice, 120 ms apart, so every `/v1/system` call used to hold a
+ * handler for at least that long — and the Servers page polls it. A five-second sample is still a
+ * measurement (its own timestamp is `sampledAt`) and makes a reload or two visible pages share one
+ * 120 ms pass instead of each paying for it.
+ */
+let systemSample: { at: number; value: Awaited<ReturnType<typeof readHostSystemStats>> } | undefined;
+const systemSampleTtlMs = 5_000;
+
 export async function handleStatusRoute(ctx: RouteContext): Promise<boolean> {
   const { request, response, url, service, origin, signal } = ctx;
 
@@ -111,7 +122,10 @@ export async function handleStatusRoute(ctx: RouteContext): Promise<boolean> {
     // The machine's own load, not the providers'. The Servers page already answers "is the gateway
     // up"; this answers "what is it running on", which is the other half of a server screen.
     if (request.method === 'GET' && url.pathname === '/v1/system') {
-      sendJson(response, 200, await readHostSystemStats(), origin);
+      if (!systemSample || Date.now() - systemSample.at > systemSampleTtlMs) {
+        systemSample = { at: Date.now(), value: await readHostSystemStats() };
+      }
+      sendJson(response, 200, systemSample.value, origin);
       return true;
     }
 

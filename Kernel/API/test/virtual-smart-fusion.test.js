@@ -200,3 +200,30 @@ test('smart and fusion leave no prompt or response field in UsageRecord', async 
     }
   }
 });
+
+test('fusion: every panel member and the judge leaves a usage record', async () => {
+  // Each member is a paid turn the outer route never sees; only the outer virtual-model record used to be
+  // written. The panel and judge records are what make the fusion model's real spend visible.
+  const { service, usage, request } = await setup({ strategy: 'fusion' });
+  await service.chatWithFailover(request, undefined, signal());
+  let records = [];
+  for (let attempt = 0; attempt < 40 && records.length < 4; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    records = await usage.list();
+  }
+  const models = records.map((entry) => entry.model);
+  for (const expected of ['model-a', 'model-b', 'model-c', 'model-judge']) {
+    assert.ok(models.includes(expected), `no usage record for ${expected}: ${models.join(', ')}`);
+  }
+});
+
+test('smart: the router turn leaves a usage record even though the outer route never sees it', async () => {
+  const { service, usage, request } = await setup({ strategy: 'smart' });
+  await service.chatWithFailover(request, undefined, signal());
+  let records = [];
+  for (let attempt = 0; attempt < 40 && records.length === 0; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    records = await usage.list();
+  }
+  assert.ok(records.some((entry) => entry.model === 'model-router' && entry.outcome === 'success'), `no router usage record: ${JSON.stringify(records)}`);
+});

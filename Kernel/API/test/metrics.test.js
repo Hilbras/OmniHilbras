@@ -3,6 +3,7 @@ import test from 'node:test';
 import { InMemorySecretStore, ProviderRegistry } from '../dist/src/core/index.js';
 import { GatewayService, InMemoryApiKeyStore, InMemoryConnectionStore, InMemoryUsageStore, createGatewayServer } from '../dist/src/index.js';
 import { renderPrometheusMetrics } from '../dist/src/core/metrics.js';
+import { handleMetricsRoute } from '../dist/src/routes/metrics.js';
 
 /**
  * The gateway as Prometheus sees it.
@@ -175,4 +176,39 @@ test('connection-pool reuse is exposed, because the fast state is otherwise invi
   // Omitted rather than zero when the gateway was not given the pool: three zeros would read as
   // "the pool ran and never reused anything", which is a different claim.
   assert.doesNotMatch(renderPrometheusMetrics({ records: [], version: '4.8.0' }), /omnihilbras_provider_http_/);
+});
+
+test('a second scrape within ten seconds shares the first render', async () => {
+  // Rendering walks every retained record. A monitor scrapes on a fixed interval, so a scraper retry or a
+  // second collector should not pay for a second full pass. The cache is per gateway and short-lived.
+  let lists = 0;
+  const service = {
+    usage: { async list() { lists += 1; return []; } },
+    budgetMetrics: () => ({ checks: 0, usdRefusals: 0, tokenRefusals: 0, policyRefusals: 0 }),
+    providerHttpMetrics: () => ({ requests: 0, connections: 0, reused: 0 }),
+  };
+  const written = [];
+  const response = {
+    statusCode: 0,
+    headers: {},
+    setHeader(key, value) { this.headers[key.toLowerCase()] = value; },
+    writeHead(status, headers) { this.statusCode = status; Object.assign(this.headers, headers ?? {}); return this; },
+    end(body) { written.push(String(body)); },
+  };
+  const ctx = {
+    request: { method: 'GET', url: '/metrics', headers: {} },
+    response,
+    url: new URL('/metrics', 'http://localhost'),
+    service,
+    options: {},
+    origin: undefined,
+    signal: new AbortController().signal,
+    trusted: false,
+  };
+  await handleMetricsRoute(ctx);
+  await handleMetricsRoute(ctx);
+  assert.equal(lists, 1, 'the second scrape re-read the whole usage store');
+  assert.equal(written.length, 2);
+  assert.equal(written[0], written[1], 'the cached scrape differs from the one it reuses');
+  assert.match(written[0], /^omnihilbras_up 1$/m);
 });

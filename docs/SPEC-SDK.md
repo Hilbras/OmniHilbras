@@ -1,6 +1,6 @@
 # Spec: OmniHilbras Gateway and Provider SDK
 
-**Status:** Current — release 4.14.2
+**Status:** Current — release 4.14.3
 
 This document is the contract behind the gateway and its provider packages. It is intentionally more
 specific than the [README](../README.md): a route, an error code or a provider boundary written here is
@@ -178,7 +178,10 @@ The first local gateway exposes:
   aggregated across instances, so the sum and count are given instead), and `omnihilbras_tokens_total{provider,kind}`
   only for providers that actually reported tokens. A record no provider served is counted under
   `provider="unattributed"` rather than dropped, and a gateway with no usage store answers with only `up` and
-  `build_info` instead of inventing zeros. Budget enforcement adds `omnihilbras_budget_checks_total` and
+  `build_info` instead of inventing zeros. The exposition is rendered at most once per 10 s per gateway
+  process, so a retry or a second collector shares one pass over the retained records; the response still
+  says `cache-control: no-store` and the snapshot is at most 10 s old. Budget enforcement adds
+  `omnihilbras_budget_checks_total` and
   `omnihilbras_budget_refusals_total{kind="usd"|"tokens"|"policy"}`; a gateway with no budget store omits them. The
   provider connection pool adds `omnihilbras_provider_http_requests_total`, `_connections_total` and `_reused_total`
   (process-lifetime; a request that reused a socket paid no TCP/TLS handshake). **A management path**, like `/v1/usage`: it names every provider the gateway
@@ -290,7 +293,7 @@ The first local gateway exposes:
 - `PUT /v1/connections/:id` — save or update a connection. Credentials are stated as **`apiKey`**, or as **`credential: "none"`** for a provider that needs no key at all: the two are mutually exclusive and the gateway refuses a body that carries both, an unknown `credential` value, or neither — a missing key is still an error, so "no credential" cannot be reached by forgetting. Before 1.86.0 the route called the API-key parser unconditionally, which made every keyless provider unsavable; Ollama is the card that exercises this. A discovered **model metadata map** (display name, context window, modalities, and per-1M prices) is preserved across a save that does not supply one, and replaced by one that does; it was silently dropped on every save before 1.62.0. An **`id`** names the account to write, which is how **Edit** updates one row instead of adding a second; omitting it reuses the provider's existing connection. The response carries **`duplicate`** when the credential is already saved — `identical` for an API key that is already stored (the existing account comes back and nothing is written) and `updated` for the same sign-in again (it renews the account that holds it) — so a client can say which account this is rather than appearing to add a twin. The check compares a vault-local **fingerprint** of the credential within the provider that owns it, so two accounts of one vendor stay distinct. A record that stores its own credential is compared under its own provider id; a migration-era alias that carries `credentialConnectionId` is compared under the owner whose vault entry it reads.
   An optional **`quotaTier`** (`paid` / `cheap` / `free`, Phase 6) marks the account's allowance tier. Routing prefers paid, then cheap, then free, before the existing priority, so a free account is the automatic fallback when a paid sibling can no longer serve; an unknown value is a 400, and a record with no tier keeps its old placement. Combos need no separate surface: a **virtual model** (`/v1/virtual-models`) already resolves one id to an ordered, strategy-driven list of connections — that is the combo.
   - **What the vault itself refuses, and how it says so.** Two bounds, both stated rather than inferred: a vault holds **250** connections (`OMNIHILBRAS_MAX_CONNECTIONS`), and its metadata file may reach **4 MiB** (`OMNIHILBRAS_MAX_METADATA_BYTES`). A value that is not a positive integer in either keeps the default, because a typo must not leave a vault nobody can open. The metadata is written **compact** — the pretty-printing was about 42% of the payload, spent on a file nothing reads by eye — and both refusals name the limit *and* the way out. These numbers were forced by a real vault: it held **262,137 bytes of the 262,144** the old 256 KiB ceiling allowed, so the next provider could not be added at all, and what that told the person adding it was "The request is invalid." A ceiling an ordinary vault reaches is not a bound, it is a surprise.
-- `GET /v1/system` — live CPU and memory of the machine running the gateway. CPU is measured over a short interval (two counter reads, not a boot-average), and memory is host total/free, not a provider or gateway-process figure: `cpu.percent`, `cpu.cores`, `cpu.loadAverage`, `memory.totalBytes`, `memory.usedBytes`, `memory.freeBytes`, `memory.percent`, `uptimeSeconds`, and `sampledAt`. It carries no hostname, credential or request content. Management route: requires a key when management enforcement is on.
+- `GET /v1/system` — live CPU and memory of the machine running the gateway. CPU is measured over a short interval (two counter reads, not a boot-average), and memory is host total/free, not a provider or gateway-process figure: `cpu.percent`, `cpu.cores`, `cpu.loadAverage`, `memory.totalBytes`, `memory.usedBytes`, `memory.freeBytes`, `memory.percent`, `uptimeSeconds`, and `sampledAt`. It carries no hostname, credential or request content. The sample is cached for 5 s, because the measurement itself takes 120 ms and the Servers page polls it. Management route: requires a key when management enforcement is on.
 
 - `POST /v1/system/shutdown` — stop the gateway. It answers `{"stopping": true}` **before** it stops, because a
   process that has already gone cannot tell anyone it is going; the same graceful shutdown a `SIGTERM` takes
@@ -391,7 +394,9 @@ The first local gateway exposes:
   when the runtime has it, and to `usage.json` otherwise. `OMNIHILBRAS_USAGE_STORE` is `auto` (the default),
   `sqlite` or `json`; an explicit `sqlite` still falls back to JSON rather than refusing to start when the driver
   is absent. The SQLite store writes **one row per request** (WAL, `synchronous=NORMAL`), trims by sequence and
-  keeps **50,000 records** by default; `OMNIHILBRAS_USAGE_MAX_RECORDS` (100–1,000,000) bounds either backend.
+  keeps **50,000 records** by default; `OMNIHILBRAS_USAGE_MAX_RECORDS` (100–1,000,000) bounds the SQLite
+  backend, while the whole-file JSON fallback keeps its own **5,000-record** ceiling so a runtime without
+  `node:sqlite` is not asked to serialize tens of megabytes every flush.
   The JSON store remains one bounded file and keeps its 1,000-record default, because it rewrites the file whole.
   An existing `usage.json` is imported into the database once, on first run, and a database created by the earlier
   opt-in schema (`seq, id, json`) is migrated in place by adding `at`/`at_ms` and backfilling them. Both backends

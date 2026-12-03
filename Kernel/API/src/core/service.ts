@@ -5060,8 +5060,22 @@ export class GatewayService {
       toolChoice: undefined,
       connectionId: undefined,
     };
+    const routerStartedAt = Date.now();
     try {
       const outcome = await this.chatWithFailover(routerRequest, undefined, context.signal, context.scope);
+      const served = outcome.attempts.find((attempt) => attempt.ok);
+      // The router turn is a real provider call that the outer route never records; without this the
+      // spend of every smart-model request is understated by one turn.
+      this.recordInternalUsage({
+        model: virtual.routerModel,
+        providerId: outcome.response.providerId,
+        ...(served?.connectionId ? { connectionId: served.connectionId } : {}),
+        outcome: 'success',
+        attempts: outcome.attempts.length,
+        latencyMs: Date.now() - routerStartedAt,
+        ...(outcome.response.usage ? { usage: outcome.response.usage } : {}),
+        ...(context.scope?.id ? { requestId: context.scope.id } : {}),
+      });
       const raw = typeof outcome.response.message.content === 'string' ? outcome.response.message.content : '';
       const json = raw.includes('```')
         ? /\{[\s\S]*?"choice"[\s\S]*?\}/.exec(raw)?.[0]
@@ -5074,9 +5088,18 @@ export class GatewayService {
       if (!candidates.includes(choice)) return undefined;
       if (confidence < (virtual.confidenceThreshold ?? 0.8)) return undefined;
       return { choice, confidence };
-    } catch {
+    } catch (error) {
       // A router failure is never a reason to fail the caller's turn. Declared target order is the
-      // answer the operator already configured, so it is the safe fallback.
+      // answer the operator already configured, so it is the safe fallback — but the turn was still
+      // paid for and belongs in the usage record.
+      this.recordInternalUsage({
+        model: virtual.routerModel,
+        outcome: 'failure',
+        attempts: 0,
+        latencyMs: Date.now() - routerStartedAt,
+        ...(isProviderError(error) ? { errorCode: error.code } : { errorCode: 'SMART_ROUTER_FAILED' }),
+        ...(context.scope?.id ? { requestId: context.scope.id } : {}),
+      });
       return undefined;
     }
   }
@@ -5215,6 +5238,18 @@ export class GatewayService {
             ok: true,
             latencyMs: Date.now() - started,
           });
+          // A fusion member is a paid turn that the outer route never sees. Recording it here is what
+          // makes the panel's spend visible; the outer record names the virtual model.
+          this.recordInternalUsage({
+            model: target.upstreamModelId,
+            providerId: served?.providerId ?? outcome.response.providerId,
+            connectionId: served?.connectionId ?? target.connectionId,
+            outcome: 'success',
+            attempts: outcome.attempts.length,
+            latencyMs: Date.now() - started,
+            ...(outcome.response.usage ? { usage: outcome.response.usage } : {}),
+            ...(scope?.id ? { requestId: scope.id } : {}),
+          });
           return { source: index + 1, text: typeof outcome.response.message.content === 'string' ? outcome.response.message.content : '' };
         } catch (error) {
           attempts.push({
@@ -5224,6 +5259,15 @@ export class GatewayService {
             ok: false,
             latencyMs: Date.now() - started,
             ...(isProviderError(error) ? { errorCode: error.code } : { errorCode: 'FUSION_PANEL_FAILED' }),
+          });
+          this.recordInternalUsage({
+            model: target.upstreamModelId,
+            connectionId: target.connectionId,
+            outcome: 'failure',
+            attempts: 0,
+            latencyMs: Date.now() - started,
+            ...(isProviderError(error) ? { errorCode: error.code } : { errorCode: 'FUSION_PANEL_FAILED' }),
+            ...(scope?.id ? { requestId: scope.id } : {}),
           });
           return undefined;
         }
@@ -5257,6 +5301,16 @@ export class GatewayService {
         attempt: targets.length + 1,
         ok: true,
         latencyMs: Date.now() - judgeStarted,
+      });
+      this.recordInternalUsage({
+        model: virtual.judgeModel!,
+        providerId: served?.providerId ?? judge.response.providerId,
+        ...(served?.connectionId ? { connectionId: served.connectionId } : {}),
+        outcome: 'success',
+        attempts: judge.attempts.length,
+        latencyMs: Date.now() - judgeStarted,
+        ...(judge.response.usage ? { usage: judge.response.usage } : {}),
+        ...(scope?.id ? { requestId: scope.id } : {}),
       });
       return { response: { ...judge.response, model: request.model }, attempts };
     } finally {

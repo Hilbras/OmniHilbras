@@ -120,6 +120,23 @@ surfaces, (2) performance hotspots, (3) defects the repository itself admits are
   Specifying `create` would be a new abstraction, not a fixture, and the unused `describe`/`revoke`
   half was removed in 4.14.1 so the seam states only what it does.
 
+### Follow-ups shipped in 4.14.3
+
+- **Startup token window:** the gateway publishes its dashboard token only after a successful bind (so a
+  process that lost the port race cannot clobber the winner's token). The shipped proxy now waits up to
+  250 ms for that file before forwarding a same-origin call, instead of forwarding without the token and
+  producing the 401 that the CI smoke test hit once. Pinned by a test that removes and re-publishes the
+  token mid-request.
+- **S-01:** the JSON usage fallback keeps its own 5,000-record cap; `OMNIHILBRAS_USAGE_MAX_RECORDS=50000`
+  no longer makes a whole-file store rewrite tens of megabytes when `node:sqlite` is absent.
+- **P-02:** `/metrics` renders at most once per 10 s per gateway process, so a scrape at 50k records is
+  not a 418–518 ms full-store walk; a second collector or a retry shares the pass. The body is still
+  sent with `no-store` and the gateway states the bounded staleness.
+- **D-03:** `/v1/system` caches its 120 ms two-sample host measurement for 5 s.
+- **D-06:** batch items, fusion panel members, the fusion judge, and the smart router now each write a
+  usage record and settle their spend — the internal turns a client route never sees are no longer
+  invisible.
+
 ---
 
 ## Priority model
