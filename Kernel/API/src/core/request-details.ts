@@ -152,6 +152,8 @@ export class LocalRequestDetailStore implements RequestDetailStore {
   private readonly document: StateDocument;
   private details: RequestDetail[] = [];
   private loaded = false;
+  private jsonl = false;
+  private appended = 0;
   private queue: Promise<void> = Promise.resolve();
   private readonly maxRecords: number;
   private readonly retentionMs: number;
@@ -168,12 +170,29 @@ export class LocalRequestDetailStore implements RequestDetailStore {
     if (this.loaded) return;
     try {
       const text = await this.document.read(8 * 1024 * 1024);
-      const raw: unknown = text ? JSON.parse(text) : undefined;
-      if (raw && typeof raw === 'object' && Array.isArray((raw as { details?: unknown }).details)) {
-        this.details = bounded(
-          (raw as { details: RequestDetail[] }).details.map((entry) => normalizeRequestDetail(entry, entry)),
-          this.maxRecords, this.retentionMs, this.maxFileBytes,
-        );
+      if (text) {
+        let legacy: unknown;
+        try { legacy = JSON.parse(text); } catch { legacy = undefined; }
+        if (legacy && typeof legacy === 'object' && Array.isArray((legacy as { details?: unknown }).details)) {
+          // The original format: one JSON object holding the bounded array.
+          this.details = bounded(
+            (legacy as { details: RequestDetail[] }).details.map((entry) => normalizeRequestDetail(entry, entry)),
+            this.maxRecords, this.retentionMs, this.maxFileBytes,
+          );
+          this.jsonl = false;
+        } else {
+          // One record per line. A partial trailing line (a crash mid-append) is skipped.
+          const details: RequestDetail[] = [];
+          for (const line of text.split('\n')) {
+            if (!line.trim()) continue;
+            try {
+              const parsed = JSON.parse(line) as RequestDetailInput;
+              details.push(normalizeRequestDetail(parsed, parsed as unknown as RequestDetail));
+            } catch { /* skip a partial or unreadable line */ }
+          }
+          this.details = bounded(details, this.maxRecords, this.retentionMs, this.maxFileBytes);
+          this.jsonl = true;
+        }
       }
     } catch {
       // A missing or corrupt file is an empty log, not an unstartable gateway.
@@ -181,10 +200,12 @@ export class LocalRequestDetailStore implements RequestDetailStore {
     this.loaded = true;
   }
 
-  private persist() {
-    // Compact, not pretty-printed. This store rewrites its bounded document on every recorded request,
-    // and indentation was bytes written and fsynced per request for a file no human reads directly.
-    return this.document.write(`${JSON.stringify({ version: 1, details: this.details } satisfies RequestDetailsBackupState)}\n`);
+  /** A full line-oriented snapshot, used for migration, compaction and import. */
+  private async persist() {
+    const lines = this.details.map((detail) => JSON.stringify(detail)).join('\n');
+    await this.document.write(`${lines}${lines ? '\n' : ''}`);
+    this.jsonl = true;
+    this.appended = 0;
   }
 
   private withMutation<T>(operation: () => Promise<T>): Promise<T> {
@@ -198,9 +219,15 @@ export class LocalRequestDetailStore implements RequestDetailStore {
       await this.ensureLoaded();
       const detail = normalizeRequestDetail(input);
       const next = bounded([...this.details.filter((entry) => entry.id !== detail.id), detail], this.maxRecords, this.retentionMs, this.maxFileBytes);
-      const previous = this.details;
+      // A legacy object document cannot take an append; rewrite it once as lines, then every record
+      // after that is one small, fsynced append rather than the bounded history again.
+      if (!this.jsonl) await this.persist();
+      await this.document.append(`${JSON.stringify(detail)}\n`);
       this.details = next;
-      try { await this.persist(); } catch (error) { this.details = previous; throw error; }
+      this.appended += 1;
+      // The history is bounded, so the journal must be compacted or it grows forever with records
+      // that were trimmed from memory. Twice the bound is small and keeps the file near its purpose.
+      if (this.appended >= Math.max(64, this.maxRecords * 2)) await this.persist();
       return detail;
     });
   }

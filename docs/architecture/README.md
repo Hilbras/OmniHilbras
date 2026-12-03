@@ -147,7 +147,7 @@ that holds is one a machine re-derives.
 | `Kernel/API/src/core/circuit-breaker.ts` | 192 | **0** | per-connection closed → open → half-open; counts what it refused |
 | `Kernel/API/src/core/request-executor.ts` | 1070 | **0** | the failover loop, the attempt ledger, the ordering |
 | `Kernel/API/src/core/connection-manager.ts` | 425 | **0** | one error mapper, one catalog merge, one lock scope |
-| `Kernel/API/src/core/service.ts` | 6290 | 55 | every `.onDemand()` registration, in one constructor; the provider-neutral tool rounds (local + MCP) |
+| `Kernel/API/src/core/service.ts` | 6291 | 55 | every `.onDemand()` registration, in one constructor; the provider-neutral tool rounds (local + MCP) |
 | `Kernel/API/src/core/mcp-client.ts` | 556 | **0** | outbound MCP: stdio and Streamable HTTP, initialize / tools/list / tools/call, bounded results |
 | `Kernel/API/src/core/mcp-registry.ts` | 472 | **0** | the live surface: namespacing, allow/deny, failure cooldown, execution |
 | `Kernel/API/src/core/mcp-servers.ts` | 356 | **0** | the operator's registry; header and env values are never projected |

@@ -1,6 +1,6 @@
 # Spec: OmniHilbras Gateway and Provider SDK
 
-**Status:** Current — release 4.14.4
+**Status:** Current — release 4.14.5
 
 This document is the contract behind the gateway and its provider packages. It is intentionally more
 specific than the [README](../README.md): a route, an error code or a provider boundary written here is
@@ -433,7 +433,9 @@ The first local gateway exposes:
   (`remainingUsd`, `remainingTokens`, `resetAt`) are present when a budget is configured. Windows are UTC,
   money is integer micro-USD, and a model with no published price increments `unpricedRequests` rather than
   contributing an invented dollar figure. Owner-only; a gateway started without a ledger answers `ledger: false`
-  with a reason instead of zeros.
+  with a reason instead of zeros. The ledger is an **append-only journal** (one small event per settled request,
+  hold or release) rather than a whole-document rewrite every 250 ms; a legacy JSON object is migrated on the
+  first flush, and a snapshot compacts the journal past 20k lines.
 - `POST /v1/mcp/plugins/approvals/:id` — mint a one-shot approval for a plugin tool that its registry
   entry marks `ask`. The token is bound to that plugin, valid for five minutes, consumed by the next
   `tools/call` carrying `x-omnihilbras-approval`, and held in memory (a restart forgets it). A plugin
@@ -455,7 +457,9 @@ The first local gateway exposes:
   `sha256=HMAC(secret, "<timestamp>.<body>")` in `x-omnihilbras-signature` with
   `x-omnihilbras-timestamp` and `x-omnihilbras-event`; retries back off, deliveries are bounded, and
   the signing secret is returned once at creation. Only `https` public destinations are called;
-  `OMNIHILBRAS_WEBHOOK_ALLOW_LOCAL=1` is the explicit override for a local receiver.
+  `OMNIHILBRAS_WEBHOOK_ALLOW_LOCAL=1` is the explicit override for a local receiver. The signing
+  secret is stored **encrypted at rest** with the installation key (`secrets.key`, the connection
+  vault's key) under a distinct HKDF label; a legacy plaintext record loads and is sealed on its next save.
 - `POST /v1/rerank` — `{ model, query, documents: [{ id?, text }] | string[], top_n? }`, served by a
   connection whose adapter declares `rerank`. No connection declares it today, so the route answers
   `501 NOT_SUPPORTED` rather than inventing scores; it is a capability surface, not a lexical
@@ -528,7 +532,9 @@ account" means. Returns `{ authorizeUrl, flowId, expiresAt, pollIntervalSec }`; 
   `secrets.key` and the dashboard token (credentials travel decrypted and are re-wrapped under the
   destination's own master key on import), settings (environment variables, not stored state) and the token
   saver's cache (memory only). A payload version 1 — which carried only `connections`, `strategies` and
-  `apiKeys` — still imports. Management route.
+  `apiKeys` — still imports. Export checks the envelope's structural size bound before returning instead of
+  decrypting its own fresh result, so the importer's ceiling is enforced without a second scrypt pass.
+  Management route.
 - `POST /v1/backup/verify` — body `{"passphrase": "...", "backup": envelope}`; decrypts and validates the
   same way import does, returning per-section record counts, the payload version/createdAt and the sections
   the file does not carry. It writes nothing, so an import can be previewed before it replaces anything.
@@ -559,10 +565,13 @@ account" means. Returns `{ authorizeUrl, flowId, expiresAt, pollIntervalSec }`; 
 - `GET /v1/tunnels` / `GET /v1/tunnels/:id` — list/get. `POST /v1/tunnels` — create `{id, name?, provider?, token?, publicUrl?, enabled?}`. `PUT`/`PATCH`/`DELETE /v1/tunnels/:id` — update/remove.
 - `GET /v1/mitm` / `GET /v1/mitm/:id` — list/get. `POST /v1/mitm` — create `{id, name?, port?, enabled?, certPath?}`. `PUT`/`PATCH`/`DELETE /v1/mitm/:id` — update/remove.
 - `GET /v1/proxy-pools` / `GET /v1/proxy-pools/:id` — list/get. `POST /v1/proxy-pools` — create `{id, name?, proxies?, strategy?, enabled?}`. `PUT`/`PATCH`/`DELETE /v1/proxy-pools/:id` — update/remove.
+  A tunnel `token` and every proxy-pool entry (which may carry `user:pass@`) are stored **encrypted at rest** with
+  the installation key, under a distinct HKDF label from the connection vault; the API still returns them
+  decrypted to a trusted caller, and a legacy plaintext record is sealed by the next save.
 - `GET /v1/provider-nodes` / `GET /v1/provider-nodes/:id` — list/get. `POST /v1/provider-nodes` — create `{id, name?, providerId?, connectionId?, enabled?}`. `PUT`/`PATCH`/`DELETE /v1/provider-nodes/:id` — update/remove.
 - `GET /v1/observability` — gateway stats: uptime, version, per-store counts.
 The dashboard reads these four stores read-only on `/dashboard/mitm`, `/dashboard/proxy-pools`, `/dashboard/tunnels` and `/dashboard/skills`: a page shows only fields the gateway returned, prints a `NOT_SUPPORTED` refusal verbatim, and never starts a timer that changes a success state.
-- `GET /v1/observability/request-details` — the opt-in request-detail store, filtered by `?requestId=` and bounded by `?limit=` (max 200). When no store is configured the route answers `{data: [], enabled: false, reason}` rather than inventing details; with one, each row carries only request id, time, model, provider, a sanitised error line, tool names and schema byte counts — never a prompt, response, header or credential. The store is enabled with `OMNIHILBRAS_REQUEST_DETAILS=1`, writes `request-details.json` under the data directory, and is bounded by record count (200), age (7 days) and file bytes (512 KiB). It is deliberately separate from `UsageRecord`, whose keys are asserted to contain no content field.
+- `GET /v1/observability/request-details` — the opt-in request-detail store, filtered by `?requestId=` and bounded by `?limit=` (max 200). When no store is configured the route answers `{data: [], enabled: false, reason}` rather than inventing details; with one, each row carries only request id, time, model, provider, a sanitised error line, tool names and schema byte counts — never a prompt, response, header or credential. The store is enabled with `OMNIHILBRAS_REQUEST_DETAILS=1`, writes `request-details.json` under the data directory as **one record per line** (a legacy single-object file is migrated on its next record and compacted at twice the record bound), and is bounded by record count (200), age (7 days) and file bytes (512 KiB). It is deliberately separate from `UsageRecord`, whose keys are asserted to contain no content field.
 - `GET /v1/pxpipe` — **configuration status, not a health probe.** Answers `{pxpipe: "configured"|"not_configured", probed: false}` from the loaded `OMNIHILBRAS_PXPIPE_URL`; neither value claims the far end answers. `GET /v1/token-saver` reports whether a configured pipe actually ran for a request.
 - `GET /v1/locale` — list locales. `GET /v1/locale/:lang` — locale strings.
 - `GET /v1/runtime/opencode` — whether the OpenCode server is installed, where, and whether a

@@ -1,4 +1,7 @@
 import { createStateDocument, type StateDocument } from './state-document.js';
+import { defaultStateDirectory } from './secure-store.js';
+import { loadOrCreateMasterKey } from './master-key.js';
+import { isSealedSecret, openSecret, sealSecret } from './secret-box.js';
 
 export type ProxyPool = {
   id: string;
@@ -154,12 +157,22 @@ type ProxyPoolsFile = { version: 1; proxyPools: ProxyPool[] };
 
 export class LocalProxyPoolStore implements ProxyPoolStore {
   private readonly document: StateDocument;
+  private readonly directory: string;
+  private readonly env: Readonly<Record<string, string | undefined>>;
+  private keyPromise?: Promise<Buffer>;
   private items = new Map<string, ProxyPool>();
   private loaded = false;
   private mutationQueue: Promise<void> = Promise.resolve();
 
-  constructor(options: { directory?: string; path?: string } = {}) {
+  constructor(options: { directory?: string; path?: string; env?: Readonly<Record<string, string | undefined>> } = {}) {
+    this.directory = options.directory ?? defaultStateDirectory(options.env);
+    this.env = options.env ?? process.env;
     this.document = createStateDocument({ directory: options.directory, name: 'proxy-pools', ...(options.path ? { path: options.path } : {}) });
+  }
+
+  private key(): Promise<Buffer> {
+    this.keyPromise ??= loadOrCreateMasterKey(this.directory, this.env);
+    return this.keyPromise;
   }
 
   private async ensureLoaded() {
@@ -168,9 +181,15 @@ export class LocalProxyPoolStore implements ProxyPoolStore {
       const text = await this.document.read(8 * 1024 * 1024);
       const raw: unknown = text ? JSON.parse(text) : undefined;
       if (raw && typeof raw === 'object' && Array.isArray((raw as { proxyPools?: unknown }).proxyPools)) {
+        const key = await this.key();
         for (const candidate of (raw as { proxyPools: unknown[] }).proxyPools) {
           try {
-            const p = normalize(candidate as ProxyPoolInput, candidate as ProxyPool);
+            const record = candidate as { proxies?: unknown };
+            // Decrypt before validating: a sealed entry is not a URL and would be refused.
+            const proxies = Array.isArray(record.proxies)
+              ? record.proxies.map((entry) => (isSealedSecret(entry) ? openSecret(entry, key) : entry))
+              : record.proxies;
+            const p = normalize({ ...(candidate as ProxyPoolInput), proxies } as ProxyPoolInput, { ...(candidate as ProxyPool), proxies } as ProxyPool);
             this.items.set(p.id, p);
           } catch { /* skip */ }
         }
@@ -179,8 +198,13 @@ export class LocalProxyPoolStore implements ProxyPoolStore {
     this.loaded = true;
   }
 
-  private persist() {
-    return this.document.write(`${JSON.stringify({ version: 1, proxyPools: [...this.items.values()] } satisfies ProxyPoolsFile, null, 2)}\n`);
+  private async persist() {
+    const key = await this.key();
+    const proxyPools = [...this.items.values()].map((pool) => ({
+      ...pool,
+      proxies: pool.proxies.map((entry) => sealSecret(entry, key)),
+    }));
+    return this.document.write(`${JSON.stringify({ version: 1, proxyPools } satisfies ProxyPoolsFile, null, 2)}\n`);
   }
 
   private withMutation<T>(operation: () => Promise<T>): Promise<T> {

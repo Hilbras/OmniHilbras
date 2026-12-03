@@ -145,6 +145,25 @@ surfaces, (2) performance hotspots, (3) defects the repository itself admits are
   Paged/filtered views and `view=rows` are unchanged. Usage stores expose `revision()`, asserted for both
   SQLite and JSON by the contract suite.
 
+### Follow-ups shipped in 4.14.5
+
+- **D-17:** a tunnel `token`, a webhook signing secret and every proxy-pool entry (which may carry
+  `user:pass@`) are encrypted at rest with the installation master key (`secrets.key`, shared with the
+  connection vault) under a distinct HKDF label. A legacy plaintext record still loads and is sealed on
+  its next save; API responses stay decrypted to a trusted caller. `secret-stores.test.js` proves the raw
+  files do not contain the secret, a restart reads it back, and a wrong key cannot open it.
+- **S-02:** `request-details.json` is one record per line. A record is one small fsynced append, not a
+  rewrite of the bounded history; the journal is compacted at twice the record bound, and a legacy
+  single-object file is migrated on its next record.
+- **S-04:** the spend ledger is an append-only journal (one event per settled request, hold or release)
+  instead of a whole-document rewrite every 250 ms. Events are coalesced by the existing 250 ms flush,
+  compacted to a snapshot past 20k lines, and a legacy object document is migrated on the first flush.
+- **S-03 (partial):** export checks the envelope's structural size bound before returning instead of
+  decrypting its own fresh result, removing a second scrypt pass; the payload is still built in memory,
+  so true streaming remains deferred.
+- **Still deferred:** D-04's lost-update half (needs a per-store read-modify-write API), D-24 (would be a
+  new adapter abstraction), S-03 streaming, and D-07 (the measured AGENTS.md result stands).
+
 ---
 
 ## Priority model

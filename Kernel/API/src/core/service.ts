@@ -116,7 +116,7 @@ import {
   type SavableMessage,
 } from '@omnihilbras/token-saver';
 import { startRequestScope, withRequestScope, type RequestScope } from './request-context.js';
-import { decryptBackup, encryptBackup } from './backup.js';
+import { assertBackupEnvelope, decryptBackup, encryptBackup } from './backup.js';
 import { exportWebProfiles, importWebProfiles, parseWebProfilesState } from './web-profiles.js';
 import { removeGeminiWebProfile } from '../providers/geminiWeb.js';
 import { notSupported } from './capability.js';
@@ -3561,13 +3561,14 @@ export class GatewayService {
       ...sections,
     }, passphrase);
     /**
-     * Read the file back before reporting it saved.
+     * Check the envelope without decrypting it.
      *
-     * The importer refuses an envelope over 20 MiB, while export enforced no bound: a machine with
-     * several web profiles could produce a backup this same build would not restore. Decrypting here
-     * makes that a failed export with a reason, not a saved file that fails at restore.
+     * This used to run `decryptBackup` on the result — a second scrypt pass over the whole payload —
+     * to prove the file could be restored. The importer's structural bounds are now checked before
+     * the envelope is returned, which catches the same "too large for this build" failure without
+     * paying the KDF twice.
      */
-    decryptBackup(envelope, passphrase);
+    assertBackupEnvelope(envelope);
     return envelope;
   }
 

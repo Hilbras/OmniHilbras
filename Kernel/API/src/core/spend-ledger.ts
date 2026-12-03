@@ -54,6 +54,11 @@ const emptyBucket = (): SpendBucket => ({ usdMicros: 0, inputTokens: 0, outputTo
 const dayKey = (at: Date): string => at.toISOString().slice(0, 10);
 const bucketKey = (scope: SpendScope, id: string, day: string): string => `${scope}:${id}:${day}`;
 
+/** First line of the append-only ledger, so a reader knows which format it has. */
+const journalHeader = JSON.stringify({ version: 2, format: 'spend-journal' });
+/** Lines before a snapshot replaces the journal; ~2 MiB at the measured event size. */
+const journalCompactionLines = 20_000;
+
 export class SpendLedger {
   private readonly document: StateDocument;
   private readonly retentionDays: number;
@@ -62,8 +67,13 @@ export class SpendLedger {
   private state: SpendDocument = { version: 1, buckets: {}, holds: {} };
   private loaded?: Promise<void>;
   private timer?: NodeJS.Timeout;
-  private writing?: Promise<void>;
   private dirty = false;
+  /** The append-only journal format: one event per line after a header. */
+  private jsonl = false;
+  private journalLines = 0;
+  /** Events applied in memory but not yet appended, coalesced by `flush`. */
+  private pending: string[] = [];
+  private flushPromise?: Promise<void>;
 
   constructor(options: SpendLedgerOptions = {}) {
     this.document = createStateDocument({
@@ -81,18 +91,65 @@ export class SpendLedger {
     this.loaded ??= (async () => {
       const text = await this.document.read(16 * 1024 * 1024).catch(() => undefined);
       if (!text) return;
+      let legacy: SpendDocument | undefined;
       try {
         const parsed = JSON.parse(text) as SpendDocument;
-        if (parsed?.version !== 1 || typeof parsed.buckets !== 'object' || parsed.buckets === null) return;
-        this.state = { version: 1, buckets: parsed.buckets, holds: typeof parsed.holds === 'object' && parsed.holds !== null ? parsed.holds : {} };
+        if (parsed?.version === 1 && typeof parsed.buckets === 'object' && parsed.buckets !== null) legacy = parsed;
+      } catch {
+        // Not one JSON object: the journal format below.
+      }
+      if (legacy) {
+        this.state = { version: 1, buckets: legacy.buckets, holds: typeof legacy.holds === 'object' && legacy.holds !== null ? legacy.holds : {} };
+        this.jsonl = false;
+        this.prune();
+        this.expireHolds();
+        return;
+      }
+      try {
+        this.applyJournal(text);
+        this.jsonl = true;
         this.prune();
         this.expireHolds();
       } catch {
         // A corrupt ledger starts empty rather than refusing to start the gateway. The next flush
         // replaces it; the usage log remains the record of what happened.
+        this.state = { version: 1, buckets: {}, holds: {} };
+        this.jsonl = false;
       }
     })();
     await this.loaded;
+  }
+
+  /** Replays the line journal into buckets and holds. A partial trailing line is ignored. */
+  private applyJournal(text: string): void {
+    const lines = text.split('\n').filter((line) => line.trim());
+    if (lines.length === 0) throw new Error('The spend journal is empty.');
+    const header = JSON.parse(lines[0]!) as { version?: unknown; format?: unknown };
+    if (header.version !== 2 || header.format !== 'spend-journal') throw new Error('The spend journal header is not readable.');
+    this.state = { version: 1, buckets: {}, holds: {} };
+    this.journalLines = lines.length;
+    for (const line of lines.slice(1)) {
+      let event: { t?: unknown } & Record<string, unknown>;
+      try { event = JSON.parse(line) as typeof event; } catch { continue; }
+      if (event.t === 'b' && typeof event.k === 'string') {
+        const bucket = this.state.buckets[event.k] ?? emptyBucket();
+        bucket.usdMicros += typeof event.u === 'number' ? event.u : 0;
+        bucket.inputTokens += typeof event.i === 'number' ? event.i : 0;
+        bucket.outputTokens += typeof event.o === 'number' ? event.o : 0;
+        bucket.requests += typeof event.n === 'number' ? event.n : 0;
+        bucket.unpricedRequests += typeof event.p === 'number' ? event.p : 0;
+        this.state.buckets[event.k] = bucket;
+      } else if (event.t === 'h' && typeof event.r === 'string' && typeof event.s === 'string' && typeof event.i === 'string') {
+        this.state.holds[event.r] = {
+          scope: event.s as SpendScope,
+          id: event.i,
+          usdMicros: typeof event.u === 'number' ? event.u : 0,
+          expiresAt: typeof event.e === 'number' ? event.e : 0,
+        };
+      } else if (event.t === 'x' && typeof event.r === 'string') {
+        delete this.state.holds[event.r];
+      }
+    }
   }
 
   private prune(): void {
@@ -131,7 +188,19 @@ export class SpendLedger {
     bucket.requests += 1;
     if (input.unpriced === true) bucket.unpricedRequests += 1;
     this.state.buckets[key] = bucket;
-    if (input.requestId) delete this.state.holds[input.requestId];
+    this.pending.push(JSON.stringify({
+      t: 'b',
+      k: key,
+      u: Math.max(0, Math.round(input.usdMicros ?? 0)),
+      i: Math.max(0, Math.round(input.inputTokens ?? 0)),
+      o: Math.max(0, Math.round(input.outputTokens ?? 0)),
+      n: 1,
+      p: input.unpriced === true ? 1 : 0,
+    }));
+    if (input.requestId) {
+      delete this.state.holds[input.requestId];
+      this.pending.push(JSON.stringify({ t: 'x', r: input.requestId }));
+    }
     this.touch();
   }
 
@@ -139,12 +208,15 @@ export class SpendLedger {
   async hold(input: { scope: SpendScope; id: string; requestId: string; usdMicros: number; ttlMs?: number }): Promise<void> {
     await this.ensureLoaded();
     this.expireHolds();
+    const expiresAt = this.now() + (input.ttlMs ?? 10 * 60_000);
+    const usdMicros = Math.max(0, Math.round(input.usdMicros));
     this.state.holds[input.requestId] = {
       scope: input.scope,
       id: input.id,
-      usdMicros: Math.max(0, Math.round(input.usdMicros)),
-      expiresAt: this.now() + (input.ttlMs ?? 10 * 60_000),
+      usdMicros,
+      expiresAt,
     };
+    this.pending.push(JSON.stringify({ t: 'h', r: input.requestId, s: input.scope, i: input.id, u: usdMicros, e: expiresAt }));
     this.touch();
   }
 
@@ -152,6 +224,7 @@ export class SpendLedger {
     await this.ensureLoaded();
     if (this.state.holds[requestId]) {
       delete this.state.holds[requestId];
+      this.pending.push(JSON.stringify({ t: 'x', r: requestId }));
       this.touch();
     }
   }
@@ -196,29 +269,87 @@ export class SpendLedger {
   private touch(): void {
     this.dirty = true;
     if (this.flushDelayMs <= 0) {
-      void this.flush();
+      // The caller is a request path and is not waiting for the disk; a failed flush is retried by
+      // the next touch rather than surfacing as an unhandled rejection.
+      void this.flush().catch(() => { this.dirty = true; });
       return;
     }
     if (this.timer) return;
-    this.timer = setTimeout(() => { this.timer = undefined; void this.flush(); }, this.flushDelayMs);
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      void this.flush().catch(() => { this.dirty = true; });
+    }, this.flushDelayMs);
     this.timer.unref?.();
   }
 
   /** Writes the coalesced state now. Called by tests and by service shutdown. */
   async flush(): Promise<void> {
     if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
-    if (!this.dirty) {
-      await this.writing;
-      return;
-    }
+    if (this.flushPromise) await this.flushPromise.catch(() => undefined);
+    if (!this.dirty && this.pending.length === 0) return;
     this.dirty = false;
-    const body = JSON.stringify(this.state);
-    this.writing = this.document.write(body).catch(() => { this.dirty = true; });
-    await this.writing;
+    const run = this.writePending();
+    this.flushPromise = run;
+    try {
+      await run;
+    } finally {
+      if (this.flushPromise === run) this.flushPromise = undefined;
+    }
+  }
+
+  /**
+   * Appends coalesced events, or writes the first snapshot of a legacy object document.
+   *
+   * The old flush serialized every bucket and hold on every 250 ms tick. A ledger with a month of
+   * days and several keys is a multi-megabyte document rewritten under traffic; the journal is one
+   * small line per settled request. The first flush after upgrading rewrites the legacy object once,
+   * so a restart is the only moment that pays the old cost.
+   */
+  private async writePending(): Promise<void> {
+    try {
+      if (!this.jsonl) {
+        await this.persistSnapshot();
+        this.pending = [];
+        return;
+      }
+      if (this.pending.length === 0) return;
+      const batch = this.pending;
+      this.pending = [];
+      try {
+        await this.document.append(`${batch.join('\n')}\n`);
+      } catch (error) {
+        this.pending = [...batch, ...this.pending];
+        throw error;
+      }
+      this.journalLines += batch.length;
+      // A journal of every request eventually outweighs what it describes. The snapshot is bounded
+      // by retained days and the keys in use, not by traffic.
+      if (this.journalLines > journalCompactionLines) await this.persistSnapshot();
+    } catch (error) {
+      this.dirty = true;
+      throw error;
+    }
+  }
+
+  /** Rewrites the whole ledger as a journal snapshot; used for migration and compaction. */
+  private async persistSnapshot(): Promise<void> {
+    this.prune();
+    this.expireHolds();
+    const lines = [journalHeader];
+    for (const [key, bucket] of Object.entries(this.state.buckets)) {
+      lines.push(JSON.stringify({ t: 'b', k: key, u: bucket.usdMicros, i: bucket.inputTokens, o: bucket.outputTokens, n: bucket.requests, p: bucket.unpricedRequests }));
+    }
+    for (const [requestId, hold] of Object.entries(this.state.holds)) {
+      lines.push(JSON.stringify({ t: 'h', r: requestId, s: hold.scope, i: hold.id, u: hold.usdMicros, e: hold.expiresAt }));
+    }
+    await this.document.write(`${lines.join('\n')}\n`);
+    this.jsonl = true;
+    this.journalLines = lines.length;
   }
 
   async clear(): Promise<void> {
     this.state = { version: 1, buckets: {}, holds: {} };
+    this.pending = [];
     this.dirty = true;
     await this.flush();
   }

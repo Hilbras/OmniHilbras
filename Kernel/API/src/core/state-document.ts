@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { atomicWrite, defaultStateDirectory, fileStamp, readOptionalText, withFileLock } from './secure-store.js';
+import { open } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { atomicWrite, defaultStateDirectory, ensureSecureDirectory, fileStamp, readOptionalText, withFileLock } from './secure-store.js';
 
 /**
  * The durable document behind one local store.
@@ -22,6 +23,14 @@ export interface StateDocument {
   read(maxBytes?: number): Promise<string | undefined>;
   /** Atomically replaces the document and appends a journal event. */
   write(value: string): Promise<void>;
+  /**
+   * Appends bytes without rewriting the document.
+   *
+   * For a store whose format is one record per line, this turns a per-record write from "serialize and
+   * fsync the bounded history" into one small append. A store that does not use a line format simply
+   * never calls it.
+   */
+  append(value: string): Promise<void>;
   /** Identifies the current bytes, so a process can notice another process's write. */
   stamp(): Promise<string>;
 }
@@ -69,6 +78,20 @@ class JsonStateDocument implements StateDocument {
      * not in a byte-level document.
      */
     return withFileLock(`${this.path}.lock`, () => atomicWrite(this.path, value));
+  }
+
+  /** Appends one line-group without reading or rewriting the document. */
+  append(value: string) {
+    return withFileLock(`${this.path}.lock`, async () => {
+      await ensureSecureDirectory(dirname(this.path));
+      const handle = await open(this.path, 'a', 0o600);
+      try {
+        await handle.writeFile(value, 'utf8');
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    });
   }
 
   stamp() {
@@ -189,6 +212,11 @@ class SqliteStateDocument implements StateDocument {
   write(value: string) {
     this.database.write(this.name, value);
     return Promise.resolve();
+  }
+
+  async append(value: string) {
+    const current = (await this.read(Number.POSITIVE_INFINITY)) ?? '';
+    this.database.write(this.name, current + value);
   }
 
   stamp() {

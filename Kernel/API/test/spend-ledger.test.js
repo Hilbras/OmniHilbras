@@ -93,3 +93,30 @@ test('a budget refuses at the limit and reports the remaining amount', () => {
   );
   assert.equal(held.allowed, false, 'an in-flight reservation was not counted against the budget');
 });
+
+test('the ledger is an append journal, and a legacy object migrates on the first flush', async (t) => {
+  const directory = await tempDir(t);
+  const path = join(directory, 'spend.json');
+  const { readFile, writeFile } = await import('node:fs/promises');
+  // The original format: one JSON object holding every bucket.
+  await writeFile(path, JSON.stringify({
+    version: 1,
+    buckets: { 'key:key_a:2026-11-26': { usdMicros: 100, inputTokens: 1, outputTokens: 2, requests: 1, unpricedRequests: 0 } },
+    holds: {},
+  }));
+  const ledger = new SpendLedger({ directory, flushDelayMs: 0 });
+  assert.equal((await ledger.snapshot('key', 'key_a', 'day', new Date('2026-11-26T12:00:00.000Z'))).usdMicros, 100);
+  await ledger.record({ scope: 'key', id: 'key_a', at: new Date('2026-11-26T13:00:00.000Z'), usdMicros: 50 });
+  await ledger.flush();
+
+  const raw = await readFile(path, 'utf8');
+  const lines = raw.split('\n').filter(Boolean);
+  assert.equal(JSON.parse(lines[0]).format, 'spend-journal', 'the ledger was not migrated to the journal');
+  assert.ok(lines.length >= 2, `expected header + a bucket event, got ${lines.length} lines`);
+  for (const line of lines.slice(1)) assert.ok(JSON.parse(line).t, 'a journal line is not an event');
+
+  const reopened = new SpendLedger({ directory, flushDelayMs: 0 });
+  const total = await reopened.snapshot('key', 'key_a', 'total', new Date('2026-11-26T18:00:00.000Z'));
+  assert.equal(total.usdMicros, 150);
+  assert.equal(total.requests, 2);
+});

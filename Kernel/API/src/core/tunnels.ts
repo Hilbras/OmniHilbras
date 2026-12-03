@@ -1,4 +1,7 @@
 import { createStateDocument, type StateDocument } from './state-document.js';
+import { defaultStateDirectory } from './secure-store.js';
+import { loadOrCreateMasterKey } from './master-key.js';
+import { isSealedSecret, openSecret, sealSecret } from './secret-box.js';
 
 export type Tunnel = {
   id: string;
@@ -124,12 +127,23 @@ type TunnelsFile = { version: 1; tunnels: Tunnel[] };
 
 export class LocalTunnelStore implements TunnelStore {
   private readonly document: StateDocument;
+  private readonly directory: string;
+  private readonly env: Readonly<Record<string, string | undefined>>;
+  private keyPromise?: Promise<Buffer>;
   private items = new Map<string, Tunnel>();
   private loaded = false;
   private mutationQueue: Promise<void> = Promise.resolve();
 
-  constructor(options: { directory?: string; path?: string } = {}) {
+  constructor(options: { directory?: string; path?: string; env?: Readonly<Record<string, string | undefined>> } = {}) {
+    this.directory = options.directory ?? defaultStateDirectory(options.env);
+    this.env = options.env ?? process.env;
     this.document = createStateDocument({ directory: options.directory, name: 'tunnels', ...(options.path ? { path: options.path } : {}) });
+  }
+
+  /** The installation key, created once if this store is the first thing that needs one. */
+  private key(): Promise<Buffer> {
+    this.keyPromise ??= loadOrCreateMasterKey(this.directory, this.env);
+    return this.keyPromise;
   }
 
   private async ensureLoaded() {
@@ -138,9 +152,12 @@ export class LocalTunnelStore implements TunnelStore {
       const text = await this.document.read(4 * 1024 * 1024);
       const raw: unknown = text ? JSON.parse(text) : undefined;
       if (raw && typeof raw === 'object' && Array.isArray((raw as { tunnels?: unknown }).tunnels)) {
+        const key = await this.key();
         for (const candidate of (raw as { tunnels: unknown[] }).tunnels) {
           try {
             const t = normalize(candidate as TunnelInput, candidate as Tunnel);
+            // A legacy plaintext token has no envelope prefix and is kept as-is; the next save seals it.
+            if (isSealedSecret(t.token)) t.token = openSecret(t.token, key);
             this.items.set(t.id, t);
           } catch { /* skip */ }
         }
@@ -149,8 +166,13 @@ export class LocalTunnelStore implements TunnelStore {
     this.loaded = true;
   }
 
-  private persist() {
-    return this.document.write(`${JSON.stringify({ version: 1, tunnels: [...this.items.values()] } satisfies TunnelsFile, null, 2)}\n`);
+  private async persist() {
+    const key = await this.key();
+    const tunnels = [...this.items.values()].map((tunnel) => ({
+      ...tunnel,
+      token: tunnel.token ? sealSecret(tunnel.token, key) : '',
+    }));
+    return this.document.write(`${JSON.stringify({ version: 1, tunnels } satisfies TunnelsFile, null, 2)}\n`);
   }
 
   private withMutation<T>(operation: () => Promise<T>): Promise<T> {

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { assertSafeProviderRequestUrl, type ModelImportPolicy, type ProviderCapabilities, type ProviderCredential, type ProviderId } from './index.js';;
 import { atomicCreateExclusive, defaultStateDirectory, ensureSecureDirectory, isNodeError, readOptionalFile, withFileLock } from './secure-store.js';
 import { createStateDocument, type StateDocument } from './state-document.js';
+import { normalizeMasterKey, parseMasterKey } from './master-key.js';
 import { DEFAULT_TIMEOUT_MS } from './timeout-policy.js';
 import type { ConnectionSecretStore } from './runtime.js';
 /** The SDK's provider-keyed, read-only store. Aliased so the two are never confused at a call site. */
@@ -470,10 +471,7 @@ export function defaultConnectionDirectory(env: Readonly<Record<string, string |
   return defaultStateDirectory(env);
 }
 
-export function parseMasterKey(value: string | undefined) {
-  const normalized = value?.trim();
-  return normalized ? normalizeMasterKey(decodeConfiguredMasterKey(normalized)) : undefined;
-}
+export { parseMasterKey };
 
 export class InMemoryConnectionStore implements ConnectionStore, ConnectionSecretStore {
   private readonly maxConnections = resolveMaxConnections();
@@ -1774,17 +1772,6 @@ function parseEncryptedSecretEnvelope(value: string): EncryptedSecretEnvelope {
     throw new Error('Encrypted credential file has an unsupported format.');
   }
   return parsed as EncryptedSecretEnvelope;
-}
-
-function decodeConfiguredMasterKey(value: string) {
-  if (/^[0-9a-f]{64}$/i.test(value)) return Buffer.from(value, 'hex');
-  return Buffer.from(value, 'base64');
-}
-
-function normalizeMasterKey(value: Uint8Array) {
-  const key = Buffer.from(value);
-  if (key.length !== 32) throw new Error('Local credential master key must be 32 bytes.');
-  return key;
 }
 
 function decodeBase64(value: string, expectedLength: number | undefined, label: string) {

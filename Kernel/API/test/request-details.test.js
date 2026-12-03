@@ -91,3 +91,26 @@ test('the detail route is opt-in and answers with the gateway data only', async 
   assert.match(body.data[0].errorText, /\[redacted\]/);
   for (const key of FORBIDDEN) assert.equal(key in body.data[0], false, `the route exposed ${key}`);
 });
+
+test('the detail file is one record per line, and a legacy object migrates on the next record', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'oh-details-jsonl-'));
+  const path = join(directory, 'request-details.json');
+  // The original format: one JSON object holding the array.
+  const legacy = {
+    version: 1,
+    details: [{
+      id: 'd1', at: new Date().toISOString(), requestId: 'req_old', model: 'm',
+      providerId: 'p', outcome: 'success', attempts: 1,
+    }],
+  };
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(path, JSON.stringify(legacy));
+
+  const store = new LocalRequestDetailStore({ path, maxRecords: 10 });
+  assert.equal((await store.list())[0].requestId, 'req_old', 'the legacy object was not read');
+  await store.record({ requestId: 'req_new', model: 'm' });
+  const raw = await readFile(path, 'utf8');
+  assert.equal(raw.includes('"details"'), false, 'the legacy object was not migrated to lines');
+  const lines = raw.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.deepEqual(lines.map((entry) => entry.requestId).sort(), ['req_new', 'req_old']);
+});

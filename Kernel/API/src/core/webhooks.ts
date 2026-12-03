@@ -4,6 +4,8 @@ import { assertPublicDestination } from './destination-check.js';
 import { providerHttpFetch } from './provider-http.js';
 import { defaultStateDirectory } from './secure-store.js';
 import { isPrivateHostname } from './index.js';
+import { loadOrCreateMasterKey } from './master-key.js';
+import { isSealedSecret, openSecret, sealSecret } from './secret-box.js';
 
 /**
  * Signed webhooks for work that finishes after the response.
@@ -76,10 +78,15 @@ export function verifyWebhookSignature(secret: string, timestamp: string, body: 
 
 export class LocalWebhookStore {
   private readonly document: StateDocument;
+  private readonly directory: string;
+  private readonly env: Readonly<Record<string, string | undefined>>;
+  private keyPromise?: Promise<Buffer>;
   private hooks: Webhook[] = [];
   private loaded?: Promise<void>;
 
   constructor(options: { directory?: string; path?: string; env?: Readonly<Record<string, string | undefined>> } = {}) {
+    this.directory = options.directory ?? defaultStateDirectory(options.env);
+    this.env = options.env ?? process.env;
     this.document = createStateDocument({
       name: 'webhooks',
       directory: options.directory ?? defaultStateDirectory(options.env),
@@ -88,13 +95,25 @@ export class LocalWebhookStore {
     });
   }
 
+  private key(): Promise<Buffer> {
+    this.keyPromise ??= loadOrCreateMasterKey(this.directory, this.env);
+    return this.keyPromise;
+  }
+
   private async ensureLoaded(): Promise<void> {
     this.loaded ??= (async () => {
       const text = await this.document.read(1_000_000).catch(() => undefined);
       if (!text) return;
       try {
         const parsed = JSON.parse(text) as { hooks?: unknown };
-        if (Array.isArray(parsed.hooks)) this.hooks = parsed.hooks.filter(isWebhook);
+        if (Array.isArray(parsed.hooks)) {
+          const key = await this.key();
+          this.hooks = parsed.hooks.filter(isWebhook).map((hook) => ({
+            ...hook,
+            // A legacy plaintext secret has no envelope prefix and is sealed on the next save.
+            secret: isSealedSecret(hook.secret) ? openSecret(hook.secret, key) : hook.secret,
+          }));
+        }
       } catch { /* an unreadable registry is empty, not fatal */ }
     })();
     await this.loaded;
@@ -131,8 +150,12 @@ export class LocalWebhookStore {
     return true;
   }
 
-  private persist() {
-    return this.document.write(JSON.stringify({ version: 1, hooks: this.hooks }));
+  private async persist() {
+    const key = await this.key();
+    return this.document.write(JSON.stringify({
+      version: 1,
+      hooks: this.hooks.map((hook) => ({ ...hook, secret: sealSecret(hook.secret, key) })),
+    }));
   }
 }
 

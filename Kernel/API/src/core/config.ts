@@ -447,9 +447,9 @@ export function createGatewayService(config: GatewayConfig = loadGatewayConfig()
       maxTools: positiveNumber(env.OMNIHILBRAS_MCP_MAX_TOOLS, 200),
       maxResultBytes: positiveNumber(env.OMNIHILBRAS_MCP_RESULT_BYTES, 64 * 1024),
     }),
-    tunnels: new LocalTunnelStore({ directory: config.dataDir }),
+    tunnels: new LocalTunnelStore({ directory: config.dataDir, env }),
     mitm: new LocalMitmStore({ directory: config.dataDir }),
-    proxyPools: new LocalProxyPoolStore({ directory: config.dataDir }),
+    proxyPools: new LocalProxyPoolStore({ directory: config.dataDir, env }),
     providerNodes: new LocalProviderNodeStore({ directory: config.dataDir }),
     // Passed so `GET /v1/settings` can report what this process actually loaded. `service.ts` cannot import
     // `loadGatewayConfig` — this file already imports `service.ts`, for `deploymentFrom` — so the factory

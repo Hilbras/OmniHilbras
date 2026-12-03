@@ -39,6 +39,11 @@ export function encryptBackup(payload: unknown, passphrase: string): BackupEnvel
   const key = scryptSync(secret, salt, 32, { N: KDF.N, r: KDF.r, p: KDF.p, maxmem: 64 * 1024 * 1024 });
   const cipher = createCipheriv('aes-256-gcm', key, iv);
   const data = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
+  const encoded = data.toString('base64');
+  // The importer's own ceiling, checked before returning, so an export that could never be restored
+  // fails here with a reason instead of being saved and refused later. This replaces decrypting the
+  // fresh envelope — the second scrypt pass — with the same structural check.
+  if (encoded.length > MAX_ENVELOPE_CHARS) throw new Error('The backup payload is too large to restore with this build.');
   return {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
@@ -47,7 +52,7 @@ export function encryptBackup(payload: unknown, passphrase: string): BackupEnvel
     kdf: { name: 'scrypt', salt: salt.toString('base64'), ...KDF },
     iv: iv.toString('base64'),
     tag: cipher.getAuthTag().toString('base64'),
-    data: data.toString('base64'),
+    data: encoded,
   };
 }
 
@@ -73,21 +78,37 @@ function boundedKdf(kdf: BackupEnvelope['kdf'] | undefined): { N: number; r: num
   return { N, r, p };
 }
 
-export function decryptBackup(envelope: unknown, passphrase: string): unknown {
-  const secret = assertPassphrase(passphrase);
+/**
+ * Validates an envelope without decrypting it.
+ *
+ * Export used to decrypt its own result to prove the importer would accept it, which paid the scrypt
+ * cost twice for a backup the gateway had just produced. These are the same structural bounds the
+ * importer applies; the GCM tag is checked when a restore actually decrypts.
+ */
+export function assertBackupEnvelope(envelope: unknown): asserts envelope is BackupEnvelope {
   if (!envelope || typeof envelope !== 'object') throw new Error('The backup file is not an envelope.');
   const value = envelope as Partial<BackupEnvelope>;
   if (value.format !== BACKUP_FORMAT || value.version !== BACKUP_VERSION) throw new Error('The file is not an OmniHilbras backup.');
   if (value.cipher !== 'aes-256-gcm' || value.kdf?.name !== 'scrypt') throw new Error('The backup uses an unsupported cipher.');
   if (typeof value.data !== 'string' || value.data.length > MAX_ENVELOPE_CHARS) throw new Error('The backup payload is too large.');
   if (typeof value.iv !== 'string' || typeof value.tag !== 'string' || typeof value.kdf.salt !== 'string') throw new Error('The backup is missing its encryption parameters.');
+  boundedKdf(value.kdf);
+  const salt = Buffer.from(value.kdf.salt, 'base64');
+  const iv = Buffer.from(value.iv, 'base64');
+  const tag = Buffer.from(value.tag, 'base64');
+  if (salt.length !== 16 || iv.length !== 12 || tag.length !== 16) throw new Error('The backup is missing its encryption parameters.');
+}
+
+export function decryptBackup(envelope: unknown, passphrase: string): unknown {
+  const secret = assertPassphrase(passphrase);
+  assertBackupEnvelope(envelope);
+  const value = envelope;
   const { N, r, p } = boundedKdf(value.kdf);
   // Fixed lengths, because this gateway writes 16/12/16 and accepts nothing else. Unbounded base64 strings
   // were copied and hashed before any KDF bound applied.
   const salt = Buffer.from(value.kdf.salt, 'base64');
   const iv = Buffer.from(value.iv, 'base64');
   const tag = Buffer.from(value.tag, 'base64');
-  if (salt.length !== 16 || iv.length !== 12 || tag.length !== 16) throw new Error('The backup is missing its encryption parameters.');
   const key = scryptSync(secret, salt, 32, {
     N,
     r,
