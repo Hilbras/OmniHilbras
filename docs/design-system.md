@@ -32,8 +32,9 @@ that is not one of these is a local decision that should say why it exists.
   reduced-motion user gets the final state rather than a faster animation.
 - **Density is one step.** Rows use the `text-[11px]`/`text-[13px]` pairs already in the pages;
   a new scale is a design change, not a styling choice.
-- **Right-to-left works.** Layout uses logical properties (`ps-*`, `me-*`, `text-start`) where a
-  direction matters; the Arabic catalogue in `src/i18n` exists to prove it.
+- **Right-to-left is not shipped.** An English/Arabic catalogue and an RTL provider were removed in
+  4.14.1 because no component ever read them. The dashboard is left-to-right only; a future pass needs
+  logical properties (`ps-*`, `me-*`, `text-start`) and a real translation of the pages.
 
 ## Not here yet
 

@@ -1161,7 +1161,7 @@ export class GatewayService {
          */
         // The provisioner is the contract; today it delegates to the adapter's own renewal method.
         // A lifecycle provider that implements the contract later changes this call, not the pass.
-        const provisioner = new AdapterCredentialProvisioner(adapter, this.secretStore);
+        const provisioner = new AdapterCredentialProvisioner(adapter);
         const renewed = await provisioner.refresh(credential, context);
         if (renewed) {
           await this.connectionStore?.set(connection.id, renewed);
@@ -1264,8 +1264,8 @@ export class GatewayService {
   }
 
   /** Starts background health polling so routing reflects reality without a request. */
-  startHealthMonitor(intervalMs?: number) {
-    this.healthManager.start(intervalMs);
+  startHealthMonitor(intervalMs?: number, options: { delayMs?: number } = {}) {
+    this.healthManager.start(intervalMs, options);
   }
 
   stopHealthMonitor() {
@@ -1387,6 +1387,22 @@ export class GatewayService {
 
   async listAllModels(signal?: AbortSignal): Promise<GatewayModelList> {
     return this.models.listAll(signal);
+  }
+
+  /**
+   * Drops the cached `/v1/models` projection.
+   *
+   * Connection writes invalidate it through the manager's revision; a virtual-model write is not a
+   * connection change, so its route says so explicitly rather than leaving the new public id hidden
+   * behind a cache until some unrelated connection save.
+   */
+  invalidateModelCatalog(): void {
+    this.models.invalidate();
+  }
+
+  /** The ETag for `GET /v1/models`; cheap enough to compute before building the catalogue. */
+  modelCatalogTag(): string {
+    return this.models.tag();
   }
 
 
@@ -3401,22 +3417,18 @@ export class GatewayService {
   }
 
   async stateFingerprint(): Promise<string> {
-    const connections = (await this.connections.list())
-      .map((connection) => [
-        connection.id,
-        connection.providerId,
-        connection.name,
-        connection.enabled,
-        connection.priority,
-        connection.quotaTier ?? '',
-        connection.hasCredential,
-        connection.credentialType ?? '',
-        // Model *ids*, not just their count: swapping which models are imported must notify the page.
-        connection.modelIds ?? [],
-        connection.customModelIds ?? [],
-      ])
-      .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
-    return JSON.stringify({ connections, health: this.healthManager.healthFingerprint() });
+    /**
+     * Two counters, not a rebuilt document.
+     *
+     * This used to read the whole connection list and `JSON.stringify` a projection of it once per
+     * second per SSE client; the measured cost was 6 / 17.5 / 91 ms at 10×200 / 20×500 / 30×1000
+     * models, for a string the channel only compares. Every mutation already passes through
+     * `ConnectionManager` or `HealthRegistry`, so each can report that it changed something in O(1).
+     * The health half deliberately excludes per-request `successes`/`lastCheckedAt`: including them
+     * made the fingerprint change on every successful request, which is a notification storm rather
+     * than a change to what the page shows.
+     */
+    return JSON.stringify({ connections: this.connections.stateRevision(), health: this.healthManager.healthFingerprint() });
   }
 
   /**
@@ -3717,6 +3729,13 @@ export class GatewayService {
     // The MCP surface is a cache over a store that was just replaced, and any running child belongs to a
     // record that may no longer exist. Drop both; the next request reconnects from the imported registry.
     await this.mcp?.invalidate().catch(() => undefined);
+    // The connection and model projections are caches over stores this loop wrote directly, so nothing
+    // that normally bumps their revision ran. Say so, and re-read the aliases/strategies the import
+    // may have replaced so routing does not keep the pre-restore map.
+    this.connections.markChanged();
+    this.models.invalidate();
+    await this.loadModelAliases();
+    await this.loadProviderStrategies();
 
     // Read back what the store actually holds. A write that resolves but stores nothing is the failure mode
     // that looks exactly like "the import did nothing"; the counts must describe the store, not a loop.
@@ -5813,9 +5832,17 @@ export class GatewayService {
     try { return (await this.webhookDispatcher?.deliver(event, payload)) ?? []; } catch { return []; }
   }
 
-  /** Empties the exact cache. The semantic cache, when wired, is cleared with it. */
-  async clearResponseCache(): Promise<void> {
-    await this.responseCache.clear();
+  /**
+   * Empties both caches and reports what each held.
+   *
+   * The semantic cache is opt-in, so `semantic` is `0` when it is not wired or not enabled. That is
+   * a measurement, not a failure — and it is different from the exact cache's zero, which the route
+   * also reports rather than hiding both behind `{cleared:true}`.
+   */
+  async clearResponseCache(): Promise<{ exact: number; semantic: number }> {
+    const exact = await this.responseCache.clear();
+    const semantic = this.semanticCache?.clear() ?? 0;
+    return { exact, semantic };
   }
 
   /**

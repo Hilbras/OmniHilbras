@@ -103,6 +103,7 @@ export async function handleVirtualModelsRoute(ctx: RouteContext): Promise<boole
     const input = parseBody(body);
     await validateTargets(ctx, input);
     const model = await store(ctx).save(input);
+    ctx.service.invalidateModelCatalog();
     sendJson(response, 201, { model }, origin);
     return true;
   }
@@ -115,6 +116,7 @@ export async function handleVirtualModelsRoute(ctx: RouteContext): Promise<boole
     const input = parseBody(body, id);
     await validateTargets(ctx, input);
     const model = await store(ctx).save(input);
+    ctx.service.invalidateModelCatalog();
     sendJson(response, 200, { model }, origin);
     return true;
   }
@@ -123,6 +125,7 @@ export async function handleVirtualModelsRoute(ctx: RouteContext): Promise<boole
     const id = decodeId(url.pathname);
     const deleted = await store(ctx).remove(id);
     if (!deleted) throw new ProviderError('NOT_FOUND', `Virtual model "${id}" does not exist.`, { publicMessage: 'That virtual model does not exist.' });
+    ctx.service.invalidateModelCatalog();
     sendJson(response, 200, { deleted: true, id }, origin);
     return true;
   }

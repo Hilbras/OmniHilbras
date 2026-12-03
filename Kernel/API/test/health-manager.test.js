@@ -145,3 +145,33 @@ test('background polling can be turned off with an interval of zero', () => {
   // Nothing to assert beyond not throwing: a timer that is still alive after `start(0)` is a
   // handle that keeps the process up and polls a gateway nobody asked it to poll.
 });
+
+test('a sweep probes a few adapters at a time and keeps the report order', async () => {
+  let inFlight = 0;
+  let peak = 0;
+  const adapters = Array.from({ length: 9 }, (_, index) => ({
+    id: `p${index}`,
+    name: `p${index}`,
+    capabilities: {},
+    async healthCheck() {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      return { status: 'healthy', checkedAt: '2026-01-01T00:00:00.000Z' };
+    },
+  }));
+  const manager = new HealthManager(source(adapters), { probeConcurrency: 2 });
+  const report = await manager.refresh();
+  assert.ok(peak <= 2, `a sweep ran ${peak} probes at once with a concurrency of 2`);
+  assert.deepEqual(report.providers.map((provider) => provider.providerId), adapters.map((adapter) => adapter.id));
+});
+
+test('the first sweep can be delayed out of the startup window and cancelled by stop', async () => {
+  let probes = 0;
+  const manager = new HealthManager(source([{ id: 'one', name: 'one', capabilities: {}, async healthCheck() { probes += 1; return { status: 'healthy', checkedAt: '2026-01-01T00:00:00.000Z' }; } }]));
+  manager.start(60_000, { delayMs: 40 });
+  manager.stop();
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(probes, 0, 'a stopped monitor still ran its delayed first sweep');
+});

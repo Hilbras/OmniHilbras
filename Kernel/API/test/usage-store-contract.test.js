@@ -123,8 +123,6 @@ for (const backend of backends) {
       await store.record(entry({ model: 'a' }));
       await store.record(entry({ model: 'b' }));
       const state = await store.exportState();
-      await store.clear();
-      assert.equal(await store.size(), 0);
       await store.importState(state);
       const listed = await store.list();
       assert.equal(listed.length, 2);

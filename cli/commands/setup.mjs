@@ -118,8 +118,12 @@ export const setup = {
     if (!(process.stdin.isTTY && process.stdout.isTTY)) {
       /**
        * `--yes` is what makes this usable from a script, and it is also the only way to install the
-       * shortcut without a terminal. Nothing else in this branch changes anything: the report is the point
-       * of running `setup` non-interactively, and `doctor` exists for the read-only case.
+       * shortcut without a terminal.
+       *
+       * It also **runs the gap fixes it just printed**, which is what `--yes` promised and did not do:
+       * the branch installed only the shortcut, so a scripted setup printed the same commands on every
+       * run and changed nothing. Each command is printed before it runs, and the detection is repeated
+       * afterwards so the exit code describes what is still missing rather than what was attempted.
        */
       if (flags.yes && !shortcut.pointsAtUs) {
         out.line();
@@ -132,18 +136,34 @@ export const setup = {
           out.line(`  ${out.warn(`Note: ${shortcut.foreign[0]} also provides \`omnihilbras\`; whichever directory comes first on PATH wins.`)}`);
         }
       }
+      let failedFixes = 0;
+      if (flags.yes && report.gaps.length > 0) {
+        out.line();
+        out.title(`Applying ${report.gaps.length} fix${report.gaps.length === 1 ? '' : 'es'}`);
+        for (const gap of report.gaps) {
+          out.line(`  ${gap.fix}   ${out.muted(`# ${gap.title}`)}`);
+          const code = await runFix(gap.fix);
+          if (code === 0) out.line(out.ok('  done'));
+          else {
+            failedFixes += 1;
+            out.line(out.bad(`  exited ${code} — run it yourself to see why`));
+          }
+        }
+      }
       if (!canStart) {
         out.line(out.muted('Starting the servers is the desktop app, or a checkout linked with `npm link`;'));
         out.line(out.muted('this installed command is the client.'));
       }
-      if (report.gaps.length > 0) {
-        out.title('Run these to finish setting up');
-        for (const gap of report.gaps) out.line(`  ${gap.fix}   ${out.muted(`# ${gap.title}`)}`);
+      const remaining = flags.yes && report.gaps.length > 0 ? await inspect() : report;
+      if (remaining.gaps.length > 0) {
+        out.title(flags.yes ? 'Still missing' : 'Run these to finish setting up');
+        for (const gap of remaining.gaps) out.line(`  ${gap.fix}   ${out.muted(`# ${gap.title}`)}`);
       } else {
         out.line(out.ok('Everything the gateway needs is present.'));
       }
       if (report.otherVersionCount > 0) out.line(`\n${out.muted('Other versions found; `omnihilbras doctor` lists them, `scripts/uninstall/` removes them.')}`);
-      return blocking.length > 0 ? 1 : 0;
+      const stillBlocking = remaining.gaps.some((gap) => gap.severity === 'blocking');
+      return stillBlocking || failedFixes > 0 ? 1 : 0;
     }
 
     // One interface for the whole session. Creating one per question leaks a listener per prompt, and the

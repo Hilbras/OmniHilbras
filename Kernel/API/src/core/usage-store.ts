@@ -229,9 +229,14 @@ export interface UsageStore {
   summary(query?: UsageQuery): Promise<UsageSummary>;
   /** Retention and backend, for the route that must state what window it actually covers. */
   stats?(): Promise<UsageStoreStats>;
-  /** Total records retained, for the bounded-by-construction test and the dashboard's own honesty. */
+  /**
+   * Total records retained.
+   *
+   * `stats()` reports the same count to the Usage page; this exact form is what the convergence and
+   * bounded-by-construction tests assert. It is not a clear/delete surface: nothing exposes deleting
+   * usage history, and an unreachable destructive method is not a capability.
+   */
   size(): Promise<number>;
-  clear(): Promise<void>;
   /** Encrypted-backup support, in the store's own file shape. Optional, like `ApiKeyStore`'s pair. */
   exportState?(): Promise<UsageBackupState>;
   /** Replaces every record, bounded by this store's `maxRecords` exactly as the load path is. */
@@ -478,10 +483,6 @@ export class InMemoryUsageStore implements UsageStore {
     };
   }
 
-  async clear(): Promise<void> {
-    this.records.length = 0;
-  }
-
   async exportState(): Promise<UsageBackupState> {
     return { version: usageFileVersion, records: this.records.map((record) => ({ ...record })) };
   }
@@ -636,15 +637,6 @@ export class LocalUsageStore implements UsageStore {
       // A JSON store at its bound has already dropped a record, because every write trims.
       atCapacity: this.records.length >= this.maxRecords,
     };
-  }
-
-  async clear(): Promise<void> {
-    await this.withMutation(async () => {
-      await this.ensureLoaded();
-      this.records = [];
-      this.usageDirty = false;
-      await this.persist();
-    });
   }
 
   async exportState(): Promise<UsageBackupState> {

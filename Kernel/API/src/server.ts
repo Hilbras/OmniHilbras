@@ -392,7 +392,10 @@ export async function startGatewayServer(options: {
 
   await service.loadProviderStrategies();
   await service.loadModelAliases();
-  service.startHealthMonitor();
+  // The first sweep is delayed so a gateway that just started listening answers its first requests
+  // before spending a dozen provider probes alongside them. The timer is owned by the manager, so
+  // `close()` cancels it rather than leaving a probe to run against a closed service.
+  service.startHealthMonitor(undefined, { delayMs: 2_000 });
 
   await new Promise<void>((resolve, reject) => {
     const onError = (error: Error) => {

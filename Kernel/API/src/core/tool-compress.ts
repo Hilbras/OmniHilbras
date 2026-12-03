@@ -14,11 +14,49 @@ const keepTailLines = 60;
  */
 export function compressToolResults(messages: readonly ChatMessage[]): ChatMessage[] {
   try {
+    /**
+     * Nothing long, nothing allocated.
+     *
+     * A tool result is only shortened when it has more than `longAfterLines` lines, and an ordinary
+     * one-tool conversation never does. The old code still mapped the whole array, split every tool
+     * string and built the call-id map before discovering there was nothing to compress. The scan
+     * below stops at 250 newlines per candidate, so even a huge message is not walked twice.
+     */
+    let candidate = false;
+    for (const message of messages) {
+      if (isCompressible(message) && exceedsLineLimit(message.content)) { candidate = true; break; }
+    }
+    if (!candidate) return messages as ChatMessage[];
+
     const toolNames = toolNamesByCallId(messages);
-    return messages.map((message) => compressOne(message, message.toolCallId ? toolNames.get(message.toolCallId) : undefined));
+    let changed = false;
+    const compressed = messages.map((message) => {
+      if (!isCompressible(message)) return message;
+      const next = compressOne(message, message.toolCallId ? toolNames.get(message.toolCallId) : undefined);
+      if (next !== message) changed = true;
+      return next;
+    });
+    return changed ? compressed : messages as ChatMessage[];
   } catch {
     return messages as ChatMessage[];
   }
+}
+
+/** The exact preconditions `compressOne` checks, surfaced so the scan does not repeat them. */
+function isCompressible(message: ChatMessage): message is ChatMessage & { content: string } {
+  return message.role === 'tool' && !message.isError && typeof message.content === 'string';
+}
+
+/** Counts newlines only until the threshold; a 10 MB result is not scanned to count all of them. */
+function exceedsLineLimit(text: string): boolean {
+  let lines = 1;
+  let at = -1;
+  while (lines <= longAfterLines) {
+    at = text.indexOf('\n', at + 1);
+    if (at === -1) return false;
+    lines += 1;
+  }
+  return true;
 }
 
 /** Each tool call's id mapped to the tool's name, read from the assistant turn that made the call. */

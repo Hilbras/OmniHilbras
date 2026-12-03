@@ -37,6 +37,14 @@ import { localDeployment, type DeploymentConfig } from './runtime.js';
 
 export type GatewayConfig = {
   host: string;
+  /**
+   * Whether this configuration was loaded in container mode.
+   *
+   * Reported rather than re-derived from `process.env`: a config can be built from an explicit env
+   * map (an embedder, a test, the desktop app), and reading the ambient environment in the settings
+   * route made that config describe a different process than the one it was built for.
+   */
+  container: boolean;
   port: number;
   timeoutMs: number;
   /**
@@ -241,6 +249,7 @@ export function loadGatewayConfig(env: Readonly<Record<string, string | undefine
 
   return {
     host,
+    container,
     port: parseInteger(env.OMNIHILBRAS_PORT, 20138, 'OMNIHILBRAS_PORT'),
     timeoutMs: parseInteger(env.OMNIHILBRAS_TIMEOUT_MS, 120_000, 'OMNIHILBRAS_TIMEOUT_MS'),
     streamIdleTimeoutMs: parseInteger(env.OMNIHILBRAS_STREAM_IDLE_TIMEOUT_MS, 360_000, 'OMNIHILBRAS_STREAM_IDLE_TIMEOUT_MS'),

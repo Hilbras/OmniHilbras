@@ -10,8 +10,8 @@
 export const providers = {
   name: 'providers',
   summary: 'List saved accounts, with their routing state',
-  usage: 'omnihilbras providers [provider] [--all] [--json]',
-  flags: ['--all'],
+  usage: 'omnihilbras providers [provider] [--json]',
+  flags: [],
   async run({ client, out, args }) {
     const wanted = args[0];
     const [connections, routing] = await Promise.all([client.request('/v1/connections'), client.request('/v1/routing')]);

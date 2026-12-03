@@ -17,8 +17,10 @@ import { desktopBridge } from './electronBridge';
  * already recovered". Nothing was watching, because a page that had failed made no further
  * requests to notice a change.
  *
- * So this polls. `/v1/connections` answers in about five milliseconds, so the poll is free,
- * and it is the only way a page that has already failed can learn it stopped failing.
+ * So this polls. The gateway's own `/` index answers in about a millisecond with a few hundred
+ * bytes — service, build, and the dashboard URL when one is configured — so the poll costs
+ * neither a connection-vault read nor a health sweep, and it is the only way a page that has
+ * already failed can learn it stopped failing.
  */
 const POLL_MS = 4_000;
 
@@ -77,8 +79,8 @@ export function useGatewayStatus(): GatewayState {
     void (async () => {
       try {
         // Absolute, because the gateway is on a different port from the dashboard: a
-        // relative `/v1/connections` reaches Vite, which answers with the app's own HTML —
-        // that parses as a 200 and would report the gateway as up while it is down.
+        // relative `/` reaches Vite, which answers with the app's own HTML — that parses as
+        // a 200 and would report the gateway as up while it is down.
         //
         // In the desktop app the token lives in main, so the probe goes through the bridge. A direct
         // fetch there would be cross-origin, carry no token, and report the running gateway as down.
@@ -87,12 +89,15 @@ export function useGatewayStatus(): GatewayState {
         let status: number;
         let reported: unknown;
         if (bridge) {
-          const result = await bridge.gateway.request('/v1/connections');
+          // `/` is the gateway's small JSON index: service, build and (when known) the dashboard URL.
+          // It is the same public, credential-free probe a browser gets, and it does not load or
+          // serialize the connection vault.
+          const result = await bridge.gateway.request('/');
           ok = result.ok;
           status = result.status;
           reported = result.text ? JSON.parse(result.text)?.build?.version : undefined;
         } else {
-          const response = await fetch(`${gatewayBase}/v1/connections`, {
+          const response = await fetch(`${gatewayBase}/`, {
             cache: 'no-store',
             headers: { accept: 'application/json' },
           });

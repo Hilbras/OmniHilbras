@@ -11,7 +11,6 @@ import { desktopBridge, type DesktopAppSettings, type UpdateState } from '../lib
 import { useGatewayReload } from '../lib/useGatewayStatus';
 import { useUpdateState } from '../lib/useUpdateState';
 import { copyText } from '../lib/copyText';
-import { z } from 'zod';
 import { badgeTone } from '../ui/primitives';
 import { dashboardRoutes } from '../lib/routes';
 import { Switch } from '../ui/Switch';
@@ -28,7 +27,17 @@ import { Switch } from '../ui/Switch';
 const THEME_KEY = 'omnihilbras-theme';
 const REDUCE_KEY = 'omnihilbras-reduce-motion';
 
-const portSchema = z.coerce.number().int().min(1, 'Port must be 1–65535').max(65535, 'Port must be 1–65535');
+/**
+ * One field, one rule — without a schema library.
+ *
+ * This was `z.coerce.number().int().min(1).max(65535)`, and it was the only use of `zod` in the
+ * dashboard: 115 KB raw / 28 KB gzip of dependants in a page bundle to validate a single input.
+ * The input already strips non-digits; this states the same range and returns the same message.
+ */
+export function validatePort(value: string): string | undefined {
+  const port = Number(value);
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? undefined : 'Port must be 1–65535';
+}
 
 function Toggle({ label, detail, checked, disabled, onChange }: { label: string; detail?: string; checked: boolean; disabled?: boolean; onChange: (next: boolean) => void }) {
   return (
@@ -239,8 +248,7 @@ export function SettingsContent() {
             <input value={port} onChange={(event) => {
             const next = event.target.value.replace(/[^0-9]/g, '');
             setPort(next);
-            const parsed = portSchema.safeParse(next);
-            setPortError(parsed.success ? undefined : parsed.error.issues[0]?.message);
+            setPortError(validatePort(next));
           }} inputMode="numeric" disabled={!bridge} className="input mt-1 block !h-9 !w-32 !rounded-lg !border-line !bg-surface-2 !px-2 !font-mono !text-xs" />
           </label>
           <button type="button" onClick={() => void saveDesktop({ gatewayPort: Number(port) }, 'Gateway port')} disabled={!bridge || Boolean(saving) || Boolean(portError) || Number(port) === preferences?.gatewayPort} className="btn-ghost !px-3 !py-2 !text-xs disabled:opacity-40"><Save className="h-3.5 w-3.5" aria-hidden="true" />{saving === 'Gateway port' ? 'Restarting' : 'Apply and restart'}</button>

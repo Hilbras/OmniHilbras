@@ -1,69 +1,30 @@
 import type { ProviderAdapter, ProviderCredential, ProviderRequestContext } from './index.js';
-import type { ConnectionSecretStore } from './runtime.js';
 
 /**
- * One contract for a credential's lifecycle, with the Core owning *when* and the adapter owning *how*.
+ * One contract for a credential's renewal, with the Core owning *when* and the adapter owning *how*.
  *
  * `CredentialLifecycle` already answers "has this expired?" without a request. This is the other
- * half: describe what the credential is, refresh it when the adapter can, and revoke it by removing
- * the secret from the store. It wraps the adapter methods the renewal pass already trusts, so the
- * first implementation changes no wire behavior; lifecycle providers can adopt it without each one
- * teaching the Core a new branch.
+ * half: renew the credential through the adapter method the renewal pass already trusts, so the
+ * first implementation changes no wire behavior and lifecycle providers can adopt it without each
+ * one teaching the Core a new branch.
+ *
+ * **Only `refresh` remains.** `describe` and `revoke` were never called: describing a credential is
+ * what `CredentialLifecycle` and `listConnectionsWithExpiry` already do, and no route revokes one
+ * (removing the connection does that). A contract method with no caller is a promise the system does
+ * not keep, so the seam is as wide as its one use.
  */
-export type CredentialDescription = {
-  type: ProviderCredential['type'];
-  expiresAt?: string;
-  /** Within the renewal window, or already past it. */
-  expiring: boolean;
-  /** The adapter has a renewal path. */
-  renewable: boolean;
-  /** The store can forget it. */
-  revocable: boolean;
-};
-
 export interface CredentialProvisioner {
-  describe(credential: ProviderCredential, now?: number): CredentialDescription;
   refresh(credential: ProviderCredential, context?: ProviderRequestContext): Promise<ProviderCredential | undefined>;
-  revoke(connectionId: string): Promise<boolean>;
 }
 
 export type ProvisionerAdapter = Pick<ProviderAdapter, 'renewCredential'> & { isCredentialExpired?: ProviderAdapter['isCredentialExpired'] };
 
-const defaultRenewalWindowMs = 30 * 60_000;
-
 export class AdapterCredentialProvisioner implements CredentialProvisioner {
-  constructor(
-    private readonly adapter: ProvisionerAdapter,
-    private readonly secrets: Pick<ConnectionSecretStore, 'delete'>,
-    private readonly renewalWindowMs = defaultRenewalWindowMs,
-  ) {}
-
-  describe(credential: ProviderCredential, now = Date.now()): CredentialDescription {
-    const expiresAt = credential.type === 'oauth' && typeof credential.expiresAt === 'string' ? credential.expiresAt : undefined;
-    const expires = expiresAt ? Date.parse(expiresAt) : Number.NaN;
-    let expiring = false;
-    if (Number.isFinite(expires)) {
-      const horizon = now + this.renewalWindowMs;
-      expiring = typeof this.adapter.isCredentialExpired === 'function'
-        ? this.adapter.isCredentialExpired(credential, horizon) === true
-        : expires <= horizon;
-    }
-    return {
-      type: credential.type,
-      ...(expiresAt ? { expiresAt } : {}),
-      expiring,
-      renewable: typeof this.adapter.renewCredential === 'function',
-      revocable: true,
-    };
-  }
+  constructor(private readonly adapter: ProvisionerAdapter) {}
 
   async refresh(credential: ProviderCredential, _context?: ProviderRequestContext) {
     if (typeof this.adapter.renewCredential !== 'function') return undefined;
     const renewed = await this.adapter.renewCredential(credential);
     return renewed ?? undefined;
-  }
-
-  revoke(connectionId: string) {
-    return this.secrets.delete(connectionId);
   }
 }

@@ -19,3 +19,12 @@ test('the threshold decides a hit, and the entry expires', async () => {
   now += 200;
   assert.equal(await cache.get('summarize the quarterly revenue report'), undefined);
 });
+
+test('clear drops every entry and reports how many it dropped', async () => {
+  const cache = new SemanticCache({ threshold: 0.99, ttlMs: 60_000 });
+  await cache.set('summarize the quarterly revenue report', { answer: 'x' });
+  await cache.set('write a poem about the sea', { answer: 'y' });
+  assert.equal(cache.clear(), 2, 'clear did not report the entries it dropped');
+  assert.equal(await cache.get('summarize the quarterly revenue report'), undefined, 'an entry survived the clear');
+  assert.equal(cache.clear(), 0, 'a second clear reported entries that were already gone');
+});

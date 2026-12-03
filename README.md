@@ -29,7 +29,7 @@
   </p>
 </div>
 
-**Current version: 4.14.0**
+**Current version: 4.14.1**
 
 OmniHilbras sits between your application and the model providers you already use. It gives every client
 one OpenAI-compatible endpoint, keeps credentials on your machine, and decides which saved account serves

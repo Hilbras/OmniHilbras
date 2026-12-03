@@ -47,6 +47,36 @@ export class ModelCatalog {
   constructor(private readonly deps: ModelCatalogDeps) {}
 
   /**
+   * The last connection-backed catalogue, keyed by the connection revision.
+   *
+   * `/v1/models` used to rebuild and serialize the whole catalogue on every request: measured 162 ms
+   * build + 20 ms stringify, 1.77 MB at 10k models. The catalogue is a pure projection of the saved
+   * connections, so the manager's revision is enough to know the projection is still current — and
+   * checking it costs one integer, not a vault read. Virtual-model writes invalidate explicitly
+   * because they are not part of that revision.
+   */
+  private cache?: { revision: number; list: GatewayModelList };
+
+  /** Bumped by `invalidate()`, so a virtual-model write changes the tag without touching connections. */
+  private epoch = 0;
+
+  /** Drops the cached catalogue. Called by a virtual-model write; connection writes bump the revision. */
+  invalidate(): void {
+    this.cache = undefined;
+    this.epoch += 1;
+  }
+
+  /**
+   * A strong-enough validator for `If-None-Match`: the two things the projection can change on.
+   *
+   * Connection writes bump the manager revision; virtual-model writes bump `epoch`. Computing this
+   * does not read the vault or build the catalogue, so a 304 costs almost nothing.
+   */
+  tag(): string {
+    return `W/"models-${this.deps.connections.stateRevision()}-${this.epoch}"`;
+  }
+
+  /**
    * What a client should see.
    *
    * A provider that cannot list its models is reported in `unavailable` rather than omitted, so the
@@ -54,6 +84,8 @@ export class ModelCatalog {
    * letting the operator wonder whether the toggle worked.
    */
   async listAll(signal?: AbortSignal): Promise<GatewayModelList> {
+    const revision = this.deps.connections.stateRevision();
+    if (this.cache?.revision === revision) return this.cache.list;
     const connections = (await this.deps.connections.list()).filter((connection) => connection.enabled && connection.hasCredential);
     if (connections.length > 0) {
       const models: Array<Model & { modelId: string }> = connections.flatMap((connection) => connection.modelIds.map((modelId) => {
@@ -118,7 +150,9 @@ export class ModelCatalog {
           });
         }
       }
-      return { models, unavailable };
+      const list: GatewayModelList = { models, unavailable };
+      this.cache = { revision, list };
+      return list;
     }
 
     const results = await Promise.all((await this.deps.activeAdapters()).map(async (adapter) => {

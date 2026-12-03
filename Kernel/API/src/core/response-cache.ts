@@ -145,11 +145,14 @@ export class ResponseCache {
     this.touch();
   }
 
-  async clear(): Promise<void> {
+  /** Empties the cache and reports how many entries were dropped, so the route can say what it did. */
+  async clear(): Promise<number> {
+    const dropped = this.entries.size;
     this.entries.clear();
     this.stats.entries = 0;
     this.dirty = true;
     await this.flush();
+    return dropped;
   }
 
   private touch(): void {

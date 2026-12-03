@@ -462,7 +462,7 @@ export function ApiKeysContent() {
                         <span className={`rounded-full border px-2 py-0.5 font-mono text-[9px] ${apiKey.budget === undefined ? 'border-line-strong bg-surface-2 text-muted' : badgeTone.warn}`}>
                           {apiKey.budget === undefined
                             ? 'no budget'
-                            : `$${spends[apiKey.id]?.usd.toFixed(2) ?? '0.00'} spent · $${apiKey.budget.usd ?? '—'} / ${apiKey.budget.period}`}
+                            : `$${spends[apiKey.id]?.usd.toFixed(2) ?? '—'} spent · $${apiKey.budget.usd ?? '—'} / ${apiKey.budget.period}`}
                         </span>
                         <button type="button" onClick={() => openLimits(apiKey)} disabled={busyKeyId !== null} aria-label={`Set limits for ${apiKey.name}`} className="rounded-md px-1.5 py-0.5 font-mono text-[9px] text-gold-text hover:bg-gold-soft disabled:opacity-50">
                           change

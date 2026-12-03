@@ -44,7 +44,24 @@ export async function handleInferenceRoute(ctx: RouteContext): Promise<boolean> 
     }
 
     if (request.method === 'GET' && url.pathname === '/v1/models') {
+      /**
+       * A validator before the projection.
+       *
+       * The catalogue is 1.77 MB at 10k models, and a client that polls it (or a dashboard that
+       * reloads after a state event) already has the previous copy. The tag costs two integers — the
+       * connection revision and the virtual-model epoch — so a matching `If-None-Match` answers 304
+       * without reading or serializing anything.
+       */
+      const tag = service.modelCatalogTag();
+      const conditional = request.headers['if-none-match'];
+      if (typeof conditional === 'string' && conditional === tag) {
+        if (origin) response.setHeader('access-control-allow-origin', origin);
+        response.writeHead(304, { etag: tag });
+        response.end();
+        return true;
+      }
       const result = await service.listAllModels(signal);
+      response.setHeader('etag', tag);
       sendJson(response, 200, {
         object: 'list',
         data: result.models.map(toOpenAIModel),

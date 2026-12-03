@@ -41,25 +41,42 @@ export function estimateTokens(text: string | undefined | null): number | undefi
  */
 export function estimatePromptTokens(messages: readonly unknown[] | undefined): number | undefined {
   if (!messages || messages.length === 0) return undefined;
-  const text = messages
-    .map((message) => {
-      if (typeof message === 'string') return message;
-      if (message && typeof message === 'object') {
-        const record = message as { content?: unknown; tool_calls?: unknown; name?: unknown };
-        const parts: string[] = [];
-        if (typeof record.content === 'string') parts.push(record.content);
-        else if (Array.isArray(record.content)) {
-          for (const part of record.content) {
-            const text = (part as { text?: unknown })?.text;
-            if (typeof text === 'string') parts.push(text);
-          }
+  /**
+   * Summed, not joined.
+   *
+   * The old version built one string of the whole conversation (with a separator per message) just to
+   * count its length — a full copy of the prompt on a path that runs when a provider reports no
+   * usage. The result is the same heuristic, computed from lengths. `\n` between messages and ` `
+   * between a message's own parts are counted explicitly, so the estimate does not drift.
+   */
+  let length = 0;
+  let firstMessage = true;
+  for (const message of messages) {
+    let messageLength = 0;
+    let firstPart = true;
+    const addPart = (part: string) => {
+      if (part.length === 0) return;
+      if (!firstPart) messageLength += 1;
+      messageLength += part.length;
+      firstPart = false;
+    };
+    if (typeof message === 'string') addPart(message);
+    else if (message && typeof message === 'object') {
+      const record = message as { content?: unknown; tool_calls?: unknown; name?: unknown };
+      if (typeof record.content === 'string') addPart(record.content);
+      else if (Array.isArray(record.content)) {
+        for (const part of record.content) {
+          const text = (part as { text?: unknown })?.text;
+          if (typeof text === 'string') addPart(text);
         }
-        if (record.name && typeof record.name === 'string') parts.push(record.name);
-        if (record.tool_calls !== undefined) parts.push(JSON.stringify(record.tool_calls));
-        return parts.join(' ');
       }
-      return '';
-    })
-    .join('\n');
-  return estimateTokens(text);
+      if (record.name && typeof record.name === 'string') addPart(record.name);
+      if (record.tool_calls !== undefined) addPart(JSON.stringify(record.tool_calls));
+    }
+    if (messageLength === 0) continue;
+    if (!firstMessage) length += 1;
+    length += messageLength;
+    firstMessage = false;
+  }
+  return length === 0 ? undefined : Math.max(1, Math.ceil(length / CHARS_PER_TOKEN));
 }

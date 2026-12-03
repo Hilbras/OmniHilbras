@@ -1,5 +1,6 @@
 import type { RouteContext } from './route-context.js';
 import type { GatewayConfig } from '../core/config.js';
+import { isLoopbackHostname } from '../core/index.js';
 import { sendJson } from '../core/http.js';
 import { CODEX } from '@omnihilbras/sdk-codex';
 import { gatewayBuild } from '../core/build-info.js';
@@ -102,8 +103,17 @@ function publicSettings(config: GatewayConfig) {
   return {
     host: config.host,
     port: config.port,
-    /** Loopback is enforced twice, so this is always true; shown because a reader will want to know it is enforced. */
-    localOnly: true,
+    /**
+     * Whether this listener is actually loopback-only, computed from the bind host rather than asserted.
+     *
+     * The route said `true` unconditionally on the reasoning that loopback is enforced twice. That is
+     * true in local mode and false in a container, where `OMNIHILBRAS_CONTAINER=1` permits `0.0.0.0`
+     * and the shipped Dockerfile sets both — so the one deployment that is *not* local-only was the
+     * one told it was.
+     */
+    localOnly: isLoopbackHostname(config.host),
+    /** Container mode is the explicit opt-in that can widen the bind; reported from the loaded config. */
+    container: config.container,
     timeoutMs: config.timeoutMs,
     /** The stream's own budgets, so a slow reasoning provider is visible in the settings rather than inferred. */
     streamIdleTimeoutMs: config.streamIdleTimeoutMs,

@@ -77,4 +77,17 @@ export class SemanticCache {
     this.entries.push({ vector: this.embedder(text), value, expiresAt: this.now() + this.ttlMs });
     while (this.entries.length > this.maxEntries) this.entries.shift();
   }
+
+  /**
+   * Drops every entry and reports how many were dropped.
+   *
+   * `DELETE /v1/cache` advertised that it emptied this cache too, while the route cleared only the
+   * exact one and answered `{cleared:true}` either way. A cache that survives a clear is how an
+   * operator concludes a prompt is still being answered from a stale similarity match.
+   */
+  clear(): number {
+    const dropped = this.entries.length;
+    this.entries.length = 0;
+    return dropped;
+  }
 }

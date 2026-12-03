@@ -51,8 +51,6 @@ type SidebarItem = {
   icon: typeof LayoutDashboard;
   to: string;
   page: DashboardPage;
-  /** A route that does not exist yet renders as a disabled "soon" entry. */
-  pending?: boolean;
 };
 
 // No Overview entry: that page was a mockup with no data source, and it is gone. `/` now lands on
@@ -113,22 +111,6 @@ function SidebarLink({ item, activePage, collapsed, onNavigate }: { item: Sideba
     ? 'group flex w-full items-center justify-center rounded-lg px-2 py-2.5 text-left transition-colors'
     : 'group flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors';
 
-  if (item.pending) {
-    return (
-      <button
-        type="button"
-        disabled
-        className={`${baseClass} cursor-not-allowed text-muted/55`}
-        title={collapsed ? `${item.label} · coming soon` : 'Coming in the next dashboard slice'}
-        aria-label={`${item.label}, coming soon`}
-      >
-        <Icon className="h-[17px] w-[17px] shrink-0" aria-hidden="true" />
-        {!collapsed && <span className="flex-1 text-left">{item.label}</span>}
-        {!collapsed && <span className="rounded-full border border-line-strong px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wide">Soon</span>}
-      </button>
-    );
-  }
-
   return (
     <Link
       to={item.to}
@@ -156,8 +138,9 @@ function Sidebar({ onClose, onOpenSearch, activePage, collapsed, onToggleCollaps
    *
    * Polling is what makes recovery work: a page whose only request already failed makes no
    * further requests, so nothing would ever notice the gateway coming back and the offline
-   * message would be the last thing the tab ever said. `/v1/connections` answers in about
-   * five milliseconds, so the poll costs nothing.
+   * message would be the last thing the tab ever said. The probe is the gateway's `/` index —
+   * a few hundred bytes with the build version — so the poll neither reads nor serializes the
+   * connection vault.
    */
   const { reachable, problem, buildVersion } = status;
   const gatewayUp = reachable !== false;

@@ -126,3 +126,30 @@ test('the header is on the wire, not only in the request object', async () => {
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('a Go error names Go, not the Zen catalogue it was copied from', async () => {
+  const go = new OpenCodeGoAdapter({ transport: transport() });
+  await assert.rejects(
+    () => go.validateCredential(undefined, {}),
+    (error) => {
+      assert.match(error.message, /OpenCode Go/, 'the credential error did not name this provider');
+      assert.doesNotMatch(error.message, /OpenCode Zen/, 'the credential error still names another provider');
+      assert.match(error.publicMessage ?? '', /OpenCode Go/);
+      return true;
+    },
+  );
+
+  const emptyCatalog = {
+    async request() { return { status: 200, headers: new Headers(), data: {} }; },
+    async *stream() { /* not used */ },
+  };
+  const withEmptyCatalog = new OpenCodeGoAdapter({ transport: emptyCatalog });
+  await assert.rejects(
+    () => withEmptyCatalog.listModels({ credential }),
+    (error) => {
+      assert.match(error.message, /OpenCode Go model list/);
+      assert.doesNotMatch(error.message, /OpenCode Zen/);
+      return true;
+    },
+  );
+});

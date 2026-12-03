@@ -185,7 +185,9 @@ export function assertGatewayPath(path) {
   const url = new URL(path, 'http://127.0.0.1');
   if (url.origin !== 'http://127.0.0.1') throw new Error('Gateway requests must stay on the local gateway.');
   if (url.pathname.startsWith('//') || url.pathname.includes('..')) throw new Error('Gateway request path is invalid.');
-  if (!url.pathname.startsWith('/v1/') && url.pathname !== '/health') throw new Error(`Gateway path ${url.pathname} is not allowed.`);
+  // `/` is the gateway's public JSON index — the same handful of bytes a browser gets. The
+  // dashboard's liveness poll uses it instead of downloading and parsing the connection vault.
+  if (!url.pathname.startsWith('/v1/') && url.pathname !== '/health' && url.pathname !== '/') throw new Error(`Gateway path ${url.pathname} is not allowed.`);
   return `${url.pathname}${url.search}`;
 }
 

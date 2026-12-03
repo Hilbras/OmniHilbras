@@ -142,12 +142,12 @@ that holds is one a machine re-derives.
 
 | Surface | Lines | Provider ids named | Note |
 | --- | --- | --- | --- |
-| `Kernel/API/src/core/routing.ts` | 960 | **0** | provider-agnostic; `isRetryableFailure` judges an unreadable answer a provider fault |
+| `Kernel/API/src/core/routing.ts` | 969 | **0** | provider-agnostic; `isRetryableFailure` judges an unreadable answer a provider fault |
 | `Kernel/API/src/core/provider-resolver.ts` | 358 | 1 | enforced by a test that greps the file; the per-provider tables live in `provider-client-identity.ts` and `provider-responses-lane.ts` it reads |
 | `Kernel/API/src/core/circuit-breaker.ts` | 192 | **0** | per-connection closed → open → half-open; counts what it refused |
 | `Kernel/API/src/core/request-executor.ts` | 1070 | **0** | the failover loop, the attempt ledger, the ordering |
-| `Kernel/API/src/core/connection-manager.ts` | 383 | **0** | one error mapper, one catalog merge, one lock scope |
-| `Kernel/API/src/core/service.ts` | 6154 | 55 | every `.onDemand()` registration, in one constructor; the provider-neutral tool rounds (local + MCP) |
+| `Kernel/API/src/core/connection-manager.ts` | 425 | **0** | one error mapper, one catalog merge, one lock scope |
+| `Kernel/API/src/core/service.ts` | 6181 | 55 | every `.onDemand()` registration, in one constructor; the provider-neutral tool rounds (local + MCP) |
 | `Kernel/API/src/core/mcp-client.ts` | 556 | **0** | outbound MCP: stdio and Streamable HTTP, initialize / tools/list / tools/call, bounded results |
 | `Kernel/API/src/core/mcp-registry.ts` | 472 | **0** | the live surface: namespacing, allow/deny, failure cooldown, execution |
 | `Kernel/API/src/core/mcp-servers.ts` | 356 | **0** | the operator's registry; header and env values are never projected |
@@ -157,11 +157,11 @@ that holds is one a machine re-derives.
 | `Kernel/API/src/core/http.ts` | 361 | **0** | the vocabulary every route shares |
 | `Kernel/API/src/routes/oauth.ts` | 967 | 14 | the module a provider split would help most |
 | `Kernel/API/src/routes/connections.ts` | 441 | 1 | one OpenRouter save shortcut, the generic quota route, the build stamp, and the route that forgets an added model |
-| `Kernel/API/src/routes/inference.ts` | 2092 | **0** | `/v1/models`, `/v1/chat/completions`, `/v1/responses`, `/v1/messages` (Anthropic shape + SSE), the video path constants, the per-request MCP opt-out, and the auth gate |
+| `Kernel/API/src/routes/inference.ts` | 2109 | **0** | `/v1/models`, `/v1/chat/completions`, `/v1/responses`, `/v1/messages` (Anthropic shape + SSE), the video path constants, the per-request MCP opt-out, and the auth gate |
 | `Kernel/API/src/routes/api-keys.ts` | 162 | **0** | the key list, the one mutable setting, and the PATCH that either pauses or renames — never both |
 | `Kernel/API/src/routes/status.ts` | 220 | **0** | `/health`, `/`, `/v1/system`, `/v1/routing`, and the build stamp |
 | `Kernel/API/src/core/codexCallbackListener.ts` | 92 | **0** | the loopback socket a registered redirect points at |
-| `Kernel/API/src/server.ts` | 639 | **1** | refuses a half-configured Codex OAuth override at startup, dispatches the video and MCP surfaces, and gives every request the id its record will carry |
+| `Kernel/API/src/server.ts` | 642 | **1** | refuses a half-configured Codex OAuth override at startup, dispatches the video and MCP surfaces, and gives every request the id its record will carry |
 
 **The Core was far more provider-neutral than it looked.** The non-zero cells above are the entire
 provider-specific surface of the gateway core, and none of it is a scattered conditional — it is a

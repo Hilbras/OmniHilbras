@@ -474,7 +474,7 @@ export class OpenCodeGoAdapter implements ProviderAdapter {
     });
     const data = response.data?.data;
     if (!Array.isArray(data)) {
-      throw new ProviderError('INVALID_RESPONSE', 'The OpenCode Zen model list is missing data.', { providerId: this.id });
+      throw new ProviderError('INVALID_RESPONSE', 'The OpenCode Go model list is missing data.', { providerId: this.id });
     }
     return data
       .map((entry) => (typeof entry?.id === 'string' ? entry.id.trim() : ''))
@@ -502,9 +502,9 @@ export class OpenCodeGoAdapter implements ProviderAdapter {
    */
   async validateCredential(credential: ProviderCredential | undefined, context: ProviderRequestContext = {}): Promise<CredentialValidation> {
     if (credential?.type === 'none' || !credential?.value) {
-      throw new ProviderError('AUTHENTICATION_FAILED', 'An OpenCode Zen API key is required.', {
+      throw new ProviderError('AUTHENTICATION_FAILED', 'An OpenCode Go API key is required.', {
         providerId: this.id,
-        publicMessage: 'An OpenCode Zen API key is required.',
+        publicMessage: 'An OpenCode Go API key is required.',
       });
     }
     const startedAt = performance.now();
@@ -587,9 +587,9 @@ export class OpenCodeGoAdapter implements ProviderAdapter {
     const payload = response.data as ResponsesPayload & MessagesPayload;
     if (payload?.error) {
       const reason = typeof payload.error === 'string' ? payload.error : payload.error.message;
-      throw new ProviderError('PROVIDER_REQUEST_FAILED', reason ? `OpenCode Zen rejected the request: ${reason}` : 'OpenCode Zen rejected the request.', {
+      throw new ProviderError('PROVIDER_REQUEST_FAILED', reason ? `OpenCode Go rejected the request: ${reason}` : 'OpenCode Go rejected the request.', {
         providerId: this.id,
-        publicMessage: reason ? `OpenCode Zen rejected the request: ${reason}` : 'OpenCode Zen rejected the request.',
+        publicMessage: reason ? `OpenCode Go rejected the request: ${reason}` : 'OpenCode Go rejected the request.',
       });
     }
     return isResponses ? toResponsesChatResponse(payload, request.model, this.id) : toMessagesChatResponse(payload, request.model, this.id);
@@ -605,9 +605,9 @@ export class OpenCodeGoAdapter implements ProviderAdapter {
     const id = request.model.includes('/') ? request.model.slice(request.model.lastIndexOf('/') + 1) : request.model;
     if (!supported) throw unsupportedLane(request.model, id, this.id, this.name);
     if (lane !== 'chat') {
-      throw new ProviderError('NOT_SUPPORTED', `Streaming is not implemented for OpenCode Zen models on the ${lane} lane.`, {
+      throw new ProviderError('NOT_SUPPORTED', `Streaming is not implemented for OpenCode Go models on the ${lane} lane.`, {
         providerId: this.id,
-        publicMessage: `Streaming is not implemented for this OpenCode Zen model. Use a non-streaming request.`,
+        publicMessage: `Streaming is not implemented for this OpenCode Go model. Use a non-streaming request.`,
       });
     }
     if (isFreeTierModel(id)) {
@@ -637,7 +637,7 @@ export class OpenCodeGoAdapter implements ProviderAdapter {
         status: 'unavailable',
         verified: 'credential',
         checkedAt: new Date().toISOString(),
-        message: error instanceof Error ? error.message : 'The OpenCode Zen model list could not be read.',
+        message: error instanceof Error ? error.message : 'The OpenCode Go model list could not be read.',
       };
     }
   }
@@ -817,7 +817,7 @@ export class OpenCodeGoAdapter implements ProviderAdapter {
     const gated = isZenFreeTierRefusal(403, payload) || /freetiererror|free tier/i.test(reason ?? '');
     // One sentence, shared with OpenCode Console, which reaches the same models through the same
     // contract and must not describe the same refusal differently.
-    return zenFreeTierRefusal({ providerId: this.id, model, label: 'OpenCode Zen', contractSatisfied: satisfied, gated, ...(reason ? { providerReason: reason } : {}) });
+    return zenFreeTierRefusal({ providerId: this.id, model, label: 'OpenCode Go', contractSatisfied: satisfied, gated, ...(reason ? { providerReason: reason } : {}) });
   }
 
 

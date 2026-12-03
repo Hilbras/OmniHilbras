@@ -1,6 +1,6 @@
 # Spec: OmniHilbras Gateway and Provider SDK
 
-**Status:** Current — release 4.14.0
+**Status:** Current — release 4.14.1
 
 This document is the contract behind the gateway and its provider packages. It is intentionally more
 specific than the [README](../README.md): a route, an error code or a provider boundary written here is
@@ -223,6 +223,8 @@ The first local gateway exposes:
   `'static-catalog'` so a labelled heuristic is never passed off as measured. The same fields survive
   connection save, restart and `POST /v1/connections/:id/models/refresh` and are shown on the provider
   page; prices are indexed by a fixed slot order, so an output-only quote cannot become an input price.
+  The projection is cached against the connection revision and served with a weak `ETag`; a matching
+  `If-None-Match` answers `304` without reading the vault or serializing the catalogue.
 - `GET /v1/connections` — connection metadata without credentials, plus `credentialExpiresAt` and `credentialState` (`valid`, `expiring`, `expired`, `unknown`, `none`). The expiry is the OAuth credential's own, the same field the renewal pass filters on: `expiring` means the pass will renew it inside its window, `expired` means renewal did not happen or was refused, and `none` is a deliberately keyless connection rather than an unreadable one. A connection's refused refresh is recorded against **that connection**, not its provider, so one dead account cannot mark a live sibling.
 - `POST /v1/connections/:providerId/check` — validate a candidate API key for any provider without
   saving it. Accepts `{ apiKey }`, and optionally `endpoint` for a proxied or self-hosted provider; a
@@ -283,7 +285,7 @@ The first local gateway exposes:
 - **A full id a catalog lists is the model, not a prefix.** NVIDIA publishes `nvidia/nemotron-3.5-super-vl-120b-a12b`, and `nvidia` is also its provider id; stripping that namespace sent `nemotron-3.5-super-vl-120b-a12b` upstream and returned `404 page not found`, while `nv/nvidia/…` worked. When any connected catalog owns the whole string, the request is left intact and routing finds the connection that lists it; a provider prefix is removed only when the whole id is not a catalog entry. The provider still receives the catalog's upstream `u` value when one is recorded. `provider-prefix.test.js` pins the NVIDIA collision and the TokenRouter `deepseek/…` analogue.
 - **Bare model names.** A bare name (no `provider/` prefix) that no connection lists is routed only to a provider that declares its family (`claude`, `gpt`, `gemini`). A `claude-*` name with only an OpenAI connection is refused, not billed to OpenAI. A name a connection lists still routes to that connection.
 - `GET /v1/logs/stream` — a server-sent event stream of each finished request, as it is recorded. Each event is the usage record's fields: time, model, provider, connection, outcome, error code, attempt count and request id. It carries no message content, prompt or credential. Management route: requires a key when management enforcement is on.
-- `GET /v1/events` — a server-sent event stream of **change notifications** for the dashboard (Phase 4). The gateway computes a cheap, secret-free fingerprint of its connection list and stored health counters once a second; when it changes it emits `data: {"type":"state","at":"…"}`. **The channel never carries connections, credentials or usage** — only "something changed, refresh" — so the client refetches its real data and keeps its polling fallback. It detects changes from any source (a route mutation, the periodic health monitor, a token renewal) without instrumenting each one, and a slow consumer drops notifications safely. Management route: requires a key when management enforcement is on.
+- `GET /v1/events` — a server-sent event stream of **change notifications** for the dashboard (Phase 4). The gateway compares two counters — the connection revision and the health registry's displayed-state revision — once a second; when either changes it emits `data: {"type":"state","at":"…"}`. It does not rebuild or serialize the connection list (that cost 6–91 ms per client per second), and per-request successes/check timestamps are deliberately excluded so a routine request is not a notification. **The channel never carries connections, credentials or usage** — only "something changed, refresh" — so the client refetches its real data and keeps its polling fallback. It detects changes from any source (a route mutation, the periodic health monitor, a token renewal) without instrumenting each one, and a slow consumer drops notifications safely. Management route: requires a key when management enforcement is on.
 - `PUT /v1/providers/:providerId/strategy` — set how a provider's connections share traffic: `priority` (the default, the first connection by priority serves), `round-robin` (connections at one priority take turns), or `fastest` (prefer the lowest measured latency). Body `{"strategy": "round-robin"}`; any other value is a 400. Management route: requires a key when management enforcement is on. `GET /v1/routing` reports each set strategy under `strategies`.
 - `PUT /v1/connections/:id` — save or update a connection. Credentials are stated as **`apiKey`**, or as **`credential: "none"`** for a provider that needs no key at all: the two are mutually exclusive and the gateway refuses a body that carries both, an unknown `credential` value, or neither — a missing key is still an error, so "no credential" cannot be reached by forgetting. Before 1.86.0 the route called the API-key parser unconditionally, which made every keyless provider unsavable; Ollama is the card that exercises this. A discovered **model metadata map** (display name, context window, modalities, and per-1M prices) is preserved across a save that does not supply one, and replaced by one that does; it was silently dropped on every save before 1.62.0. An **`id`** names the account to write, which is how **Edit** updates one row instead of adding a second; omitting it reuses the provider's existing connection. The response carries **`duplicate`** when the credential is already saved — `identical` for an API key that is already stored (the existing account comes back and nothing is written) and `updated` for the same sign-in again (it renews the account that holds it) — so a client can say which account this is rather than appearing to add a twin. The check compares a vault-local **fingerprint** of the credential within the provider that owns it, so two accounts of one vendor stay distinct. A record that stores its own credential is compared under its own provider id; a migration-era alias that carries `credentialConnectionId` is compared under the owner whose vault entry it reads.
   An optional **`quotaTier`** (`paid` / `cheap` / `free`, Phase 6) marks the account's allowance tier. Routing prefers paid, then cheap, then free, before the existing priority, so a free account is the automatic fallback when a paid sibling can no longer serve; an unknown value is a 400, and a record with no tier keeps its old placement. Combos need no separate surface: a **virtual model** (`/v1/virtual-models`) already resolves one id to an ordered, strategy-driven list of connections — that is the combo.
@@ -329,7 +331,8 @@ The first local gateway exposes:
   exists to preserve.
 - `GET /v1/settings` — the configuration **this process loaded**, after defaults, parsing and validation.
   Read-only, and it answers `405` to anything else rather than accepting a write that does nothing. Reports
-  `host`, `port`, `localOnly`, the four resilience values, `corsOrigins`, `dataDir`, the provider base URLs,
+  `host`, `port`, `localOnly` (computed from the bind host, so it is false in container mode), `container`
+  (whether `OMNIHILBRAS_CONTAINER` opted into a non-loopback bind), the four resilience values, `corsOrigins`, `dataDir`, the provider base URLs,
   a `codex` readiness block (`configured`, whether the client in effect is the operator's own or the public
   Codex CLI client, and the redirect URI in effect) so the dashboard can explain a sign-in before the user
   clicks rather than after,
@@ -444,7 +447,9 @@ The first local gateway exposes:
   connection whose adapter declares `rerank`. No connection declares it today, so the route answers
   `501 NOT_SUPPORTED` rather than inventing scores; it is a capability surface, not a lexical
   fallback. Usage is recorded like any other billable request.
-- `DELETE /v1/cache` — empties the exact response cache. The cache serves direct service calls only;
+- `DELETE /v1/cache` — empties the exact response cache **and** the opt-in semantic cache, answering
+  `{cleared: true, exact: <n>, semantic: <n>}` with the entries each held (semantic is `0` when it is not
+  enabled). The cache serves direct service calls only;
   **client requests are never deduplicated** (a load invariant asserted in `load.test.js`). TTL,
   entry count, persistence and the opt-in local semantic layer are
   `OMNIHILBRAS_RESPONSE_CACHE_TTL_MS`, `_ENTRIES`, `_PERSIST=1`, and `OMNIHILBRAS_SEMANTIC_CACHE=1`
@@ -545,7 +550,7 @@ account" means. Returns `{ authorizeUrl, flowId, expiresAt, pollIntervalSec }`; 
 - `GET /v1/observability` — gateway stats: uptime, version, per-store counts.
 The dashboard reads these four stores read-only on `/dashboard/mitm`, `/dashboard/proxy-pools`, `/dashboard/tunnels` and `/dashboard/skills`: a page shows only fields the gateway returned, prints a `NOT_SUPPORTED` refusal verbatim, and never starts a timer that changes a success state.
 - `GET /v1/observability/request-details` — the opt-in request-detail store, filtered by `?requestId=` and bounded by `?limit=` (max 200). When no store is configured the route answers `{data: [], enabled: false, reason}` rather than inventing details; with one, each row carries only request id, time, model, provider, a sanitised error line, tool names and schema byte counts — never a prompt, response, header or credential. The store is enabled with `OMNIHILBRAS_REQUEST_DETAILS=1`, writes `request-details.json` under the data directory, and is bounded by record count (200), age (7 days) and file bytes (512 KiB). It is deliberately separate from `UsageRecord`, whose keys are asserted to contain no content field.
-- `GET /v1/pxpipe` — pipe health check.
+- `GET /v1/pxpipe` — **configuration status, not a health probe.** Answers `{pxpipe: "configured"|"not_configured", probed: false}` from the loaded `OMNIHILBRAS_PXPIPE_URL`; neither value claims the far end answers. `GET /v1/token-saver` reports whether a configured pipe actually ran for a request.
 - `GET /v1/locale` — list locales. `GET /v1/locale/:lang` — locale strings.
 - `GET /v1/runtime/opencode` — whether the OpenCode server is installed, where, and whether a
   service answers. `POST /v1/runtime/opencode/install` — download the official release for this

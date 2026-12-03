@@ -6,8 +6,6 @@ import { attachRequestId } from '../core/request-context.js';
 import { enforceBudget, getExplicitProviderId, getExplicitConnectionId, toPublicAttempt } from './inference.js';
 import type { AudioSpeechRequest, AudioTranscriptionRequest } from '../core/types.js';
 
-const notImplemented = (name: string) => new ProviderError('NOT_SUPPORTED', `${name} is not implemented yet.`, { publicMessage: `${name} is not implemented yet.` });
-
 export async function handleMediaRoute(ctx: RouteContext): Promise<boolean> {
   const { request, response, url, service, options, origin, signal } = ctx;
 

@@ -65,6 +65,14 @@ export function TokenSaverContent() {
   const cache = stats?.cache;
   const savers = Array.isArray(stats?.savers) ? stats.savers : [];
   const byProvider = Array.isArray(stats?.byProvider) ? stats.byProvider : [];
+  /**
+   * A missing field is `—`, not zero.
+   *
+   * `?? 0` turned a partial response into a measured-looking "0 tokens saved" and "0 / 0 requests",
+   * which is a claim the gateway did not make. Zero is a real value and still renders as zero; only
+   * `undefined` — no data for that field — renders as absent.
+   */
+  const metric = (value: number | undefined, format: (value: number) => string = String) => value === undefined ? '—' : format(value);
 
   return (
     <div id="token-saver" className="space-y-5">
@@ -83,10 +91,10 @@ export function TokenSaverContent() {
       {error && <p role="alert" className="rounded-xl border border-danger/25 bg-danger/10 px-3 py-2 text-xs text-danger">{error}</p>}
 
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Savings">
-        <div className="card p-4"><p className="muted text-[10px] uppercase tracking-wide">Estimated saved</p><p className="mt-1 font-mono text-xl">{loading ? <Skeleton className="h-6 w-20" /> : formatTokens(stats?.totalTokensSaved ?? 0)}</p><p className="muted mt-1 text-[10px]">tokens</p></div>
-        <div className="card p-4"><p className="muted text-[10px] uppercase tracking-wide">Bytes avoided</p><p className="mt-1 font-mono text-xl">{loading ? <Skeleton className="h-6 w-20" /> : formatBytes(stats?.totalBytesSaved ?? 0)}</p><p className="muted mt-1 text-[10px]">prompt payload</p></div>
-        <div className="card p-4"><p className="muted text-[10px] uppercase tracking-wide">Requests compressed</p><p className="mt-1 font-mono text-xl">{loading ? <Skeleton className="h-6 w-24" /> : `${stats?.requestsWithSavings ?? 0} / ${stats?.requests ?? 0}`}</p><p className="muted mt-1 text-[10px]">with savings / all requests</p></div>
-        <div className="card p-4"><p className="muted text-[10px] uppercase tracking-wide">Provider cache</p><p className="mt-1 font-mono text-xl">{loading ? <Skeleton className="h-6 w-24" /> : `${formatTokens(cache?.read ?? 0)} / ${formatTokens(cache?.write ?? 0)}`}</p><p className="muted mt-1 text-[10px]">read / write tokens</p></div>
+        <div className="card p-4"><p className="muted text-[10px] uppercase tracking-wide">Estimated saved</p><p className="mt-1 font-mono text-xl">{loading ? <Skeleton className="h-6 w-20" /> : metric(stats?.totalTokensSaved, formatTokens)}</p><p className="muted mt-1 text-[10px]">tokens</p></div>
+        <div className="card p-4"><p className="muted text-[10px] uppercase tracking-wide">Bytes avoided</p><p className="mt-1 font-mono text-xl">{loading ? <Skeleton className="h-6 w-20" /> : metric(stats?.totalBytesSaved, formatBytes)}</p><p className="muted mt-1 text-[10px]">prompt payload</p></div>
+        <div className="card p-4"><p className="muted text-[10px] uppercase tracking-wide">Requests compressed</p><p className="mt-1 font-mono text-xl">{loading ? <Skeleton className="h-6 w-24" /> : stats?.requests === undefined ? '—' : `${metric(stats.requestsWithSavings)} / ${stats.requests}`}</p><p className="muted mt-1 text-[10px]">with savings / all requests</p></div>
+        <div className="card p-4"><p className="muted text-[10px] uppercase tracking-wide">Provider cache</p><p className="mt-1 font-mono text-xl">{loading ? <Skeleton className="h-6 w-24" /> : cache === undefined ? '—' : `${metric(cache.read, formatTokens)} / ${metric(cache.write, formatTokens)}`}</p><p className="muted mt-1 text-[10px]">read / write tokens</p></div>
       </section>
 
       <section className="card p-4" aria-label="Token saver analysis">

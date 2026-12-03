@@ -36,6 +36,39 @@ surfaces, (2) performance hotspots, (3) defects the repository itself admits are
   regenerated and an offline test requires every card to have a row.
 - **F12 (first batch):** audio and video-gate behaviour tests.
 
+### Phase 2 shipped in 4.14.1
+
+- **H-02:** `/v1/models` caches its projection against the connection revision and answers a matching
+  `If-None-Match` with a 304 from a weak tag; a virtual-model write invalidates it explicitly.
+- **H-03:** a health sweep probes at most three adapters at once (order preserved), and the startup sweep
+  is delayed 2 s so the first requests are not competing with a dozen credential probes. `stop()` cancels
+  the delayed kickoff.
+- **D-01 (dashboard liveness):** the 4 s poll asks the gateway's `/` index — a few hundred bytes with the
+  build version — instead of downloading and parsing `/v1/connections` (2.93 MB at 20×500). The desktop
+  path guard allows `/` for the same reason.
+- **D-02 (state fingerprint):** `stateFingerprint` is now two counters, not a rebuilt and stringified
+  connection list: `ConnectionManager` bumps a revision on every write, `HealthRegistry` bumps a displayed-
+  state revision on failures/error changes, and routine successes are excluded.
+- **X-12:** `DELETE /v1/cache` clears the semantic cache too and reports `{exact, semantic}` counts.
+- **X-13:** `setup --yes` runs the gap fixes without a TTY, then re-inspects so its exit code describes
+  what is still missing.
+- **X-14:** `providers --all` is removed from the declared flags and the docs; it was parsed and ignored.
+- **X-15:** `/v1/settings` computes `localOnly` from the bind host and reports `container` from the loaded
+  config, so a container on `0.0.0.0` no longer claims to be loopback-only.
+- **X-16:** `/v1/pxpipe` reports `configured`/`not_configured` with `probed: false`; it never claimed a
+  health verdict it had not measured.
+- **X-17:** a missing spend/cache/token figure renders as `—`, not `0`; zero remains zero.
+- **X-18:** the unused English/Arabic catalogue, RTL provider and catalogue-only test are deleted; the
+  migration/design docs say the dashboard is English-only.
+- **X-19:** OpenCode Go errors name OpenCode Go, not OpenCode Zen, with an adapter test.
+- **X-20:** the unused media stub, the unreachable "Soon" branch, `UsageStore.clear`, and the never-called
+  `CredentialProvisioner.describe/revoke` are removed.
+- **P-03/P-04/P-05:** tool-result compression returns the original array when nothing is long; prompt-token
+  estimation sums lengths instead of joining the conversation; fixed SQLite statements are prepared once.
+- **D-04 (bundle):** the single-field port schema no longer bundles zod; the dependency is removed.
+- **F12 (second batch):** behaviour tests for prompts, webhooks (and `/v1/webhooks/test`), workspaces,
+  provider nodes and `/v1/pxpipe`.
+
 ---
 
 ## Priority model

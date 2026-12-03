@@ -76,6 +76,14 @@ export type HealthProbeSource = {
 
 const defaultHealthIntervalMs = 60_000;
 const defaultFailureThreshold = 3;
+/**
+ * How many adapter probes one sweep runs at once.
+ *
+ * Three is a compromise, not a measurement of provider capacity: enough to finish a sweep of a dozen
+ * providers in a few rounds, few enough that a health pass cannot occupy every slot the gateway's own
+ * traffic needs.
+ */
+const defaultProbeConcurrency = 3;
 
 export class HealthManager {
   private readonly registry: HealthRegistry;
@@ -83,18 +91,23 @@ export class HealthManager {
   private intervalMs: number;
   private failureThreshold: number;
   private timer?: ReturnType<typeof setInterval>;
+  /** The delayed first sweep, when `start` was asked to keep it out of the first-request window. */
+  private kickoff?: ReturnType<typeof setTimeout>;
   /** The most recent sweep, served to every `GET /health` until the next one lands. */
   private lastHealth: HealthReport | undefined;
   /** The sweep in flight, so concurrent callers share one rather than each starting one. */
   private inFlight: Promise<HealthReport> | undefined;
+  /** How many adapters one sweep probes at once. Small enough to leave the request path room. */
+  private readonly probeConcurrency: number;
 
   constructor(
     private readonly source: HealthProbeSource,
-    options: { now?: () => number; recoveryCooldownMs?: number; maxRecoveryCooldownMs?: number; intervalMs?: number; failureThreshold?: number; persistCooldown?: (key: string, cooldown: ModelCooldown | undefined) => void; onPass?: (report: HealthReport) => void } = {},
+    options: { now?: () => number; recoveryCooldownMs?: number; maxRecoveryCooldownMs?: number; intervalMs?: number; failureThreshold?: number; probeConcurrency?: number; persistCooldown?: (key: string, cooldown: ModelCooldown | undefined) => void; onPass?: (report: HealthReport) => void } = {},
   ) {
     this.registry = new HealthRegistry(options.now ?? (() => Date.now()), options.recoveryCooldownMs, options.maxRecoveryCooldownMs, options.persistCooldown);
     this.intervalMs = options.intervalMs ?? defaultHealthIntervalMs;
     this.failureThreshold = options.failureThreshold ?? defaultFailureThreshold;
+    this.probeConcurrency = Math.max(1, options.probeConcurrency ?? defaultProbeConcurrency);
     this.onPass = options.onPass;
   }
 
@@ -122,8 +135,14 @@ export class HealthManager {
     if (this.timer) this.start();
   }
 
-  /** Starts polling so routing reflects reality without waiting for a request. */
-  start(intervalMs = this.intervalMs) {
+  /**
+   * Starts polling so routing reflects reality without waiting for a request.
+   *
+   * `delayMs` exists for the **startup** sweep. A gateway that probes every provider on the same tick
+   * it starts listening spends its first seconds competing with the first requests; a short delay
+   * lets the server answer, then measures. Direct callers and tests keep the default of zero.
+   */
+  start(intervalMs = this.intervalMs, options: { delayMs?: number } = {}) {
     this.stop();
     this.intervalMs = intervalMs;
     if (intervalMs <= 0) return;
@@ -131,10 +150,21 @@ export class HealthManager {
       void this.refresh();
     }, intervalMs);
     (this.timer as { unref?: () => void }).unref?.();
-    void this.refresh();
+    const delayMs = Math.max(0, options.delayMs ?? 0);
+    if (delayMs === 0) {
+      void this.refresh();
+      return;
+    }
+    this.kickoff = setTimeout(() => {
+      this.kickoff = undefined;
+      void this.refresh();
+    }, delayMs);
+    (this.kickoff as { unref?: () => void }).unref?.();
   }
 
   stop() {
+    if (this.kickoff) clearTimeout(this.kickoff);
+    this.kickoff = undefined;
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
   }
@@ -204,7 +234,25 @@ export class HealthManager {
 
   private async sweep(signal?: AbortSignal): Promise<HealthReport> {
     const adapters = await this.source.adapters(signal);
-    const providers = await Promise.all(adapters.map((adapter) => this.probe(adapter, signal)));
+    /**
+     * Bounded, not all at once.
+     *
+     * `Promise.all` over every adapter started every health probe on the same tick: thirteen real
+     * requests, each carrying a credential, competing with the traffic the sweep exists to describe
+     * (measured 8.45 s for one such pass). A small worker pool keeps the same total work and the same
+     * per-adapter timeout while leaving the gateway's own request path room to answer. Order is
+     * preserved by index, so the report still reads in adapter order.
+     */
+    const providers = new Array<GatewayProviderHealth>(adapters.length);
+    let next = 0;
+    const worker = async () => {
+      for (;;) {
+        const index = next++;
+        if (index >= adapters.length) return;
+        providers[index] = await this.probe(adapters[index]!, signal);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(this.probeConcurrency, adapters.length) }, worker));
     const report: HealthReport = {
       status: providers.some((provider) => provider.status !== 'healthy') ? 'degraded' : 'ok',
       checkedAt: new Date().toISOString(),

@@ -12,10 +12,11 @@ navigation offline with the cached dashboard or `public/offline.html`. **It neve
 
 ## Languages
 
-`src/i18n` carries English and Arabic catalogues. The locale comes from `navigator.language` for the
-session; the provider sets `dir="rtl"` for Arabic. The catalogue is deliberately small and covers the
-shell and the new spend labels; a missing message falls back to English and the parity test
-(`tests/i18n.test.js`) fails on a gap.
+There is no shipped language switch. A small English/Arabic catalogue and an RTL provider existed,
+but they wrapped only the marketing entry and no component called `useI18n()`, so two languages were
+declared and none was applied. The dead subsystem and its catalogue-only test were removed in 4.14.1;
+translating the dashboard is a feature, not a repair. A future RTL pass must audit side-specific
+utility classes rather than assume the layout is already direction-neutral.
 
 ## Accessibility
 

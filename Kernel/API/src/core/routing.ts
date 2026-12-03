@@ -264,6 +264,15 @@ function modelKey(providerId: string, modelId: string) {
 
 export class HealthRegistry {
   private readonly state = new Map<string, { failures: number; successes: number; lastFailureAt?: number; lastCheckedAt?: string; lastLatencyMs?: number; lastError?: string }>();
+  /**
+   * Changes only when a field the dashboard shows changes.
+   *
+   * The fingerprint used to serialize every entry, including `successes` and `lastCheckedAt`, so every
+   * successful request produced a different fingerprint — the real-time channel then notified every
+   * client on every request. Successes are not displayed and `lastCheckedAt` is in the health report;
+   * failures and the last error are what a page reacts to.
+   */
+  private revision = 0;
   /** Cooldowns per `<connection or provider>:<model>`, each with the ladder level that produced its wait. */
   private modelCooldowns = new Map<string, ModelCooldown>();
 
@@ -291,6 +300,9 @@ export class HealthRegistry {
   recordSuccess(providerId: string, latencyMs: number, checkedAt = new Date().toISOString()) {
     const current = this.state.get(providerId) ?? { failures: 0, successes: 0 };
     this.state.set(providerId, { failures: 0, successes: current.successes + 1, lastCheckedAt: checkedAt, lastLatencyMs: latencyMs });
+    // A success is displayed only by clearing a failure count or an error; a routine success on an
+    // already-healthy provider leaves the page's state identical and must not notify anyone.
+    if (current.failures > 0 || current.lastError !== undefined) this.revision += 1;
   }
 
   /**
@@ -305,11 +317,13 @@ export class HealthRegistry {
   noteLoginRefused(key: string, reason: string) {
     const current = this.state.get(key) ?? { failures: 0, successes: 0 };
     this.state.set(key, { ...current, lastError: `AUTHENTICATION_FAILED: ${reason}` });
+    this.revision += 1;
   }
 
   recordFailure(providerId: string, errorCode: string, errorMessage: string) {
     const current = this.state.get(providerId) ?? { failures: 0, successes: 0 };
     this.state.set(providerId, { ...current, failures: current.failures + 1, lastFailureAt: this.now(), lastCheckedAt: new Date().toISOString(), lastError: `${errorCode}: ${errorMessage}` });
+    this.revision += 1;
   }
 
   /**
@@ -393,23 +407,18 @@ export class HealthRegistry {
   }
 
   forget(providerId: string) {
-    this.state.delete(providerId);
+    if (this.state.delete(providerId)) this.revision += 1;
   }
 
   /**
-   * A cheap, stable string over the stored health state, for change detection (Phase 4).
+   * A cheap, stable string over the stored health state, for change detection.
    *
-   * Read from the in-memory map only — it never probes a provider — so the real-time state channel can poll
-   * it every second without spending a request. It changes when a failure, success, error or check time
-   * changes, which is exactly what the dashboard needs to know to refresh. Sorted so map order cannot make
-   * two identical states look different.
+   * It never probes a provider and no longer serializes the map: every mutation that changes a field a
+   * page shows increments a counter, and this returns it. Sorted mapping is what it replaced — it made
+   * two identical states compare equal but cost O(providers) per SSE client per second.
    */
   fingerprint(): string {
-    return JSON.stringify(
-      [...this.state.entries()]
-        .map(([key, value]) => [key, value.failures, value.successes, value.lastError ?? '', value.lastCheckedAt ?? ''])
-        .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-    );
+    return String(this.revision);
   }
 }
 

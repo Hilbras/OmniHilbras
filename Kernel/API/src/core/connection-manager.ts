@@ -144,6 +144,39 @@ export class ConnectionManager {
   ) {}
 
   /**
+   * A counter that changes on every write this manager performs.
+   *
+   * The dashboard's real-time channel needs "did anything the page shows change?", and it used to
+   * answer by rebuilding the whole connection list and stringifying it once per second **per SSE
+   * client** — 6 / 17.5 / 91 ms at 10×200 / 20×500 / 30×1000 models. A write already knows it
+   * changed something, so it can say so in O(1) instead.
+   *
+   * Direct store writes that bypass this manager (a credential renewal, a coalesced usage counter)
+   * do not bump it, and deliberately: none of them changes a field the fingerprint covers.
+   */
+  private revision = 0;
+
+  /** The current revision, for a fingerprint that must bit-compare two states cheaply. */
+  stateRevision(): number {
+    return this.revision;
+  }
+
+  private bump(): void {
+    this.revision += 1;
+  }
+
+  /**
+   * Records a write performed outside this manager.
+   *
+   * A backup restore replaces the store's records wholesale; no save/remove method runs, so nothing
+   * would bump the revision or drop the cached model catalogue. The restore path calls this once it
+   * has committed.
+   */
+  markChanged(): void {
+    this.bump();
+  }
+
+  /**
    * The store, or a named failure.
    *
    * Six methods used to open with this same two-line check, and each had to remember it. A missing
@@ -293,7 +326,9 @@ export class ConnectionManager {
         };
       }
       if (signal?.aborted) throw new ProviderError('CANCELLED', 'The connection save was cancelled.', { providerId: input.providerId });
-      return this.storeCall('The local connection', (store) => store.save(saveInput, credential));
+      const saved = await this.storeCall('The local connection', (store) => store.save(saveInput, credential));
+      this.bump();
+      return saved;
     });
   }
 
@@ -302,6 +337,7 @@ export class ConnectionManager {
     return this.deps.lock(async () => {
       const updated = await this.storeCall('The local model catalog', (store) => store.updateModels(connectionId, modelIds));
       if (!updated) throw new ProviderError('NOT_FOUND', 'The local connection was not found.');
+      this.bump();
       return updated;
     });
   }
@@ -317,6 +353,7 @@ export class ConnectionManager {
     return this.deps.lock(async () => {
       const updated = await this.storeCall('The local model catalog', (store) => store.removeModels(connectionId, modelIds));
       if (!updated) throw new ProviderError('NOT_FOUND', 'No added model on that connection matched.');
+      this.bump();
       return updated;
     });
   }
@@ -324,12 +361,14 @@ export class ConnectionManager {
   async remove(connectionId: string): Promise<void> {
     const removed = await this.deps.lock(() => this.storeCall('The local connection', (store) => store.remove(connectionId)));
     if (!removed) throw new ProviderError('NOT_FOUND', 'The local connection was not found.');
+    this.bump();
   }
 
   async setResilience(connectionId: string, resilience: Partial<ResilienceSettings>): Promise<ConnectionRecord> {
     return this.deps.lock(async () => {
       const updated = await this.storeCall('The connection settings', (store) => store.updateResilience(connectionId, resilience));
       if (!updated) throw new ProviderError('NOT_FOUND', 'The local connection was not found.');
+      this.bump();
       return updated;
     });
   }
@@ -344,6 +383,7 @@ export class ConnectionManager {
     return this.deps.lock(async () => {
       const updated = await this.storeCall('The connection responsibility', (store) => store.setResponsibility(connectionId, responsibility));
       if (!updated) throw new ProviderError('NOT_FOUND', 'The local connection was not found.');
+      this.bump();
       return updated;
     });
   }
@@ -353,6 +393,7 @@ export class ConnectionManager {
     return this.deps.lock(async () => {
       const updated = await this.storeCall('The connection state', (store) => store.setEnabled(connectionId, enabled));
       if (!updated) throw new ProviderError('NOT_FOUND', 'The local connection was not found.');
+      this.bump();
       return updated;
     });
   }
@@ -378,6 +419,7 @@ export class ConnectionManager {
     const merged = [...new Set([...discovered.map((model) => model.id), ...(record.customModelIds ?? [])])];
     const updated = await store.updateModels(connectionId, merged, modelMetaFor(discovered), { replace: true });
     if (!updated) throw new ProviderError('NOT_FOUND', 'That connection no longer exists.', { providerId: connectionId });
+    this.bump();
     return updated;
   }
 }
