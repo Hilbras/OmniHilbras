@@ -1,6 +1,6 @@
 # Spec: OmniHilbras Gateway and Provider SDK
 
-**Status:** Current — release 4.14.3
+**Status:** Current — release 4.14.4
 
 This document is the contract behind the gateway and its provider packages. It is intentionally more
 specific than the [README](../README.md): a route, an error code or a provider boundary written here is
@@ -371,7 +371,10 @@ The first local gateway exposes:
   that reported cache or reasoning fields at all, because a sum of 0 cannot tell "the provider said zero" from
   "the provider said nothing". **`retained` (4.13.0)** names what the store actually keeps —
   `{ backend, maxRecords, records, oldestAt, atCapacity }` — so a window older than `oldestAt` reads as dropped
-  history rather than as zero usage; the page prints that sentence when `atCapacity` is true. A gateway started
+  history rather than as zero usage; the page prints that sentence when `atCapacity` is true. The priced
+  summary view is cached for at most 15 s per gateway, keyed by the store's record revision and the model
+  catalog, so an idle page does not re-price 50k records on every poll while a new request or a price edit
+  invalidates it immediately. A gateway started
   without a usage store answers `recording: false`
   with empty totals rather than zeros that read as "nothing was spent". Behind the admin key when enforcement is
   on, with

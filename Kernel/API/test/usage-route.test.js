@@ -469,3 +469,24 @@ test('view=rows answers the table without running the window aggregation', async
   const invalid = await gw.getUsage('?view=all');
   assert.equal(invalid.status, 400);
 });
+
+test('an idle page reuses the priced summary, and a new request invalidates it', async (t) => {
+  const gw = await gateway();
+  t.after(() => gw.close());
+  await (await gw.post({})).json();
+
+  let summaries = 0;
+  const original = gw.usage.summary.bind(gw.usage);
+  gw.usage.summary = async (query) => { summaries += 1; return original(query); };
+
+  const first = await (await gw.getUsage()).json();
+  const second = await (await gw.getUsage()).json();
+  assert.equal(summaries, 1, 'a second poll with no new traffic re-aggregated the whole store');
+  assert.deepEqual(second, first, 'the cached summary differs from the one it reuses');
+
+  // The store revision is part of the key: a new record must not hide behind the cache.
+  await (await gw.post({})).json();
+  const third = await (await gw.getUsage()).json();
+  assert.equal(summaries, 2, 'a new request was served from the old summary');
+  assert.equal(third.totals.requests, 2);
+});

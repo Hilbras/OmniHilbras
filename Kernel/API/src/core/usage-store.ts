@@ -230,6 +230,14 @@ export interface UsageStore {
   /** Retention and backend, for the route that must state what window it actually covers. */
   stats?(): Promise<UsageStoreStats>;
   /**
+   * A counter that changes whenever the retained records change.
+   *
+   * The usage route caches its priced summary briefly; without a revision it would either serve a new
+   * request's absence for the whole TTL or never cache. Optional so a third-party store still satisfies
+   * the interface — an absent revision means the route does not cache.
+   */
+  revision?(): number;
+  /**
    * Total records retained.
    *
    * `stats()` reports the same count to the Usage page; this exact form is what the convergence and
@@ -436,6 +444,7 @@ export class InMemoryUsageStore implements UsageStore {
   private readonly records: UsageRecord[] = [];
   private readonly sequence = { value: 0 };
   private readonly maxRecords: number;
+  private storeRevision = 0;
 
   constructor(options: InMemoryUsageStoreOptions = {}) {
     const max = options.maxRecords ?? defaultMaxUsageRecords;
@@ -451,6 +460,7 @@ export class InMemoryUsageStore implements UsageStore {
     // comments about, so it is not a gap worth reopening.
     const record = normalizeRecord({ ...entry, id: nextId(this.sequence) });
     this.records.unshift(record);
+    this.storeRevision += 1;
     // Trim on write, so the bound holds even if nothing ever calls `list`. A store bounded only on read is a
     // store that grows until the first read.
     if (this.records.length > this.maxRecords) this.records.length = this.maxRecords;
@@ -470,6 +480,10 @@ export class InMemoryUsageStore implements UsageStore {
 
   async size(): Promise<number> {
     return this.records.length;
+  }
+
+  revision(): number {
+    return this.storeRevision;
   }
 
   async stats(): Promise<UsageStoreStats> {
@@ -493,6 +507,7 @@ export class InMemoryUsageStore implements UsageStore {
     this.records.length = 0;
     this.records.push(...next.records.slice(0, this.maxRecords));
     this.sequence.value = highestSequence(this.records);
+    this.storeRevision += 1;
   }
 }
 
@@ -521,6 +536,7 @@ export class LocalUsageStore implements UsageStore {
   private loaded = false;
   private usageDirty = false;
   private usageFlushTimer?: ReturnType<typeof setTimeout>;
+  private storeRevision = 0;
 
   constructor(options: LocalUsageStoreOptions = {}) {
     this.path = options.path ?? join(options.directory ?? defaultConnectionDirectory(), 'usage.json');
@@ -574,6 +590,7 @@ export class LocalUsageStore implements UsageStore {
       this.sequence += 1;
       const record = normalizeRecord({ ...entry, id: `req_${this.sequence.toString(36)}` });
       this.records.unshift(record);
+      this.storeRevision += 1;
       if (this.records.length > this.maxRecords) this.records.length = this.maxRecords;
       // Usage is a report, not the answer. Writing and `fsync`ing the whole file per request put a
       // disk write on the hot path; keep the record in memory and coalesce the write.
@@ -625,6 +642,10 @@ export class LocalUsageStore implements UsageStore {
     return this.records.length;
   }
 
+  revision(): number {
+    return this.storeRevision;
+  }
+
   async stats(): Promise<UsageStoreStats> {
     await this.mutationQueue;
     await this.ensureLoaded();
@@ -663,6 +684,7 @@ export class LocalUsageStore implements UsageStore {
       this.sequence = highestSequence(this.records);
       try {
         await this.persist();
+        this.storeRevision += 1;
       } catch (error) {
         this.records = previous;
         this.sequence = previousSequence;

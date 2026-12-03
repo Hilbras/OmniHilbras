@@ -29,6 +29,18 @@ import { sendJson } from '../core/http.js';
  */
 export const usagePath = '/v1/usage';
 
+/**
+ * The priced summary, held briefly per gateway.
+ *
+ * A page poll every 10 s re-prices and re-buckets every matched record even when nothing arrived
+ * between polls; at 50k that is a measurable walk for an unchanged answer. The key includes the store's
+ * record revision and the model-catalog tag (a price change matters), so new traffic or a connection
+ * edit invalidates immediately; the TTL only stops an idle page from repeating work. Paged/filtered
+ * views are not cached — the rows differ and the summary is still one pass.
+ */
+const summaryCache = new WeakMap<object, { key: string; at: number; body: unknown }>();
+const summaryCacheTtlMs = 15_000;
+
 /** Outcomes, as an allowlist rather than a cast: an unknown value is a caller bug, not a passthrough. */
 const outcomes: readonly UsageOutcome[] = ['success', 'failure', 'cancelled'];
 
@@ -156,6 +168,22 @@ export async function handleUsageRoute(context: RouteContext): Promise<boolean> 
       sendJson(response, 200, { recording: true, period, records: rows.slice(offset) }, origin);
       return true;
     }
+    const revision = store.revision?.();
+    const cacheKey = revision === undefined ? undefined : JSON.stringify({
+      // The raw query, not the resolved `query`: `period` is resolved against `new Date()` on every
+      // request, so a key built from it changes every millisecond and never hits.
+      search: url.search,
+      period,
+      offset,
+      pageSize,
+      revision,
+      catalog: service.modelCatalogTag(),
+    });
+    const cached = cacheKey === undefined ? undefined : summaryCache.get(service);
+    if (cacheKey !== undefined && cached && cached.key === cacheKey && Date.now() - cached.at <= summaryCacheTtlMs) {
+      sendJson(response, 200, cached.body, origin);
+      return true;
+    }
     const summary = await store.summary(query);
     // Totals and cost cover every retained record that matches; only the listed rows are capped. A cap
     // applied to the store query would shrink the totals with it, so the page would report fewer requests
@@ -189,7 +217,7 @@ export async function handleUsageRoute(context: RouteContext): Promise<boolean> 
     // What this store actually retains. Without it the page cannot tell "7 days" from "the last 15 hours",
     // and the window selector looks broken because every window above the cap returns the same rows.
     const retained = await store.stats?.();
-    sendJson(response, 200, {
+    const body = {
       recording: true,
       period,
       ...(retained ? { retained } : {}),
@@ -203,7 +231,9 @@ export async function handleUsageRoute(context: RouteContext): Promise<boolean> 
         // never, so the route returns nothing when every record was priced.
         caveat: pricingCaveat(priced),
       },
-    }, origin);
+    };
+    if (cacheKey !== undefined) summaryCache.set(service, { key: cacheKey, at: Date.now(), body });
+    sendJson(response, 200, body, origin);
     return true;
   } catch (error) {
     // A store that cannot be read is a report that is missing, not a request that failed. Only a

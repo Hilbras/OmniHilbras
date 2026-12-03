@@ -137,6 +137,14 @@ surfaces, (2) performance hotspots, (3) defects the repository itself admits are
   usage record and settle their spend — the internal turns a client route never sees are no longer
   invisible.
 
+### Follow-ups shipped in 4.14.4
+
+- **U-02:** the priced `/v1/usage` summary is cached for at most 15 s per gateway. The key is the store's
+  record revision plus the model-catalog tag, so a new request or a price/connection edit invalidates it
+  immediately; the TTL only stops an idle page from re-pricing every matched record on every 10 s poll.
+  Paged/filtered views and `view=rows` are unchanged. Usage stores expose `revision()`, asserted for both
+  SQLite and JSON by the contract suite.
+
 ---
 
 ## Priority model

@@ -101,6 +101,7 @@ export class SqliteUsageStore implements UsageStore {
   private loaded = false;
   private closed = false;
   private mutationQueue: Promise<void> = Promise.resolve();
+  private storeRevision = 0;
   /**
    * Fixed statements, prepared once.
    *
@@ -287,6 +288,7 @@ export class SqliteUsageStore implements UsageStore {
       const seq = this.nextSeq;
       const record = normalizeRecord({ ...entry, id: `req_${seq.toString(36)}` });
       this.insert(record);
+      this.storeRevision += 1;
       // Trim by sequence, not by a subquery over the whole table: one DELETE against the primary key.
       const cutoff = seq - this.maxRecords;
       if (cutoff > 0) this.statement('DELETE FROM records WHERE seq <= ?').run(cutoff);
@@ -314,6 +316,10 @@ export class SqliteUsageStore implements UsageStore {
     await this.ensureLoaded();
     const row = this.statement('SELECT COUNT(*) AS count FROM records').all()[0];
     return Number(row?.count ?? 0);
+  }
+
+  revision(): number {
+    return this.storeRevision;
   }
 
   async stats(): Promise<UsageStoreStats> {
@@ -348,6 +354,7 @@ export class SqliteUsageStore implements UsageStore {
         // Newest-first input; insert oldest-first so sequence order stays chronological.
         for (const record of [...next.records].reverse().slice(-this.maxRecords)) this.insert(record);
         this.db.exec('COMMIT');
+        this.storeRevision += 1;
       } catch (error) {
         this.db.exec('ROLLBACK');
         throw error;

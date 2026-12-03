@@ -57,6 +57,21 @@ for (const backend of backends) {
     }
   });
 
+  test(`[${backend.name}] the revision changes on a write and not otherwise`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), `usage-${backend.name}-`));
+    try {
+      const store = backend.make(dir);
+      assert.equal(typeof store.revision, 'function', 'the route cannot cache without a revision');
+      const before = store.revision();
+      assert.equal(store.revision(), before, 'reading the revision changed it');
+      await store.record(entry());
+      assert.ok(store.revision() > before, 'a recorded request did not change the revision');
+      await store.flush?.();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test(`[${backend.name}] query filters by provider, model, outcome and limit`, async () => {
     const dir = mkdtempSync(join(tmpdir(), `usage-${backend.name}-`));
     try {
