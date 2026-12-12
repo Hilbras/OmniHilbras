@@ -12,7 +12,7 @@
   },
   "type": "module",
   "bin": {
-    "omnihilbras": "./bin/omnihilbras.mjs"
+    "omnihilbras": "bin/omnihilbras.mjs"
   },
   "files": [
     "bin",
