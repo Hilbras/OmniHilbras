@@ -1,11 +1,24 @@
 {
   "name": "@hilbras/omnihilbras",
   "version": "5.0.0-rc.3",
-  "private": true,
+  "description": "The OmniHilbras local AI gateway, dashboard and CLI in one command.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Hilbras/OmniHilbras.git"
+  },
+  "engines": {
+    "node": ">=24"
+  },
   "type": "module",
   "bin": {
     "omnihilbras": "./bin/omnihilbras.mjs"
   },
+  "files": [
+    "bin",
+    "src",
+    "server"
+  ],
   "scripts": {
     "typecheck": "node --check src/main.mjs",
     "test": "node --test --experimental-test-isolation=none test/*.test.mjs"
