@@ -224,7 +224,9 @@ function UpdatePopup({
             </h2>
             <p className="muted mt-1 text-xs">
               {download || install
-                ? 'Install it here, or copy the command and run it in a terminal.'
+                ? state.installMethod === 'deb'
+                  ? 'The app downloads and verifies the package; the system installer performs the privileged install.'
+                  : 'Install it here, or copy the command and run it in a terminal.'
                 : 'Copy the command, stop the gateway, then run it in a terminal.'}
             </p>
           </div>
@@ -274,8 +276,14 @@ function UpdatePopup({
             }}
             className="btn-gold mt-4 !px-3 !py-2 !text-xs"
           >
-            {state.installMethod === 'deb' ? 'Open installer' : 'Install and restart'}
+            {state.installMethod === 'deb' ? 'Open system installer' : 'Install and restart'}
           </button>
+        )}
+        {state.status === 'downloaded' && state.installMethod === 'deb' && (
+          <p className="muted mt-2 text-[11px] leading-relaxed">
+            App Center opens with the file this app already downloaded and verified. Click Install there — it installs
+            that local file and does not download it again — then reopen OmniHilbras.
+          </p>
         )}
 
         <p className="muted mt-4 text-[10px] uppercase tracking-wide">Install command</p>

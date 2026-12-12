@@ -16,7 +16,8 @@
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0"
   },
-  "description": "OmniHilbras desktop shell",
+  "description": "Local AI gateway, model router and coding-agent dashboard.",
+  "license": "MIT",
   "author": {
     "name": "Hilbras",
     "email": "opencode@example.com"

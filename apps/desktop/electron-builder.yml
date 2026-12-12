@@ -30,6 +30,12 @@ afterPack: scripts/fuses.cjs
 linux:
   executableName: omnihilbras
   artifactName: omnihilbras-${version}-${arch}.${ext}
+  # Debian takes the first line as the synopsis and the rest as the extended description. Without a
+  # synopsis, fpm wrote an empty "Description:" and App Center showed only the package name. Keep the
+  # description one line: electron-builder also copies it into the desktop entry's Comment, where a
+  # multi-line value becomes a literal "\n".
+  synopsis: Local AI gateway, model router and coding-agent dashboard
+  description: Route provider accounts, track usage and costs, and serve coding agents from a local dashboard.
   target:
     - AppImage
     - deb

@@ -435,7 +435,7 @@ export function SettingsContent() {
           title="Updates"
           description={
             bridge
-              ? 'The app checks the release feed. Windows, signed macOS and the Linux AppImage install from here; a .deb downloads and opens the system installer.'
+              ? 'The app checks the release feed. Windows, signed macOS and the Linux AppImage install from here; a .deb is downloaded and verified here, then the system installer installs that local file.'
               : 'Update checks, downloads and installs are performed by the desktop app.'
           }
         >
@@ -482,7 +482,7 @@ export function SettingsContent() {
                     disabled={Boolean(saving)}
                     className="btn-gold !px-3 !py-2 !text-xs"
                   >
-                    {update.installMethod === 'deb' ? 'Open installer' : 'Install and restart'}
+                    {update.installMethod === 'deb' ? 'Open system installer' : 'Install and restart'}
                   </button>
                 )}
                 {!update?.canInstall && (update?.status === 'available' || update?.status === 'error') && (

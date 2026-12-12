@@ -544,7 +544,9 @@ async function loadUpdater() {
       version: info.version,
       canInstall: canSelfUpdate() || debUpdate,
       installMethod: debUpdate ? 'deb' : 'auto',
-      ...(debUpdate ? { reason: 'Linux .deb: download, then open the system installer.' } : {}),
+      ...(debUpdate
+        ? { reason: 'Linux .deb: this app downloads and verifies the package, then opens the system installer.' }
+        : {}),
     });
   });
   autoUpdater.on('update-not-available', () => {

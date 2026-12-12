@@ -146,7 +146,9 @@ export function UpdatePromptProvider({ children }: { children: ReactNode }) {
         <p className="muted mt-2 text-xs leading-relaxed">
           {kind === 'download'
             ? `Version ${version ?? ''} is available. Download it now?`
-            : `Version ${version ?? ''} has been downloaded. ${installMethod === 'deb' ? 'Open the installer to continue.' : 'Install it and restart now?'}`}
+            : installMethod === 'deb'
+              ? `Version ${version ?? ''} is downloaded and its checksum matches the feed. Your system installer (App Center) opens with that file: click Install there — it installs the local file and does not download it again — then reopen OmniHilbras.`
+              : `Version ${version ?? ''} has been downloaded. Install it and restart now?`}
         </p>
         {kind === 'install' && pending?.state.signed === false && (
           <p
@@ -165,7 +167,11 @@ export function UpdatePromptProvider({ children }: { children: ReactNode }) {
             Not now
           </button>
           <button type="button" onClick={() => answer(true)} className="btn-gold !px-3 !py-2 !text-xs">
-            {kind === 'download' ? 'Download' : installMethod === 'deb' ? 'Open installer' : 'Install and restart'}
+            {kind === 'download'
+              ? 'Download'
+              : installMethod === 'deb'
+                ? 'Open system installer'
+                : 'Install and restart'}
           </button>
         </div>
       </Dialog>
