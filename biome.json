@@ -18,7 +18,8 @@
       "!apps/desktop/release",
       "!**/release",
       "!apps/dashboard/dist",
-      "!apps/dashboard/dist"
+      "!apps/dashboard/dist",
+      "!tools/oracle/fixtures"
     ]
   },
   "formatter": {
