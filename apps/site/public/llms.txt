@@ -1,0 +1,10 @@
+# OmniHilbras
+
+OmniHilbras is a local AI gateway: one OpenAI-compatible endpoint for many providers,
+with spend budgets, API keys, guardrails, MCP tools and encrypted local state.
+
+- Docs: https://omnihilbras.hilbras.com/docs/
+- Source: https://github.com/Hilbras/OmniHilbras
+- Install: npm install -g @hilbras/omnihilbras
+
+The dashboard is local-only and is not indexed.

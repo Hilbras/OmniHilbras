@@ -1,0 +1,20 @@
+---
+const links = [
+  { href: '/about/', label: 'About' },
+  { href: '/docs/', label: 'Docs' },
+  { href: '/pricing/', label: 'Pricing' },
+  { href: '/security/', label: 'Security' },
+];
+---
+<header class="nav">
+  <div class="container nav-inner">
+    <a class="brand" href="/">
+      <span class="brand-mark"><img src="/favicon.svg" alt="" /></span>
+      Omni<span class="muted">Hilbras</span>
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      {links.map((link) => <a href={link.href}>{link.label}</a>)}
+    </nav>
+    <a class="btn btn-gold" href="/download/">Download</a>
+  </div>
+</header>

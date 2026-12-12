@@ -1,0 +1,308 @@
+import { randomUUID } from 'node:crypto';
+import type { ChatCompletionChunk, ChatCompletionRequest, ChatCompletionResponse, Usage } from '@omnihilbras/contract';
+import { providerFetch } from '../http.ts';
+import { sanitizeChatTools } from '../tool-schema.ts';
+import type { ProviderAdapter, ProviderTarget } from '../types.ts';
+
+export class ProviderRequestError extends Error {
+  readonly providerId: string;
+  readonly status: number;
+  readonly body: string;
+  readonly retryable: boolean;
+
+  constructor(providerId: string, status: number, body: string) {
+    super(`provider ${providerId} responded ${status}`);
+    this.name = 'ProviderRequestError';
+    this.providerId = providerId;
+    this.status = status;
+    this.body = body.slice(0, 500);
+    this.retryable = status === 408 || status === 429 || status >= 500;
+  }
+}
+
+function endpoint(baseUrl: string): string {
+  return `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
+}
+
+function causeOf(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const cause = (error as { cause?: unknown }).cause;
+  if (cause instanceof Error) return `${error.message}: ${cause.message}`;
+  if (typeof cause === 'string' && cause) return `${error.message}: ${cause}`;
+  return error.message;
+}
+
+function headers(target: ProviderTarget, stream: boolean): Record<string, string> {
+  const token = target.credential?.accessToken ?? target.apiKey;
+  return {
+    'content-type': 'application/json',
+    accept: stream ? 'text/event-stream' : 'application/json',
+    ...(token ? { authorization: `Bearer ${token}` } : {}),
+    ...target.headers,
+  };
+}
+
+/** Renew an OAuth credential that is at/near expiry before the first request. */
+async function refreshIfExpiring(target: ProviderTarget): Promise<void> {
+  if (!target.refresh || !target.credential?.expiresAt) return;
+  const expiresAt = Date.parse(target.credential.expiresAt);
+  if (Number.isFinite(expiresAt) && expiresAt - Date.now() < 5 * 60_000) {
+    const next = await target.refresh(target.credential).catch(() => undefined);
+    if (next) target.credential = next;
+  }
+}
+
+interface RawUsage extends Partial<Usage> {
+  prompt_tokens_details?: { cached_tokens?: number; cache_creation_tokens?: number };
+  input_tokens_details?: { cached_tokens?: number };
+  prompt_cache_hit_tokens?: number;
+  cache_creation_input_tokens?: number;
+}
+
+/**
+ * Canonical usage: `prompt_tokens` stays cache-inclusive; `cached_tokens` is the cache-read subset
+ * and `cache_creation_tokens` the cache-write subset. Providers disagree on where they put them —
+ * OpenAI nests `prompt_tokens_details.cached_tokens`, Responses uses `input_tokens_details`,
+ * DeepSeek names it `prompt_cache_hit_tokens`, Anthropic sends the two `cache_*_input_tokens`.
+ */
+function normalizeUsage(usage: RawUsage | undefined): Usage | undefined {
+  if (!usage || typeof usage.prompt_tokens !== 'number' || typeof usage.completion_tokens !== 'number') {
+    return undefined;
+  }
+  const details = usage.prompt_tokens_details;
+  const cached =
+    usage.cached_tokens ??
+    details?.cached_tokens ??
+    usage.input_tokens_details?.cached_tokens ??
+    usage.prompt_cache_hit_tokens;
+  const cacheCreation =
+    usage.cache_creation_tokens ?? usage.cache_creation_input_tokens ?? details?.cache_creation_tokens;
+  return {
+    prompt_tokens: usage.prompt_tokens,
+    completion_tokens: usage.completion_tokens,
+    total_tokens: usage.total_tokens ?? usage.prompt_tokens + usage.completion_tokens,
+    ...(usage.reasoning_tokens === undefined ? {} : { reasoning_tokens: usage.reasoning_tokens }),
+    ...(cached === undefined ? {} : { cached_tokens: cached }),
+    ...(cacheCreation === undefined ? {} : { cache_creation_tokens: cacheCreation }),
+  };
+}
+
+/**
+ * Cline (and any OpenRouter-style gateway) wraps a completion in `{"data": {...}}`. The inner
+ * object is the ordinary shape, so unwrap it instead of failing with "provider returned no
+ * choices" — that was a real model Test failure and a non-stream client failure.
+ */
+function unwrapCompletion<T>(json: unknown): T {
+  const outer = json as Record<string, unknown> | null;
+  if (!outer || Array.isArray(outer.choices)) return json as T;
+  const inner = outer.data as Record<string, unknown> | undefined;
+  if (inner && Array.isArray(inner.choices)) return inner as T;
+  return json as T;
+}
+
+/**
+ * Some providers report a failure inside a 200 response — a JSON body with `error`, or an SSE
+ * `data: {"error": …}` event (OpenRouter and Cline both do this). Yielding nothing made the client
+ * see an empty stream and print "the provider stream failed" with no cause.
+ */
+function envelopeError(json: unknown): Record<string, unknown> | undefined {
+  const outer = json as Record<string, unknown> | null;
+  if (!outer) return undefined;
+  const error = outer.error;
+  if (error && (!Array.isArray(outer.choices) || outer.choices.length === 0)) {
+    return typeof error === 'object' && error !== null
+      ? (error as Record<string, unknown>)
+      : { message: String(error) };
+  }
+  const inner = outer.data as Record<string, unknown> | undefined;
+  if (inner?.error && (!Array.isArray(inner.choices) || inner.choices.length === 0)) {
+    return typeof inner.error === 'object' && inner.error !== null
+      ? (inner.error as Record<string, unknown>)
+      : { message: String(inner.error) };
+  }
+  return undefined;
+}
+
+function errorStatus(error: Record<string, unknown>): number {
+  for (const candidate of [error.status, error.code]) {
+    const status = typeof candidate === 'number' ? candidate : Number(candidate);
+    if (Number.isInteger(status) && status >= 400 && status <= 599) return status;
+  }
+  return 502;
+}
+
+function normalizeChunk(chunk: ChatCompletionChunk, upstreamModel: string): ChatCompletionChunk {
+  return {
+    id: chunk.id ?? randomUUID(),
+    object: 'chat.completion.chunk',
+    created: chunk.created ?? Math.floor(Date.now() / 1000),
+    model: chunk.model ?? upstreamModel,
+    choices: Array.isArray(chunk.choices) ? chunk.choices : [],
+    ...(chunk.usage ? { usage: normalizeUsage(chunk.usage) ?? chunk.usage } : {}),
+  };
+}
+
+async function request(
+  requestBody: ChatCompletionRequest,
+  target: ProviderTarget,
+  upstreamModel: string,
+  stream: boolean,
+  signal?: AbortSignal,
+): Promise<Response> {
+  await refreshIfExpiring(target);
+  let refreshed = false;
+  while (true) {
+    let response: Response;
+    try {
+      response = await providerFetch(endpoint(target.baseUrl), {
+        method: 'POST',
+        headers: headers(target, stream),
+        body: JSON.stringify({
+          ...requestBody,
+          model: upstreamModel,
+          stream,
+          // Schema constraints some upstream validators cannot compile (lone surrogate ranges).
+          ...(Array.isArray(requestBody.tools) && requestBody.tools.length > 0
+            ? { tools: sanitizeChatTools(requestBody.tools) }
+            : {}),
+        }),
+        ...(signal ? { signal } : {}),
+        dispatcher: target.dispatcher,
+      });
+    } catch (error) {
+      // A fetch failure is a provider failure with a cause, not an internal gateway crash.
+      // Without the cause the client only saw "fetch failed".
+      throw new ProviderRequestError(target.providerId, 0, `fetch failed: ${causeOf(error)}`);
+    }
+    if (response.status === 401 && !refreshed && target.refresh && target.credential) {
+      const next = await target.refresh(target.credential).catch(() => undefined);
+      if (next) {
+        await response.body?.cancel().catch(() => undefined);
+        target.credential = next;
+        refreshed = true;
+        continue;
+      }
+    }
+    if (!response.ok) {
+      const body = await response.text().catch(() => '');
+      throw new ProviderRequestError(target.providerId, response.status, body);
+    }
+    return response;
+  }
+}
+
+export function createOpenAICompatibleAdapter(id = 'openai-compatible'): ProviderAdapter {
+  return {
+    id,
+
+    async chat(requestBody, target, upstreamModel, signal) {
+      const response = await request(requestBody, target, upstreamModel, false, signal);
+      const raw = await response.json();
+      const failure = envelopeError(raw);
+      if (failure) {
+        throw new ProviderRequestError(
+          target.providerId,
+          errorStatus(failure),
+          typeof failure.message === 'string' ? failure.message : JSON.stringify(failure),
+        );
+      }
+      const json = unwrapCompletion<ChatCompletionResponse>(raw);
+      if (!json || !Array.isArray(json.choices)) {
+        throw new ProviderRequestError(target.providerId, 502, 'provider returned no choices');
+      }
+      return {
+        id: json.id ?? randomUUID(),
+        object: 'chat.completion',
+        created: json.created ?? Math.floor(Date.now() / 1000),
+        model: json.model ?? upstreamModel,
+        choices: json.choices,
+        ...(json.usage ? { usage: normalizeUsage(json.usage) ?? json.usage } : {}),
+      };
+    },
+
+    async *streamChat(requestBody, target, upstreamModel, signal) {
+      const response = await request(requestBody, target, upstreamModel, true, signal);
+      const contentType = response.headers.get('content-type') ?? '';
+
+      // Some compatible providers ignore stream=true and return one JSON body.
+      if (contentType.includes('application/json')) {
+        const raw = await response.json();
+        const failure = envelopeError(raw);
+        if (failure) {
+          throw new ProviderRequestError(
+            target.providerId,
+            errorStatus(failure),
+            typeof failure.message === 'string' ? failure.message : JSON.stringify(failure),
+          );
+        }
+        const json = unwrapCompletion<ChatCompletionResponse>(raw);
+        yield {
+          id: json.id ?? randomUUID(),
+          object: 'chat.completion.chunk',
+          created: json.created ?? Math.floor(Date.now() / 1000),
+          model: json.model ?? upstreamModel,
+          choices: (json.choices ?? []).map((choice) => ({
+            index: choice.index,
+            delta: {
+              role: 'assistant' as const,
+              ...(choice.message.content === null ? {} : { content: choice.message.content }),
+              ...(choice.message.reasoning_content ? { reasoning_content: choice.message.reasoning_content } : {}),
+              ...(choice.message.tool_calls ? { tool_calls: choice.message.tool_calls } : {}),
+            },
+            finish_reason: choice.finish_reason,
+          })),
+          ...(json.usage ? { usage: normalizeUsage(json.usage) ?? json.usage } : {}),
+        };
+        return;
+      }
+
+      if (!response.body) throw new ProviderRequestError(target.providerId, 502, 'provider returned an empty stream');
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let match = buffer.match(/\r?\n\r?\n/);
+          while (match) {
+            const index = match.index ?? 0;
+            const block = buffer.slice(0, index);
+            buffer = buffer.slice(index + match[0].length);
+            for (const line of block.split(/\r?\n/)) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith('data:')) continue;
+              const data = trimmed.slice(5).trim();
+              if (data === '[DONE]') return;
+              try {
+                const parsed: unknown = JSON.parse(data);
+                const failure = envelopeError(parsed);
+                if (failure) {
+                  throw new ProviderRequestError(
+                    target.providerId,
+                    errorStatus(failure),
+                    typeof failure.message === 'string' ? failure.message : JSON.stringify(failure),
+                  );
+                }
+                yield normalizeChunk(unwrapCompletion<ChatCompletionChunk>(parsed), upstreamModel);
+              } catch (error) {
+                // A real provider error must reach the route; only malformed JSON is skipped.
+                if (error instanceof ProviderRequestError) throw error;
+              }
+            }
+            match = buffer.match(/\r?\n\r?\n/);
+          }
+        }
+      } catch (error) {
+        if (error instanceof ProviderRequestError) throw error;
+        throw new ProviderRequestError(target.providerId, 0, `stream failed: ${causeOf(error)}`);
+      } finally {
+        // A thrown provider error (or an early [DONE]) must not leave the socket half-read.
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+      }
+    },
+  };
+}

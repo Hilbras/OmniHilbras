@@ -1,0 +1,47 @@
+{
+  "name": "omnihilbras",
+  "version": "5.0.0-rc.3",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.14.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test",
+    "lint": "biome check .",
+    "format:write": "biome check --write .",
+    "contract:check": "node tools/oracle/extract-surface.mjs --check",
+    "contract:write": "node tools/oracle/extract-surface.mjs --write",
+    "design:hash": "node tools/visual/hash-design.mjs --check",
+    "design:write": "node tools/visual/hash-design.mjs --write",
+    "guard:no-9router": "node tools/oracle/guard-no-9router-imports.mjs",
+    "verify": "pnpm typecheck && pnpm dashboard:build && pnpm build:cli && pnpm test && pnpm test:migrate && pnpm lint && pnpm site:build && pnpm site:seo && pnpm site:budget && pnpm contract:check && pnpm design:hash && pnpm guard:no-9router",
+    "build:cli": "node apps/cli/scripts/build-server.mjs",
+    "dashboard:build": "pnpm --filter @omnihilbras/dashboard build",
+    "dashboard:dev": "pnpm --filter @omnihilbras/dashboard dev",
+    "dashboard:serve": "node tools/dashboard/serve.mjs",
+    "dashboard:smoke": "node tools/dashboard/smoke.mjs",
+    "dashboard:flows": "node tools/dashboard/flows.mjs",
+    "site:build": "pnpm --filter @omnihilbras/site build && pnpm --filter @omnihilbras/docs build && node tools/release/merge-docs.mjs",
+    "site:seo": "node apps/site/tools/seo-check.mjs",
+    "migrate:v4": "node tools/migrate/v4.mjs",
+    "test:migrate": "node --test tools/migrate/test/*.test.mjs",
+    "migrate:9router": "node tools/migrate/9router.mjs",
+    "oracle:dual": "node tools/oracle/dual-run.mjs",
+    "bench:gateway": "node tools/bench/gateway.mjs",
+    "legacy:ui": "node tools/legacy-ui/serve.mjs",
+    "site:budget": "node tools/release/check-budgets.mjs",
+    "site:lighthouse": "node tools/release/lighthouse.mjs",
+    "release:sbom": "node tools/release/sbom.mjs"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@lhci/cli": "^0.17.0",
+    "@types/node": "^24.0.0",
+    "autocannon": "^8.0.0",
+    "esbuild": "^0.28.2",
+    "typescript": "~5.9.0"
+  }
+}

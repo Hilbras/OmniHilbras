@@ -1,0 +1,307 @@
+import type { OpenAPIHono } from '@hono/zod-openapi';
+import { chatCompletionRequestSchema, errorEnvelope, type Usage } from '@omnihilbras/contract';
+import { evaluateBudget, recordUsage } from '@omnihilbras/core';
+import {
+  catalogPricingFromPrice,
+  type ModelRouter,
+  modelsDevPriceFor,
+  type ProviderManifest,
+  type ProviderRegistry,
+  ProviderRequestError,
+  priceForModel,
+} from '@omnihilbras/providers';
+import type { Database } from '@omnihilbras/state';
+import type { AppEnv } from '../context.ts';
+import { fail, readJson } from '../http.ts';
+import { completeWithMcp, type McpRuntime, streamWithMcp } from '../mcp.ts';
+import { usageCostFor } from '../model-cost.ts';
+import { modelsDevCatalog } from '../model-prices.ts';
+import { proxyPoolFailure } from '../operator-stores.ts';
+import {
+  conversationIdFrom,
+  newCompressionTelemetry,
+  observeTokenSaver,
+  resolveTokenSaverConfig,
+  wrapAdapter,
+} from '../token-saver.ts';
+import { cancelledMeta, internalFailureMeta, providerFailure, providerFailureMeta } from '../upstream-error.ts';
+
+const ENDPOINT = '/v1/chat/completions';
+
+/**
+ * The modalities a wire can carry when the catalog says nothing.
+ *
+ * A client decides whether to attach a PDF from the model's `architecture`, so a bare
+ * `{id, capabilities:['chat']}` makes every model look text-only. These defaults follow the wire the
+ * provider speaks; a catalog that publishes `input_modalities` overrides them per model.
+ */
+function wireInputModalities(wire: string | undefined, providerId: string): string[] {
+  // Defaults are per provider, not merely per wire: MiniMax and Kimi Code speak the Anthropic wire
+  // but do not accept Claude documents, so the wire alone would over-claim PDF support.
+  if (providerId === 'anthropic' || providerId === 'claude-code') return ['text', 'image', 'file'];
+  if (providerId === 'gemini' || wire === 'gemini') return ['text', 'image', 'file', 'audio', 'video'];
+  if (providerId === 'openai' || providerId === 'codex') return ['text', 'image', 'file'];
+  // Console routes Claude-lane models to the Anthropic wire, so documents are possible.
+  if (providerId === 'opencode-console') return ['text', 'image', 'file'];
+  if (wire === 'kiro') return ['text', 'image'];
+  return ['text', 'image'];
+}
+
+function modelDescriptor(
+  id: string,
+  router: ModelRouter | undefined,
+  registry: ProviderRegistry | undefined,
+): Record<string, unknown> {
+  const target = router?.resolve(id);
+  const manifest: ProviderManifest | undefined = target ? registry?.get(target.providerId) : undefined;
+  const meta =
+    target?.modelMeta && typeof target.modelMeta === 'object'
+      ? ((target.modelMeta[target.upstreamModel ?? id] ?? target.modelMeta[id]) as Record<string, unknown> | undefined)
+      : undefined;
+  const fromMeta = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
+  const declaredInputs = fromMeta(meta?.inputModalities);
+  const inputs =
+    declaredInputs.length > 0 ? declaredInputs : wireInputModalities(manifest?.wire, target?.providerId ?? '');
+  const declaredOutputs = fromMeta(meta?.outputModalities);
+  const outputs = declaredOutputs.length > 0 ? declaredOutputs : ['text'];
+  const contextLength = typeof meta?.contextLength === 'number' ? meta.contextLength : undefined;
+  const maxCompletion = typeof meta?.maxCompletionTokens === 'number' ? meta.maxCompletionTokens : undefined;
+  const declaredPricing =
+    meta?.pricing && typeof meta.pricing === 'object' ? (meta.pricing as Record<string, unknown>) : undefined;
+  /*
+   * A client that plans spend reads `pricing`; an unstated price is not free. This falls back to the
+   * gateway's list table only when the catalog stated nothing, and the figure is still an estimate —
+   * `pricing_source` tells a caller which kind it is looking at.
+   */
+  const publicPrice =
+    declaredPricing || !target
+      ? undefined
+      : (() => {
+          const catalog = modelsDevCatalog();
+          if (!catalog) return undefined;
+          return (
+            modelsDevPriceFor(catalog, target.providerId, target.upstreamModel ?? id) ??
+            modelsDevPriceFor(catalog, target.providerId, id)
+          );
+        })();
+  const listPrice = declaredPricing || publicPrice ? undefined : priceForModel(id);
+  const pricing = declaredPricing
+    ? declaredPricing
+    : publicPrice
+      ? catalogPricingFromPrice(publicPrice.price)
+      : listPrice
+        ? {
+            prompt: String(listPrice.input / 1_000_000),
+            completion: String(listPrice.output / 1_000_000),
+          }
+        : undefined;
+  const pricingSource = publicPrice ? 'models.dev' : listPrice ? 'list-price' : undefined;
+  const supported = fromMeta(meta?.supportedParameters);
+  return {
+    object: 'model' as const,
+    owned_by: 'omnihilbras',
+    name: id,
+    capabilities: ['chat', 'streaming'],
+    // OpenRouter-shaped metadata: this is what Cline and Roo read before deciding a PDF can be attached.
+    architecture: {
+      input_modalities: inputs,
+      output_modalities: outputs,
+      modality: `${inputs.join('+')}->${outputs.join('+')}`,
+      tokenizer: 'other',
+      instruct_type: null,
+    },
+    ...(contextLength === undefined ? {} : { context_length: contextLength }),
+    ...(contextLength === undefined && maxCompletion === undefined
+      ? {}
+      : {
+          top_provider: {
+            ...(contextLength === undefined ? {} : { context_length: contextLength }),
+            ...(maxCompletion === undefined ? {} : { max_completion_tokens: maxCompletion }),
+          },
+        }),
+    ...(pricing
+      ? {
+          pricing: Object.fromEntries(
+            Object.entries(pricing).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+          ),
+          ...(pricingSource ? { pricing_source: pricingSource } : {}),
+        }
+      : {}),
+    supported_parameters:
+      supported.length > 0 ? supported : ['tools', 'tool_choice', 'temperature', 'top_p', 'max_tokens', 'stream'],
+  };
+}
+
+export function registerChatRoutes(
+  app: OpenAPIHono<AppEnv>,
+  db: Database,
+  router: ModelRouter | undefined,
+  mcp?: McpRuntime,
+  registry?: ProviderRegistry,
+): void {
+  app.get('/v1/models', (c) =>
+    c.json({
+      object: 'list' as const,
+      data: (router?.models() ?? []).map((id) => ({ id, ...modelDescriptor(id, router, registry) })),
+    }),
+  );
+
+  app.post('/v1/chat/completions', async (c) => {
+    const parsed = await readJson(c, chatCompletionRequestSchema);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.value;
+    const target = router?.resolve(body.model);
+    if (!target) return fail(c, 'NOT_FOUND', `No provider is configured for model ${body.model}.`);
+    const poolRefusal = proxyPoolFailure(target);
+    if (poolRefusal) return fail(c, 'POLICY_DENIED', poolRefusal);
+
+    const principal = c.get('principal');
+    const apiKeyId = principal?.kind === 'api-key' ? principal.apiKeyId : undefined;
+    if (apiKeyId) {
+      const decision = evaluateBudget(db, apiKeyId);
+      if (!decision.allowed) return fail(c, 'BUDGET_EXCEEDED', 'The API key budget is exhausted.');
+    }
+
+    const requestId = c.get('requestId');
+    const startedAt = Date.now();
+    const signal = c.req.raw.signal;
+    const saverConfig = resolveTokenSaverConfig(db);
+    const saverTelemetry = newCompressionTelemetry();
+    const conversationId = conversationIdFrom(c.req.header('x-omnihilbras-conversation-id'));
+    const executor = wrapAdapter(
+      target.adapter,
+      {
+        enabled: saverConfig.enabled && c.req.header('x-omnihilbras-token-saver')?.toLowerCase() !== 'off',
+        config: saverConfig,
+        requestId,
+        providerId: target.providerId,
+        model: body.model,
+        ...(conversationId ? { conversationId } : {}),
+      },
+      saverTelemetry,
+    );
+
+    const record = (status: number, usage?: Usage, meta?: Record<string, unknown>): void => {
+      observeTokenSaver(saverTelemetry);
+      const prompt = usage?.prompt_tokens ?? 0;
+      const completion = usage?.completion_tokens ?? 0;
+      const priced = usage ? usageCostFor(target, body.model, usage) : undefined;
+      const cost = priced?.cost;
+      recordUsage(db, {
+        requestId,
+        at: new Date().toISOString(),
+        providerId: target.providerId,
+        model: body.model,
+        ...(target.upstreamModel ? { upstreamModel: target.upstreamModel } : {}),
+        ...(target.connectionId ? { connectionId: target.connectionId } : {}),
+        ...(apiKeyId ? { apiKeyId } : {}),
+        endpoint: ENDPOINT,
+        status,
+        promptTokens: prompt,
+        completionTokens: completion,
+        totalTokens: prompt + completion,
+        ...(usage?.reasoning_tokens === undefined ? {} : { reasoningTokens: usage.reasoning_tokens }),
+        ...(usage?.cached_tokens === undefined ? {} : { cachedTokens: usage.cached_tokens }),
+        ...(usage?.cache_creation_tokens === undefined ? {} : { cacheWriteTokens: usage.cache_creation_tokens }),
+        ...(cost?.priced ? { costMicroUsd: cost.costMicroUsd } : {}),
+        ...(priced?.source ? { costSource: priced.source } : {}),
+        latencyMs: Date.now() - startedAt,
+        // Savings are only realised when the provider answered. A refused turn still compressed the
+        // prompt, but billing nothing for it would let the stats claim a discount that never happened.
+        ...(status >= 200 && status < 400 && saverTelemetry.totalTokensSaved > 0
+          ? { savedTokens: saverTelemetry.totalTokensSaved }
+          : {}),
+        ...(status >= 200 && status < 400 && saverTelemetry.totalBytesSaved > 0
+          ? { savedBytes: saverTelemetry.totalBytesSaved }
+          : {}),
+        ...(status >= 200 && status < 400 && Object.keys(saverTelemetry.savers).length > 0
+          ? { compression: { ...saverTelemetry } }
+          : {}),
+        ...(meta ? { meta } : {}),
+      });
+    };
+
+    if (!body.stream) {
+      try {
+        const response = mcp
+          ? await completeWithMcp(mcp, executor, body, target, target.upstreamModel, signal)
+          : await executor.chat(body, target, target.upstreamModel, signal);
+        record(200, response.usage);
+        return c.json(response, 200);
+      } catch (error) {
+        const status = signal?.aborted ? 499 : error instanceof ProviderRequestError ? error.status : 502;
+        record(
+          status,
+          undefined,
+          signal?.aborted
+            ? cancelledMeta()
+            : error instanceof ProviderRequestError
+              ? providerFailureMeta(error)
+              : internalFailureMeta(error, status),
+        );
+        if (error instanceof ProviderRequestError) {
+          return c.json(
+            providerFailure('The provider request failed.', error, { requestId, provider: target.providerId }),
+            502,
+          );
+        }
+        return fail(c, 'INTERNAL_ERROR', 'The provider request failed.');
+      }
+    }
+
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        let usage: Usage | undefined;
+        let status = 200;
+        let failureMeta: Record<string, unknown> | undefined;
+        // A Kiro tool turn is buffered until its ending is validated; comments keep proxies and
+        // clients from treating the silence as a dead connection.
+        const heartbeat = setInterval(() => {
+          try {
+            controller.enqueue(encoder.encode(': keep-alive\n\n'));
+          } catch {
+            clearInterval(heartbeat);
+          }
+        }, 10_000);
+        try {
+          const source = mcp
+            ? streamWithMcp(mcp, executor, body, target, target.upstreamModel, signal)
+            : executor.streamChat(body, target, target.upstreamModel, signal);
+          for await (const chunk of source) {
+            if (chunk.usage) usage = chunk.usage;
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`));
+          }
+        } catch (error) {
+          status = signal?.aborted ? 499 : error instanceof ProviderRequestError ? error.status : 502;
+          failureMeta = signal?.aborted
+            ? cancelledMeta()
+            : error instanceof ProviderRequestError
+              ? providerFailureMeta(error)
+              : internalFailureMeta(error, status);
+          const envelope =
+            error instanceof ProviderRequestError
+              ? providerFailure('The provider stream failed.', error, { requestId, provider: target.providerId })
+              : errorEnvelope(
+                  'STREAM_ERROR',
+                  `The provider stream failed: ${error instanceof Error ? error.message : 'unknown error'}.`,
+                  { requestId },
+                );
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(envelope)}\n\n`));
+        } finally {
+          clearInterval(heartbeat);
+          record(status, usage, failureMeta);
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          controller.close();
+        }
+      },
+    });
+
+    return c.body(stream, 200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      'x-accel-buffering': 'no',
+    });
+  });
+}

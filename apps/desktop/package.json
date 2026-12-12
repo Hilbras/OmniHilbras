@@ -1,0 +1,29 @@
+{
+  "name": "@omnihilbras/desktop",
+  "version": "5.0.0-rc.3",
+  "private": true,
+  "type": "module",
+  "main": "src/main.mjs",
+  "scripts": {
+    "dev": "electron .",
+    "typecheck": "node --check src/main.mjs && node --check src/preload.cjs",
+    "test": "node --test --experimental-test-isolation=none test/*.test.mjs",
+    "dist": "electron-builder --dir",
+    "package": "electron-builder"
+  },
+  "devDependencies": {
+    "@electron/fuses": "^2.1.3",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "description": "OmniHilbras desktop shell",
+  "author": {
+    "name": "Hilbras",
+    "email": "opencode@example.com"
+  },
+  "homepage": "https://github.com/Hilbras/OmniHilbras",
+  "desktopName": "omnihilbras.desktop",
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
+}

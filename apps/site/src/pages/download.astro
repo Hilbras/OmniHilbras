@@ -1,0 +1,30 @@
+---
+import Base from '../layouts/Base.astro';
+---
+<Base
+  title="Download OmniHilbras — CLI and desktop"
+  description="Install the zero-dependency CLI from npm, or use the Electron desktop app with a tray, autostart and update consent."
+>
+  <section class="hero">
+    <div class="container">
+      <span class="eyebrow">Download</span>
+      <h1>Run it locally.</h1>
+      <p class="lead">The CLI is the smallest install. The desktop app bundles the same gateway and dashboard in a native shell.</p>
+    </div>
+  </section>
+  <section class="section">
+    <div class="container grid grid-2">
+      <article class="card">
+        <h2>CLI</h2>
+        <pre>npm install -g @hilbras/omnihilbras
+omnihilbras start</pre>
+        <p class="muted">Node 24 or newer. Zero runtime dependencies; the gateway is bundled.</p>
+      </article>
+      <article class="card">
+        <h2>Desktop</h2>
+        <p class="muted">Linux deb/AppImage, Windows NSIS and macOS dmg/zip builds ship with the gateway embedded and the dashboard loaded over a local app:// protocol.</p>
+        <a class="btn btn-ghost" href="https://github.com/Hilbras/OmniHilbras/releases">GitHub releases</a>
+      </article>
+    </div>
+  </section>
+</Base>

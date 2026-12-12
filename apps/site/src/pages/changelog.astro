@@ -1,0 +1,23 @@
+---
+import Base from '../layouts/Base.astro';
+---
+<Base
+  title="Changelog — OmniHilbras v5"
+  description="The v5 rebuild progress: contract, encrypted state, Hono gateway, providers, dashboard, CLI, desktop and resource surfaces."
+>
+  <section class="hero">
+    <div class="container">
+      <span class="eyebrow">Changelog</span>
+      <h1>v5 rebuild</h1>
+      <p class="lead">A rebuild from v4.14.5 with the design frozen and the implementation modernised.</p>
+    </div>
+  </section>
+  <section class="section">
+    <div class="container grid grid-2">
+      <article class="card"><h2>Foundation</h2><p class="muted">Zod contract and OpenAPI surface, SQLite WAL migrations, Hono gateway with host/origin/CORS guards.</p></article>
+      <article class="card"><h2>Core</h2><p class="muted">Envelope encryption, API keys, connections, usage, spend, budgets, prompts, MCP and guardrails.</p></article>
+      <article class="card"><h2>Providers</h2><p class="muted">OpenAI-compatible adapter, SSE parser, model router and an eight-provider starter catalog.</p></article>
+      <article class="card"><h2>Surfaces</h2><p class="muted">Dashboard shell and pages, zero-dependency CLI with a bundled gateway, Electron desktop shell.</p></article>
+    </div>
+  </section>
+</Base>

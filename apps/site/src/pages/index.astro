@@ -1,0 +1,82 @@
+---
+import Base from '../layouts/Base.astro';
+
+const features = [
+  {
+    title: 'Provider routing',
+    body: 'OpenAI, Anthropic, Gemini and OpenAI-compatible APIs behind one model namespace, with health and failover.',
+  },
+  {
+    title: 'Spend control',
+    body: 'Per-key monthly budgets and an append-only ledger; refusals happen before the provider is called.',
+  },
+  {
+    title: 'Encrypted state',
+    body: 'Argon2id keys, per-record AES-256-GCM envelopes and 0600 keyfiles. Credentials never sit in plaintext.',
+  },
+  {
+    title: 'Guardrails and MCP',
+    body: 'Request policies and outbound MCP tools with an explicit server registry and bounded results.',
+  },
+  {
+    title: 'Local dashboard',
+    body: 'The v4 design system, local-only and noindex, authenticated by a per-launch dashboard token.',
+  },
+  {
+    title: 'CLI and desktop',
+    body: 'A zero-dependency launcher and an Electron shell with a tray, autostart and update consent.',
+  },
+];
+---
+<Base
+  title="OmniHilbras — local AI gateway"
+  description="One OpenAI-compatible endpoint for many AI providers, with spend budgets, API keys, guardrails, MCP tools and encrypted local state."
+>
+  <section class="hero">
+    <div class="container">
+      <span class="eyebrow">Local-first · v5</span>
+      <h1>Your AI gateway.<br />On your machine.</h1>
+      <p class="lead">
+        One OpenAI-compatible endpoint for every provider you use. Route, budget, encrypt and observe model
+        traffic without sending your prompts through a middleman.
+      </p>
+      <div class="grid grid-2" style="margin-top: 28px; max-width: 520px">
+        <a class="btn btn-gold" href="/download/">Install OmniHilbras</a>
+        <a class="btn btn-ghost" href="/docs/">Read the docs</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container">
+      <h2>Everything between your client and the model</h2>
+      <p class="lead">The boring, important parts: routing, keys, budgets, encryption and observability.</p>
+      <div class="grid grid-3" style="margin-top: 24px">
+        {
+          features.map((feature) => (
+            <article class="card">
+              <h3>{feature.title}</h3>
+              <p class="muted">{feature.body}</p>
+            </article>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container grid grid-2">
+      <div>
+        <h2>One endpoint, no SDK</h2>
+        <p class="lead">
+          Point any OpenAI-compatible client at the local gateway. The same API key, budget and guardrail rules
+          apply to every model behind it.
+        </p>
+      </div>
+      <pre>curl http://127.0.0.1:20138/v1/chat/completions \
+  -H "Authorization: Bearer $OMNIHILBRAS_KEY" \
+  -H "Content-Type: application/json" \
+  -d '&#123;"model":"oh/gpt-4o","messages":[&#123;"role":"user","content":"hello"&#125;]&#125;'</pre>
+    </div>
+  </section>
+</Base>

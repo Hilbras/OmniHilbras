@@ -1,0 +1,15 @@
+{
+  "name": "@omnihilbras/docs",
+  "version": "5.0.0-rc.3",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev --port 20281",
+    "build": "node tools/sync-content.mjs && astro build",
+    "preview": "astro preview --port 20281"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "^0.37.0",
+    "astro": "^5.18.2"
+  }
+}

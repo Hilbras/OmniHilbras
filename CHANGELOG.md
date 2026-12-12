@@ -1,0 +1,169 @@
+# Changelog
+
+## 5.0.0-rc.3 — 2026-12-12
+
+Desktop updater proven end to end, and a release path for its artifacts.
+
+### Updater
+
+- `OMNIHILBRAS_UPDATE_FEED_URL` selects a generic `latest*.yml` feed instead of GitHub Releases.
+  `https` is accepted anywhere; `http` only for loopback. The URL is validated by
+  `apps/desktop/src/update-feed.mjs` and unit-tested.
+- `tools/desktop/update-feed.mjs` serves a packaged release directory as that feed (GET/HEAD, ranges,
+  no path traversal), so an installed build can be updated without publishing a release.
+- The `.deb` download now resolves the feed's relative URL against the **active** feed. It previously
+  read metadata from a custom feed but downloaded the package from the GitHub latest URL.
+- Settings → Updates shows whether the check used GitHub or a custom feed.
+
+### Release evidence
+
+- rc.2 AppImage → rc.3 through a local feed: check found `5.0.0-rc.3`, download completed, the
+  installed AppImage's SHA-256 became exactly the rc.3 artifact, and the relaunched app's embedded
+  gateway reported `5.0.0-rc.3`.
+- `.deb` path: metadata and the 102,062,144-byte package downloaded from the custom feed, its
+  SHA-512 matched `latest-linux.yml`, and the install step handed that file to `xdg-open`.
+- Both packages contain `resources/app-update.yml`; `latest-linux.yml` lists the AppImage and the
+  `.deb` with matching sizes and SHA-512.
+- Packaged Xvfb smoke passed on rc.2 and the final rc.3 build.
+
+### Upgrading from 4.x
+
+- A 4.x `state.db` (the old SQLite state engine, no `PRAGMA user_version`) is moved aside at startup
+  as `state.db.v4-<timestamp>` instead of crashing v5's migration with `table settings already exists`.
+  The JSON stores that were the 4.x source of truth are then imported in one transaction: connections
+  with their endpoints/model lists/resilience, sealed credentials re-keyed under the v5 vault, API
+  keys, `requireApiKey`, settings and the last 1,000 usage rows. A marker makes the import idempotent;
+  a failure leaves the JSON untouched and the gateway running rather than stuck at “the gateway process
+  exited”.
+- The renderer's adapted desktop bridge is cached. `desktopBridge()` built a new object per call, so
+  every hook that listed it in an effect dependency re-ran its IPC subscription forever — measured
+  ~72 % renderer CPU and growing memory on an idle hidden window. Cached once now; the same window
+  idles at ~0.1 % CPU.
+
+### Desktop design parity
+
+- The window is again the v4 window: frameless on Linux/Windows, `hiddenInset` traffic lights on
+  macOS, 1320×860 with a 960×640 minimum. The dashboard header is the title bar and its drag regions
+  are the same classes as v4.
+- The header's minimize/maximize/close buttons now reach the main process. They were rendered
+  against bridge stubs, so the desktop window showed controls that did nothing and had a native title
+  bar above them at the same time.
+- Close-to-tray, start-gateway-on-launch and update-check-on-launch are persisted in `config.json`
+  (0600) and applied by the main process. Previously the Settings toggles wrote to a renderer-memory
+  object and changed nothing. Turning off autostart opens with the gateway stopped and a working
+  Start button.
+- The `.deb` declares `Replaces`/`Conflicts: omnihilbras-site`, so `apt install` removes the old
+  3.90.6 package and replaces `/opt/OmniHilbras` instead of failing with “trying to overwrite
+  /usr/share/applications/omnihilbras.desktop”.
+- The desktop gateway runs on the fixed port **20198**; the editable port field is gone. At launch a
+  listener that answers `/health` as `omnihilbras-gateway` is stopped (SIGTERM, then SIGKILL after
+  5 s) and replaced, with a pid file in the shared data directory. A different application on 20198
+  is reported with its state and **never killed** — reusing a port is not authorization to terminate
+  someone else's process.
+- The app lives in the tray again: closing the window hides it, a second launch restores it, and quit
+  stops the gateway before exiting instead of killing the child.
+- The desktop gateway now uses `$XDG_CONFIG_HOME/omnihilbras` — the CLI's vault — instead of Electron
+  `userData`. A v5 desktop store left in `userData` (`state.db`, `kek`, cache) is copied once when
+  the shared store is empty. The desktop pair default is back to gateway **20198**, not the
+  development **20138**.
+
+### Backup import
+
+- A backup exported by 5.0.0-rc.3 now carries the outer `format: omnihilbras-backup` tag again. The v5
+  writer had dropped it, so the dashboard's file picker rejected the app's own export with "not an
+  OmniHilbras backup envelope"; the picker also accepts the untagged v5 shape for files already
+  exported. Export → verify round-trip confirmed through the gateway with all 13 sections.
+
+### Release workflow and docs
+
+- `.github/workflows/desktop-release.yml`: tag preflight, Linux/Windows/macOS build matrix with
+  `--publish never`, and a protected publish job that creates the release with its `latest*.yml`.
+- `docs/desktop-updater.md` and `docs/desktop-updater-plan.md` document feed selection, local proof,
+  version/channel strategy and signing limits; `apps/desktop/SIGNING.md` records that updates are
+  checksum-verified but not signature-verified.
+
+## 5.0.0-rc.1 — 2026-12-11
+
+First release candidate of the v5 rebuild. The v4.14.5 frontend is carried over verbatim under the
+frozen design tokens; the gateway, providers and state engine are new TypeScript.
+
+### Gateway and state
+
+- Hono/OpenAPI gateway with the complete v4 route surface (107 concrete routes plus 43 prefixes),
+  host/origin guards, dashboard token, SSRF and webhook protections.
+- SQLite WAL state with numbered migrations, encrypted vault envelopes, API keys, connections,
+  spend/budgets, prompts, evals, MCP, batches, webhooks, rerank and cache surfaces.
+- Usage accounting v2 with per-request SQLite rows, honest cache reads, and token-saver telemetry.
+- Full-workspace encrypted backup: connections/credentials, API keys, settings, prompts, MCP servers,
+  operator stores, usage and spend history, budgets, guardrails, webhooks, batches and cache rows;
+  AES-256-GCM with scrypt N=32768 and a 12-character minimum passphrase.
+- Inbound MCP server at `/v1/mcp` (Streamable HTTP): built-in `skills_list`/`skills_get` plus
+  `gateway_models`, `gateway_connections` and `gateway_usage` tools, authenticated with the normal
+  API key. Six built-in skills ship read-only beside operator skills.
+- Real per-request pricing: a connection's own catalog quote is billed first, the public models.dev
+  list fills provider gaps, and the hand-maintained table is the last fallback. Every usage row
+  records which rate was used (`catalog`, `models.dev`, `list-price`, `free`). Historical rows are
+  repriced when catalogs refresh or the gateway starts, so the ledger is not a mix of old estimates
+  and new quotes. The Usage page reads token and cost totals in k/M/B/T, through billions.
+
+### Providers
+
+- One manifest per provider, six wire families (OpenAI-compatible, Anthropic Messages, Gemini,
+  Responses, Kiro, Codex) and shared executors.
+- Connection pool with HTTP/2, keep-alive, Happy Eyeballs, GOAWAY fallback and transient transport
+  retries; multi-account rotation and model-id indirection.
+- Real HTTP(S) egress proxy pools: per-connection round-robin, credentials kept inside the vault,
+  SOCKS entries stored but refused with a clear error, missing/disabled pools refuse dispatch.
+  Proven live through a local CONNECT proxy.
+- Twelve OAuth sign-ins (including ZCode start/poll recording) and live model-catalog fetches.
+- Qoder as an API-key provider: a Personal Access Token is exchanged for a short-lived job token and
+  the private COSY-signed chat protocol is spoken by a dedicated adapter. No public Qoder inference
+  API exists; this is the Qoder CLI protocol, not a compatibility shim.
+- Provider marks get true light/dark variants: monochrome marks are inverted to the opposite theme
+  and lose the sticker tile, while coloured brand marks keep their contrast tile.
+
+### Token saver
+
+- v4 engine ported to `packages/token-saver`: RTK filters, tool shortener, generic text/JSON/code
+  compression, reversible CCR store, history trim, cache-safe sessions and honest accounting v2.
+- Assistant turns are kept byte-identical: only tool/system output is rewritten, so a retrieval
+  marker can no longer be echoed into a coding agent's next answer. Verified through the gateway with
+  an old 20 KB assistant turn and a 28 KB tool result: assistant byte-equal, no marker in the prompt.
+- Optional external Headroom integration. Verified live through the gateway on a real provider turn:
+  an 83,272-byte prompt was compressed to 23,085 bytes (15,047 tokens recorded saved; Headroom
+  reported 12,497) with a 200 response. Fail-open verified twice: a 2.5 MB prompt that timed out and
+  a stopped Headroom process both left the turn successful with the saver marked skipped.
+
+### Dashboard, CLI, desktop and docs
+
+- Dashboard lifted from v4 with About and Settings rebuilt, lite `/v1/connections`, light `/health`,
+  self-hosted fonts, lazy provider manifests and resized logos. Usage breakdown tables are paged and
+  charts truncate long provider/model labels without hiding the full name in tooltips.
+- Encrypted backup now has its own page under System, with export, verify and import removed from
+  About. The page renders the same shared panel, so both surfaces cannot drift.
+- Theme switching uses one compositor View Transition cross-fade; the universal 350 ms per-node
+  transition was removed, so a large Usage page no longer restyles thousands of elements to switch.
+- Skeleton loading across the dashboard: records, cards, metrics and charts use the page's own shape
+  with a compositor-driven shimmer instead of centred "Reading…" text; reduced-motion turns the
+  sweep off. Route chunks keep a shaped placeholder too, so the header does not jump.
+- Editing a saved account no longer fails with `UNIQUE constraint failed: connections.id`: `PUT
+  /v1/connections/:providerId` is an upsert, so the Edit dialog rewrites its own row and preserves
+  the account's catalog, health and other opaque data while replacing the endpoint and credential.
+- Desktop updater rebuilt as an explicit state machine: background check shortly after launch and
+  every six hours, manual tray/Settings check, `.deb` download verified against the feed SHA-512 and
+  handed to the system installer, and a required consent step before installing an unverified
+  update. `electron-builder.yml` now declares the GitHub publish provider so `app-update.yml` and
+  `latest*.yml` are actually generated; without it every check failed with "Cannot find latest yml".
+- Zero-dependency CLI with a bundled gateway; Electron 45 shell packaged with electron-builder
+  (fuses, protocol handler, safeStorage KEK) and an unpacked-size gate.
+- Astro site + Starlight docs, Lighthouse budgets, SBOM (`artifacts/sbom.cdx.json`), signing
+  instructions and the cutover runbook.
+
+### Not part of this candidate
+
+- Code signing/notarization: certificates are not available yet (`apps/desktop/SIGNING.md`). Update
+  trust is therefore still unsigned: the installer requires explicit consent and the `.deb` checksum
+  is verified, but nothing proves the release was authored by this project.
+- npm and GitHub publication: the workspace is not a git repository, and publish requires a clean
+  tagged tree.
+- Production website deploy: handled separately by the operator (Vercel/Cloudflare login).

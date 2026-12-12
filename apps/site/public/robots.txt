@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /dashboard
+
+Sitemap: https://omnihilbras.hilbras.com/sitemap-index.xml

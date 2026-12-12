@@ -1,0 +1,196 @@
+---
+import Base from '../layouts/Base.astro';
+
+const pillars = [
+  {
+    title: 'One endpoint, many providers',
+    body: '69 provider manifests across API-key, OAuth and keyless local runtimes. Six wires — OpenAI-compatible, Anthropic Messages, Gemini, Responses, Kiro and Codex — sit behind the same model namespace.',
+  },
+  {
+    title: 'Local by construction',
+    body: 'The gateway binds loopback, keeps state in SQLite WAL under your data directory, and seals credentials with a keyfile-derived vault. No account, no cloud requirement, no vendor in the path.',
+  },
+  {
+    title: 'Measured, not guessed',
+    body: 'Every request records tokens, cache reads, latency, cost and what the token saver removed. Provider health comes from real probes, not a hard-coded status.',
+  },
+];
+
+const steps = [
+  {
+    step: '01',
+    title: 'Client lane',
+    body: 'A coding agent or SDK calls /v1/chat/completions, /v1/messages or /v1/responses. The gateway normalises the request before any provider sees it.',
+  },
+  {
+    step: '02',
+    title: 'Routing',
+    body: 'A model resolves to an enabled connection: credential, endpoint, priority. Several accounts of one provider share a route, with failover and a per-account cooldown.',
+  },
+  {
+    step: '03',
+    title: 'Prompt shaping',
+    body: 'The token saver shortens tool output, runs RTK filters, compresses JSON and logs, and trims history. Cache-safe sessions replay a stable prefix so provider prompt caches keep hitting.',
+  },
+  {
+    step: '04',
+    title: 'Provider and ledger',
+    body: 'The wire adapter sends the provider its own shape. Usage is recorded against the key that asked: tokens, cache, cost, latency and savings, in one row.',
+  },
+];
+
+const stack = [
+  ['Gateway', 'Node 24+, TypeScript, Hono, Zod, undici with an HTTP/2 keep-alive pool'],
+  ['State', 'SQLite WAL, migrations, per-record AES-256-GCM envelopes, Argon2id-derived vault key'],
+  ['Dashboard', 'React 19, Vite 8, Tailwind 4; the v4 pages and design tokens lifted verbatim'],
+  ['Desktop', 'Electron 45, utilityProcess supervisor, protocol handler, fuses, packaged updater'],
+  ['Docs', 'Astro 5 with Starlight, generated from the same markdown the repository ships'],
+];
+
+const rebuild = [
+  {
+    title: 'The dashboard is the v4 dashboard',
+    body: 'All 19 routes, the components, the stylesheet and the assets were lifted into apps/dashboard. Pages were adapted at integration points only; the design is frozen by a token hash and a screenshot-parity gate.',
+  },
+  {
+    title: 'The gateway is new',
+    body: 'v4.14.5 informed behaviour, not code reuse. The rebuild replaced the 6k-line service with typed repositories, a declarative provider registry and six wire adapters. 9router was a black-box reference only — no imports, no copied modules.',
+  },
+  {
+    title: 'The hard parts are verified',
+    body: 'Route-surface parity, design hash, SEO and size gates, migration rehearsal, a no-9router import guard, and live provider requests recorded before anything is called working.',
+  },
+];
+---
+<Base
+  title="About OmniHilbras — local-first AI gateway"
+  description="The story behind OmniHilbras: a v4.14.5 dashboard lifted verbatim onto a new TypeScript gateway with local encrypted state and measured routing."
+>
+  <section class="hero">
+    <div class="container">
+      <span class="eyebrow">About</span>
+      <h1>A gateway you can inspect.</h1>
+      <p class="lead">
+        OmniHilbras is a local-first AI gateway. It puts one endpoint in front of the providers you already pay
+        for, keeps your credentials on your machine, and answers cost and traffic questions with its own
+        recorded data.
+      </p>
+      <div style="display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px">
+        <a class="btn btn-gold" href="/docs/">Read the docs</a>
+        <a class="btn btn-ghost" href="/download/">Install OmniHilbras</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container">
+      <h2>What it is</h2>
+      <p class="lead">
+        Three things have to be true at once: many providers behind one contract, everything sensitive staying
+        local, and every number on the dashboard traceable to a request.
+      </p>
+      <div class="grid grid-3" style="margin-top: 24px">
+        {
+          pillars.map((pillar) => (
+            <article class="card">
+              <h3>{pillar.title}</h3>
+              <p class="muted">{pillar.body}</p>
+            </article>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container grid grid-2">
+      <div>
+        <h2>What it isn’t</h2>
+        <p class="lead">
+          It is not a marketplace, and it is not a hosted middleman. The gateway does not resell model access,
+          require an account, or move your prompts anywhere except the provider you chose.
+        </p>
+        <p class="muted" style="margin-top: 14px">
+          It is also not a skin over the previous release. The design comes from v4.14.5 because it was already
+          right; the implementation underneath it was rebuilt.
+        </p>
+      </div>
+      <article class="card">
+        <h3>What stays on your machine</h3>
+        <p class="muted">
+          Provider credentials, the usage ledger, spend budgets, prompt overrides, MCP server definitions,
+          proxy-pool and tunnel records, and the dashboard token. The only traffic that leaves is the provider
+          request you asked for.
+        </p>
+        <p class="mono muted" style="margin-top: 14px">
+          provider request → provider edge. nothing else.
+        </p>
+      </article>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container">
+      <h2>How a request moves</h2>
+      <p class="lead">One path, four stages. Each stage is a seam you can test and observe on its own.</p>
+      <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); margin-top: 24px">
+        {
+          steps.map((stage) => (
+            <article class="card">
+              <span class="eyebrow">{stage.step}</span>
+              <h3 style="margin-top: 12px">{stage.title}</h3>
+              <p class="muted">{stage.body}</p>
+            </article>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container grid grid-2">
+      <div>
+        <h2>The stack</h2>
+        <p class="lead">
+          Small, boring, inspectable pieces. Nothing in the data path requires a service you do not run.
+        </p>
+      </div>
+      <div class="card">
+        <dl>
+          {
+            stack.map(([name, body]) => (
+              <div style="padding: 10px 0; border-bottom: 1px solid var(--line)">
+                <dt class="mono" style="color: var(--gold-text)">{name}</dt>
+                <dd class="muted" style="margin-top: 4px; font-size: 13px; line-height: 1.6">{body}</dd>
+              </div>
+            ))
+          }
+        </dl>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container">
+      <h2>The rebuild, briefly</h2>
+      <p class="lead">
+        OmniHilbras 5 is a rebuild of v4.14.5. The interface was kept; the system behind it was replaced and
+        verified as it went.
+      </p>
+      <div class="grid grid-3" style="margin-top: 24px">
+        {
+          rebuild.map((item) => (
+            <article class="card">
+              <h3>{item.title}</h3>
+              <p class="muted">{item.body}</p>
+            </article>
+          ))
+        }
+      </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px">
+        <a class="btn btn-gold" href="/download/">Download the app</a>
+        <a class="btn btn-ghost" href="/security/">Read the security model</a>
+      </div>
+    </div>
+  </section>
+</Base>

@@ -1,0 +1,1096 @@
+@import 'tailwindcss';
+
+/*
+ * Geist is self-hosted: the dashboard is a local-first tool, and a page load must not wait on Google
+ * Fonts or leak a request to it. The files are the latin/latin-ext subsets; the system stack in
+ * --font-sans stays as the fallback.
+ */
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url('/fonts/geist-300-800-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url('/fonts/geist-300-800-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/geist-mono-400-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/geist-mono-400-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/fonts/geist-mono-500-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/fonts/geist-mono-500-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #faf9f5;
+  --bg-soft: #f3f0e7;
+  --surface: #ffffff;
+  --surface-2: #f7f4ec;
+  --text: #17150f;
+  --muted: #5f584a;
+  --line: #e7e1d1;
+  --line-strong: #d8d0bb;
+  --gold: #d4af37;
+  --gold-bright: #e9c963;
+  --gold-text: #6f570c;
+  --gold-ink: #ffffff;
+  --gold-soft: rgba(212, 175, 55, 0.14);
+  --glow: rgba(212, 175, 55, 0.35);
+  /* The update notice's tone, taken from the reference card: a darker amber than the brand gold, so an
+     update reads as a notice rather than as another gold accent. */
+  --warning: #8a6508;
+  --success: #177d47;
+  --danger: #a52a20;
+  --info: #5d98e8;
+  --violet: #9b7bd1;
+  --shadow: 0 1px 2px rgba(30, 25, 5, 0.05), 0 12px 40px rgba(30, 25, 5, 0.07);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0c0b09;
+  --bg-soft: #12100c;
+  --surface: #15130e;
+  --surface-2: #1b1812;
+  --text: #f2efe6;
+  --muted: #9c9584;
+  --line: #262117;
+  --line-strong: #353021;
+  --gold: #e2bd52;
+  --gold-bright: #f3d789;
+  --gold-text: #e6c768;
+  --gold-ink: #1a1503;
+  --gold-soft: rgba(226, 189, 82, 0.12);
+  --glow: rgba(226, 189, 82, 0.25);
+  --warning: #e6c768;
+  --success: #6fdb9b;
+  --danger: #ff8a80;
+  --info: #83b7ff;
+  --violet: #b995e8;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 16px 48px rgba(0, 0, 0, 0.5);
+}
+
+/*
+ * Monochrome provider marks get a real light/dark variant instead of a permanent tile.
+ * Only files in logoMono.generated are given these classes, so coloured brand marks are untouched.
+ */
+[data-theme='light'] .provider-logo-on-light {
+  filter: invert(1);
+}
+
+[data-theme='dark'] .provider-logo-on-dark {
+  filter: invert(1);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-bg-soft: var(--bg-soft);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-gold: var(--gold);
+  --color-gold-bright: var(--gold-bright);
+  --color-gold-text: var(--gold-text);
+  --color-gold-ink: var(--gold-ink);
+  --color-warning: var(--warning);
+  --color-success: var(--success);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
+  --color-violet: var(--violet);
+  --font-sans: 'Geist', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    border-color: var(--line);
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    min-width: 320px;
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  button,
+  a {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  ::selection {
+    background: var(--glow);
+    color: var(--text);
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border: 2px solid var(--bg);
+    border-radius: 8px;
+    background: var(--line-strong);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--gold);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 3px;
+  }
+}
+
+@layer components {
+  /*
+   * Opaque, not frosted — the same performance decision as the dashboard header.
+   *
+   * This was `backdrop-filter: blur(16px) saturate(1.4)` on the sticky navbar, over a 74%-opaque
+   * background — which makes the browser re-sample and re-blur everything scrolling under it on
+   * every frame. Measured on `/` by swapping this file for the one in `HEAD`, scrolling, and swapping
+   * back — two interleaved rounds, median of 5 reps: **52 and 49 fps before, 64 and 63 after.**
+   *
+   * The background is now opaque, not merely blur-free: a backdrop filter is only paid for when
+   * something shows through, so dropping the filter while leaving the translucency would have left
+   * the cost in place.
+   *
+   * The frosted look was not worth a scroll that stutters, and the guard for it lived only in my
+   * head until `tests/ui-performance.test.js` learned to follow a class name to its definition —
+   * it had been checking for `backdrop-blur` utilities and could not see this literal CSS one.
+   */
+  .nav-blur {
+    background: color-mix(in srgb, var(--bg) 96%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  }
+
+  .btn-gold {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: 1px solid color-mix(in srgb, var(--gold) 70%, #000 30%);
+    border-radius: 10px;
+    background: linear-gradient(135deg, var(--gold) 0%, var(--gold-bright) 55%, var(--gold) 100%);
+    box-shadow: 0 6px 24px var(--glow);
+    color: var(--gold-ink);
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 650;
+    line-height: 1;
+    padding: 10px 17px;
+    transition: transform 150ms ease, box-shadow 150ms ease, filter 150ms ease;
+  }
+
+  .btn-gold:hover {
+    box-shadow: 0 10px 32px var(--glow);
+    filter: brightness(1.06);
+    transform: translateY(-1px);
+  }
+
+  .btn-gold:active {
+    transform: translateY(0);
+  }
+
+  /**
+   * A disabled control has to *look* disabled.
+   *
+   * There was no disabled state at all, so every button in the app — the ones that cannot be
+   * pressed yet included — rendered identical to the ones that can. On the connect dialog that
+   * meant a gold "Connect" sitting under a collapsed panel with nothing to connect.
+   */
+  .btn-gold:disabled,
+  .btn-ghost:disabled,
+  .btn-quiet:disabled {
+    opacity: 0.45;
+    filter: saturate(0.5);
+    cursor: not-allowed;
+    box-shadow: none;
+    transform: none;
+  }
+
+  .btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 550;
+    line-height: 1;
+    padding: 10px 17px;
+    transition: border-color 150ms ease, background 150ms ease, transform 150ms ease;
+  }
+
+  /**
+   * The one field style: text inputs **and** selects.
+   *
+   * `.input` was used in twelve places and never defined, so every field fell back to the browser's own
+   * control — a grey box with an OS-native arrow that matched nothing on the page. Selects looked
+   * especially wrong beside the bordered, rounded buttons.
+   *
+   * The focus ring is a soft gold glow rather than the browser outline. `outline: none` alone would be an
+   * accessibility regression, so the ring is *replaced*, not removed: a visible 1px border plus a 3px
+   * halo, which is more visible than the default outline it stands in for.
+   */
+  .input {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 100%;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.3;
+    padding: 9px 12px;
+    transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+  }
+
+  .input::placeholder {
+    color: var(--muted);
+  }
+
+  /* A select gets room for the chevron drawn below, drawn as a background image so no markup changes. */
+  select.input {
+    padding-right: 30px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 9px center;
+    cursor: pointer;
+  }
+
+  .input:hover:not(:disabled) {
+    border-color: var(--line-strong);
+  }
+
+  /* Focus: the ring replaces the browser outline rather than being deleted alongside it. */
+  .input:focus,
+  .input:focus-visible {
+    outline: none;
+    border-color: var(--gold);
+    box-shadow: 0 0 0 3px var(--gold-soft);
+  }
+
+  .input:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .btn-ghost:hover {
+    border-color: var(--gold);
+    background: var(--gold-soft);
+    transform: translateY(-1px);
+  }
+
+  .btn-quiet {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 8px;
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 550;
+    padding: 9px 10px;
+    transition: color 150ms ease, background 150ms ease;
+  }
+
+  .btn-quiet:hover {
+    background: var(--gold-soft);
+    color: var(--gold-text);
+  }
+
+  .theme-toggle {
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    color: var(--gold-text);
+    transition: border-color 200ms ease, background 200ms ease, box-shadow 200ms ease;
+  }
+
+  .theme-toggle:hover {
+    border-color: var(--gold);
+    background: var(--gold-soft);
+  }
+
+  [data-theme='light'] .theme-toggle {
+    color: #17150f;
+  }
+
+  .card {
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border: 1px solid color-mix(in srgb, var(--gold) 40%, transparent);
+    border-radius: 999px;
+    background: var(--gold-soft);
+    color: var(--gold-text);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.11em;
+    line-height: 1;
+    padding: 7px 12px;
+    text-transform: uppercase;
+  }
+
+  .eyebrow-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--gold);
+    box-shadow: 0 0 0 4px var(--gold-soft);
+  }
+
+  .section-title {
+    font-size: clamp(28px, 4vw, 42px);
+    font-weight: 720;
+    letter-spacing: -0.035em;
+    line-height: 1.12;
+  }
+
+  .muted {
+    color: var(--muted);
+  }
+
+  .mono-label {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+
+  .hairline {
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--gold), transparent);
+    opacity: 0.55;
+  }
+
+  .gold-text {
+    background: linear-gradient(100deg, var(--gold-text), var(--gold-bright) 45%, var(--gold-text) 90%);
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+  }
+
+  .skip-link {
+    position: fixed;
+    top: -64px;
+    left: 16px;
+    z-index: 300;
+    transition: top 150ms ease;
+  }
+
+  .skip-link:focus {
+    top: 12px;
+  }
+
+  .particle-canvas {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  .bg-glow {
+    background: radial-gradient(ellipse 90% 60% at 50% -15%, color-mix(in srgb, var(--gold) 16%, transparent), transparent 70%);
+  }
+
+  .grid-wash {
+    background-image: linear-gradient(to right, color-mix(in srgb, var(--line) 50%, transparent) 1px, transparent 1px),
+      linear-gradient(to bottom, color-mix(in srgb, var(--line) 50%, transparent) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: linear-gradient(to bottom, black, transparent 78%);
+    -webkit-mask-image: linear-gradient(to bottom, black, transparent 78%);
+  }
+
+  .route-panel {
+    background: color-mix(in srgb, var(--surface) 86%, transparent);
+    box-shadow: 0 28px 90px rgba(0, 0, 0, 0.18), 0 0 0 1px color-mix(in srgb, var(--line) 75%, transparent);
+  }
+
+  .route-line {
+    background: linear-gradient(90deg, var(--gold), color-mix(in srgb, var(--gold) 15%, transparent));
+    transform-origin: left center;
+    animation: route-travel 2.8s ease-in-out infinite;
+  }
+
+  .route-dot {
+    box-shadow: 0 0 0 5px var(--gold-soft), 0 0 18px var(--glow);
+  }
+
+  .code-window {
+    background: #0d0c09;
+    color: #e6c768;
+  }
+
+  .code-muted {
+    color: #8c8575;
+  }
+
+  .code-green {
+    color: #7fd88f;
+  }
+
+  .code-blue {
+    color: #83b7ff;
+  }
+
+  .footer-link {
+    color: var(--muted);
+    transition: color 150ms ease;
+  }
+
+  .footer-link:hover {
+    color: var(--gold-text);
+  }
+}
+
+  /* ---------------------------------------------------------------- *
+   * Dashboard shell — compact control-room surface built from the
+   * same tokens as the marketing page.
+   * ---------------------------------------------------------------- */
+  .dashboard-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+
+  .dashboard-scroll::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  .dashboard-scroll::-webkit-scrollbar-thumb {
+    border: 0;
+    border-radius: 999px;
+    background: var(--line-strong);
+  }
+
+  .dashboard-header {
+    box-shadow: 0 1px 0 color-mix(in srgb, var(--line) 35%, transparent);
+  }
+
+  .dashboard-grid-bg {
+    background-color: var(--bg);
+    background-image: linear-gradient(to right, color-mix(in srgb, var(--line) 32%, transparent) 1px, transparent 1px),
+      linear-gradient(to bottom, color-mix(in srgb, var(--line) 32%, transparent) 1px, transparent 1px);
+    background-position: center top;
+    background-size: 48px 48px;
+  }
+
+  .dashboard-grid-bg::before {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse 70% 36% at 50% 0%, var(--gold-soft), transparent 72%);
+    content: '';
+    pointer-events: none;
+  }
+
+/* ------------------------------------------------------------------ *
+ * Page transitions — a small cross-document lift/fade plus a gentle
+ * mount reveal for the first paint of each static entry.
+ * ------------------------------------------------------------------ */
+@keyframes page-fade-out {
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.995);
+  }
+}
+
+@keyframes page-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+@keyframes theme-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes theme-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Cross-document navigation between the landing, download and dashboard shells. */
+@view-transition {
+  navigation: auto;
+}
+
+@keyframes slow-drift {
+  from {
+    transform: translate3d(-1%, -1%, 0) scale(1);
+  }
+  to {
+    transform: translate3d(1%, 1%, 0) scale(1.04);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lift {
+    transition:
+      transform var(--motion-base) var(--motion-ease),
+      border-color var(--motion-base) var(--motion-ease),
+      box-shadow var(--motion-base) var(--motion-ease);
+  }
+
+  .lift:hover {
+    transform: translateY(-4px);
+    border-color: color-mix(in srgb, var(--gold) 38%, var(--line));
+    box-shadow: 0 18px 48px color-mix(in srgb, var(--glow) 80%, transparent);
+  }
+
+  .slow-drift {
+    animation: slow-drift 20s ease-in-out infinite alternate;
+  }
+}
+
+/*
+ * The page entrance, and both halves of it were wrong before 3.62.0.
+ *
+ * It ran at **420 ms** on every navigation, which is long enough to feel like waiting rather than like motion, and
+ * the whole point of a route transition is that the page is already there — 180 ms reads as *change*, 420 ms reads
+ * as *load*. The travel is 4 px, down from 8: enough for the eye to catch the direction, small enough that the
+ * header does not appear to move.
+ *
+ * It also ran **regardless of `prefers-reduced-motion`**, which is the one setting that exists to turn this off.
+ * Every other animation in this file is already inside `@media (prefers-reduced-motion: no-preference)`; this one
+ * was outside it and therefore the one that could not be switched off.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .page-enter {
+    animation: page-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-old(root) {
+    animation: page-fade-out 180ms ease both;
+  }
+
+  ::view-transition-new(root) {
+    animation: page-fade-in 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  /* A theme switch is a palette change, not a page change: pure cross-fade, no slide. The class is
+     added for the duration of the transition so navigation keeps its entrance motion. */
+  html.theme-fade::view-transition-old(root) {
+    animation: theme-fade-out 160ms ease both;
+  }
+
+  html.theme-fade::view-transition-new(root) {
+    animation: theme-fade-in 220ms ease both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-enter {
+    animation: none;
+  }
+}
+
+/* Skeleton shimmer. The highlight is a pseudo-element moved with `transform`, so the sweep stays on
+   the compositor; animating `background-position` would repaint every placeholder block each frame.
+   The base uses the theme's own surface, so light and dark read as paper, not as grey paint. */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+
+.skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 10%, transparent), transparent);
+  transform: translate3d(-120%, 0, 0);
+  animation: skeleton-sweep 1.35s ease-in-out infinite;
+}
+
+@keyframes skeleton-sweep {
+  to {
+    transform: translate3d(120%, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after {
+    display: none;
+  }
+}
+
+/* The in-app preference, which overrides the OS setting in either direction. */
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* ── Motion ─────────────────────────────────────────────────────────────────────
+   One place for the timing, so a hover, a dialog and a list entry feel like the same product.
+
+   Every animation here moves only `transform` and `opacity`, and every one of them is inside
+   `prefers-reduced-motion: no-preference`. That is not decoration: `tests/ui-performance.test.js`
+   exists because this dashboard was slow once, and the fixed cost of that was per-frame work nobody
+   could see. A compositor-only property is off the main thread; a filter or a layout property is not.
+
+   `--i` is the stagger index — a list sets it per item and the delay follows, so a grid arrives as a
+   wave instead of a single flash. */
+
+:root {
+  --motion-fast: 140ms;
+  --motion-base: 220ms;
+  --motion-slow: 380ms;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* A list entry: `.rise-in` with `--i` set on the element staggers it by position. */
+  .rise-in {
+    animation: rise-in var(--motion-base) var(--motion-ease) both;
+    /* Capped, so a long list cannot put the last row a second behind the first. */
+    animation-delay: calc(min(var(--i, 0), 12) * 35ms);
+  }
+
+  /* Every dialog and its overlay, wherever it is mounted. Modal components portal to the body, so a
+     rule on the roles covers all of them without each one opting in — and a new dialog cannot forget. */
+  [role='presentation'] > [role='dialog'][aria-modal='true'],
+  [role='dialog'][aria-modal='true'] {
+    animation: pop-in var(--motion-base) var(--motion-ease) both;
+  }
+
+  [role='presentation']:has(> [role='dialog']) {
+    animation: overlay-in var(--motion-fast) ease both;
+  }
+
+  /* Hover lift, for anything that answers a pointer. Layout is untouched: transform does not reflow. */
+  .lift {
+    transition: transform var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+  }
+
+  .lift:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise-in,
+  [role='presentation'] > [role='dialog'][aria-modal='true'],
+  [role='dialog'][aria-modal='true'],
+  [role='presentation']:has(> [role='dialog']) {
+    animation: none;
+  }
+
+  .lift {
+    transition: none;
+  }
+
+  .lift:hover {
+    transform: none;
+  }
+}
+
+@keyframes route-travel {
+  0% {
+    opacity: 0;
+    transform: translateX(-12px) scaleX(0.3);
+  }
+  18%,
+  72% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(92px) scaleX(1);
+  }
+}
+
+@keyframes soft-pulse {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.marquee {
+  animation: marquee 34s linear infinite;
+}
+
+
+/* ── Usage topology ─────────────────────────────────────────────────────────────
+   The provider canvas: the router card pulses, and each active edge is an electric beam of a soft
+   halo, a plasma layer and a hot core, with energy orbs travelling along it.
+
+   Everything here is scoped to `.topology-*`, and all of the motion stops under two conditions, both
+   of which exist because this dashboard was slow once and the cause was per-frame work nobody could
+   see: `.topology-paused` (a background tab, or the canvas scrolled out of view — set from the
+   component) and `prefers-reduced-motion: reduce`. Both leave the geometry in place and drop only the
+   animation, so a paused canvas is still a readable diagram. */
+
+@keyframes topology-router-pulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 8px var(--gold), 0 0 20px var(--glow), inset 0 0 10px rgba(226, 189, 82, 0.3);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow: 0 0 14px var(--gold-bright), 0 0 28px var(--gold), 0 0 44px rgba(34, 211, 238, 0.5), inset 0 0 14px rgba(255, 255, 255, 0.25);
+  }
+}
+
+@keyframes topology-router-icon-shake {
+  0%, 100% { transform: rotate(0deg) scale(1); filter: drop-shadow(0 0 2px var(--gold-bright)); }
+  25% { transform: rotate(-5deg) scale(1.08); filter: drop-shadow(0 0 6px var(--gold)); }
+  75% { transform: rotate(5deg) scale(1.08); filter: drop-shadow(0 0 6px #22d3ee); }
+}
+
+@keyframes topology-router-label-flicker {
+  0%, 100% { text-shadow: 0 0 6px var(--gold-bright), 0 0 12px #22d3ee; }
+  50% { text-shadow: 0 0 10px #fff, 0 0 18px var(--gold); }
+}
+
+@keyframes topology-edge-dash {
+  to { stroke-dashoffset: -36; }
+}
+
+@keyframes topology-edge-flicker {
+  0%, 100% { opacity: 0.85; }
+  40% { opacity: 1; }
+  55% { opacity: 0.55; }
+  70% { opacity: 1; }
+}
+
+.topology-router-core {
+  animation: topology-router-pulse 0.75s ease-in-out infinite;
+  background: linear-gradient(135deg, var(--gold-soft), var(--surface) 55%, rgba(34, 211, 238, 0.08));
+}
+
+.topology-router-icon {
+  animation: topology-router-icon-shake 0.45s ease-in-out infinite;
+}
+
+.topology-router-label {
+  animation: topology-router-label-flicker 0.7s ease-in-out infinite;
+}
+
+.topology-edge-kame {
+  stroke-dasharray: 8 6;
+  animation: topology-edge-dash 0.22s linear infinite;
+}
+
+.topology-edge-halo {
+  animation: topology-edge-flicker 0.18s steps(2) infinite;
+}
+
+.topology-edge-plasma {
+  stroke-dasharray: 14 10;
+  animation: topology-edge-dash 0.18s linear infinite, topology-edge-flicker 0.22s steps(3) infinite;
+}
+
+/* The pause: same geometry, no motion. Set when the tab is hidden or the canvas is off-screen. */
+.topology-paused .topology-router-core,
+.topology-paused .topology-router-icon,
+.topology-paused .topology-router-label,
+.topology-paused .topology-edge-kame,
+.topology-paused .topology-edge-halo,
+.topology-paused .topology-edge-plasma,
+.topology-paused .topology-edge animate,
+.topology-paused .topology-edge animateMotion {
+  animation: none !important;
+}
+
+/* React Flow controls, on this app's surface colours. */
+.topology-controls {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.topology-controls button {
+  background: var(--surface);
+  color: var(--text);
+  border-bottom: 1px solid var(--line);
+}
+
+.topology-controls button:last-child {
+  border-bottom: 0;
+}
+
+.topology-controls button:hover {
+  background: var(--bg-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topology-router-core,
+  .topology-router-icon,
+  .topology-router-label,
+  .topology-edge-kame,
+  .topology-edge-halo,
+  .topology-edge-plasma,
+  .topology-edge animate,
+  .topology-edge animateMotion {
+    animation: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .marquee,
+  .route-line,
+  .route-dot,
+  .eyebrow-dot {
+    animation: none !important;
+  }
+}
+
+/*
+ * The desktop window has no native title bar: the dashboard header is the drag region. Electron only
+ * honours this on the frameless window, so the browser dashboard is unaffected.
+ */
+.window-drag {
+  -webkit-app-region: drag;
+}
+
+.window-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* ── Interaction polish ───────────────────────────────────────────────────────
+   The v4 composition and tokens stay exactly as frozen; this layer only changes how the interface
+   answers — a press, a page swap, the sidebar entry that just became active. Everything moves
+   `transform` or `opacity` (compositor-only) and lives behind `prefers-reduced-motion: no-preference`,
+   so the OS setting keeps its meaning; the in-app `.reduce-motion` switch zeroes all of it as well. */
+
+@keyframes page-swap {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.997);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes rail-grow {
+  from {
+    opacity: 0;
+    transform: scaleY(0.15);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+@keyframes settle {
+  from {
+    transform: scale(0.92);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+/* The active sidebar entry grows a rail; it needs a positioning context even without motion. */
+.sidebar-link {
+  position: relative;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* One transition for every control, so a hover, a focus and a press share one speed. */
+  :where(a, button, [role='button'], summary) {
+    transition-property: color, background-color, border-color, box-shadow, opacity, transform, filter;
+    transition-duration: var(--motion-fast);
+    transition-timing-function: var(--motion-ease);
+  }
+
+  /* Press feedback only on the shared button classes: a bare `button` may carry its own transform
+     (search-field clear, select chevrons), and a blanket `:active` would shift it. */
+  .btn-gold:not(:disabled):active,
+  .btn-ghost:not(:disabled):active,
+  .btn-quiet:not(:disabled):active {
+    transform: translateY(1px) scale(0.985);
+  }
+
+  /* A paginated window re-enters instead of swapping instantly. Callers key the container on the
+     page number, so this plays once per page change and never on a refresh within the page. */
+  .page-swap {
+    animation: page-swap var(--motion-base) var(--motion-ease) both;
+  }
+
+  .sidebar-link[aria-current='page']::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 50%;
+    height: 16px;
+    width: 2.5px;
+    margin-top: -8px;
+    border-radius: 999px;
+    background: var(--gold);
+    transform-origin: center;
+    animation: rail-grow var(--motion-base) var(--motion-ease) both;
+  }
+
+  .sidebar-link[aria-current='page'] > svg:first-of-type {
+    animation: settle var(--motion-base) var(--motion-ease) both;
+  }
+
+  .tab-pill[aria-selected='true'] {
+    animation: settle var(--motion-fast) var(--motion-ease) both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(a, button, [role='button'], summary) {
+    transition: none;
+  }
+
+  .page-swap,
+  .sidebar-link[aria-current='page']::before,
+  .sidebar-link[aria-current='page'] > svg:first-of-type,
+  .tab-pill[aria-selected='true'] {
+    animation: none;
+  }
+
+  .btn-gold:not(:disabled):active,
+  .btn-ghost:not(:disabled):active,
+  .btn-quiet:not(:disabled):active {
+    transform: none;
+  }
+}

@@ -1,0 +1,308 @@
+import type { ConnectionCredential, CredentialVault } from '@omnihilbras/core';
+import {
+  connectionModelIds,
+  credentialBearer,
+  listConnections,
+  openConnectionCredential,
+  setConnectionCredential,
+} from '@omnihilbras/core';
+import {
+  createAdapterFor,
+  descriptor,
+  MapModelRouter,
+  type ProviderOAuthCredential,
+  type ProviderRegistry,
+  providerSlug,
+  type RouteDefinition,
+  refreshCodexToken,
+  refreshDescriptorCredential,
+  refreshKiroCredential,
+  refreshNousCredential,
+  usableProxyUrls,
+} from '@omnihilbras/providers';
+import type { Database } from '@omnihilbras/state';
+import { enrichModelMeta } from './model-prices.ts';
+import { readProxyPool } from './operator-stores.ts';
+
+/**
+ * Routing built from what the operator saved.
+ *
+ * Every enabled connection with a known manifest contributes routes:
+ *   - `<providerId>/<modelId>` for each catalogued model,
+ *   - the bare model id when no earlier provider claimed it,
+ *   - `*` for the highest-priority connection, so an unlisted model still has a target.
+ *
+ * The credential is opened here, in memory, and handed to the route; it is never written anywhere.
+ * A connection whose credential cannot be opened is skipped rather than served without auth.
+ */
+export function buildRouterFromConnections(
+  db: Database,
+  vault: CredentialVault,
+  registry: ProviderRegistry,
+  onRefreshed?: () => void,
+): MapModelRouter {
+  const router = new MapModelRouter();
+  /** Model name → provider that owns it. A second account of the same provider adds a route. */
+  const claimed = new Map<string, string>();
+  const connections = listConnections(db)
+    .filter((connection) => connection.enabled)
+    .sort((a, b) => a.priority - b.priority);
+
+  for (const connection of connections) {
+    const manifest = registry.get(connection.providerId);
+    if (!manifest) continue;
+
+    const sealed = (connection as Record<string, unknown>).credential;
+    let apiKey: string | undefined;
+    let credential: ConnectionCredential | undefined;
+    if (typeof sealed === 'string') {
+      credential = openConnectionCredential(vault, connection.id, sealed);
+      if (!credential) continue;
+      apiKey = credentialBearer(credential);
+    }
+    if ((manifest.authType === 'api-key' || manifest.authType === 'oauth') && !apiKey) continue;
+
+    const providerCredential = toProviderCredential(manifest.id, credential);
+    const refresh =
+      manifest.id === 'kiro' && providerCredential && typeof sealed === 'string'
+        ? async (current: ProviderOAuthCredential): Promise<ProviderOAuthCredential | undefined> => {
+            const next = await refreshKiroCredential(current);
+            if (!next) return undefined;
+            const merged: ConnectionCredential = {
+              ...credential,
+              type: credential?.type ?? 'oauth',
+              accessToken: next.accessToken,
+              ...(next.refreshToken ? { refreshToken: next.refreshToken } : {}),
+              ...(next.expiresAt ? { expiresAt: next.expiresAt } : {}),
+              ...(next.profileArn ? { profileArn: next.profileArn } : {}),
+              ...(next.authMethod ? { authMethod: next.authMethod } : {}),
+              ...(next.region ? { region: next.region } : {}),
+            };
+            setConnectionCredential(db, connection.id, vault.seal(connection.id, merged), next.expiresAt);
+            onRefreshed?.();
+            return next;
+          }
+        : manifest.id === 'codex' && providerCredential && typeof sealed === 'string'
+          ? async (current: ProviderOAuthCredential): Promise<ProviderOAuthCredential | undefined> => {
+              if (!current.refreshToken) return undefined;
+              const next = await refreshCodexToken(current.refreshToken);
+              if (!next) return undefined;
+              const expiresAt =
+                next.expiresIn === undefined
+                  ? current.expiresAt
+                  : new Date(Date.now() + next.expiresIn * 1000).toISOString();
+              const merged: ConnectionCredential = {
+                ...credential,
+                type: 'oauth',
+                accessToken: next.accessToken,
+                refreshToken: next.refreshToken ?? current.refreshToken,
+                ...(expiresAt ? { expiresAt } : {}),
+                ...((next.idToken ?? current.idToken) ? { idToken: next.idToken ?? current.idToken } : {}),
+                ...((next.accountId ?? current.chatgptAccountId)
+                  ? { chatgptAccountId: next.accountId ?? current.chatgptAccountId }
+                  : {}),
+                ...((next.planType ?? current.planType) ? { planType: next.planType ?? current.planType } : {}),
+                authMethod: 'codex',
+              };
+              setConnectionCredential(db, connection.id, vault.seal(connection.id, merged), expiresAt);
+              onRefreshed?.();
+              return {
+                accessToken: next.accessToken,
+                refreshToken: next.refreshToken ?? current.refreshToken,
+                ...(expiresAt ? { expiresAt } : {}),
+                ...((next.idToken ?? current.idToken) ? { idToken: next.idToken ?? current.idToken } : {}),
+                ...((next.accountId ?? current.chatgptAccountId)
+                  ? { chatgptAccountId: next.accountId ?? current.chatgptAccountId }
+                  : {}),
+                ...((next.planType ?? current.planType) ? { planType: next.planType ?? current.planType } : {}),
+                authMethod: 'codex',
+              };
+            }
+          : manifest.id === 'nous' && providerCredential && typeof sealed === 'string'
+            ? async (current: ProviderOAuthCredential): Promise<ProviderOAuthCredential | undefined> => {
+                const next = await refreshNousCredential(current);
+                if (!next) return undefined;
+                const merged: ConnectionCredential = {
+                  ...credential,
+                  type: 'oauth',
+                  accessToken: next.accessToken,
+                  ...(next.refreshToken ? { refreshToken: next.refreshToken } : {}),
+                  ...(next.expiresAt ? { expiresAt: next.expiresAt } : {}),
+                };
+                setConnectionCredential(db, connection.id, vault.seal(connection.id, merged), next.expiresAt);
+                onRefreshed?.();
+                return next;
+              }
+            : descriptor(manifest.id) && providerCredential && typeof sealed === 'string'
+              ? async (current: ProviderOAuthCredential): Promise<ProviderOAuthCredential | undefined> => {
+                  if (!current.refreshToken) return undefined;
+                  const next = await refreshDescriptorCredential(manifest.id, current.refreshToken);
+                  if (!next) return undefined;
+                  const expiresAt =
+                    next.expiresIn === undefined
+                      ? current.expiresAt
+                      : new Date(Date.now() + next.expiresIn * 1000).toISOString();
+                  const merged: ConnectionCredential = {
+                    ...credential,
+                    type: 'oauth',
+                    accessToken: next.accessToken,
+                    refreshToken: next.refreshToken ?? current.refreshToken,
+                    ...(expiresAt ? { expiresAt } : {}),
+                    authMethod: manifest.id,
+                  };
+                  setConnectionCredential(db, connection.id, vault.seal(connection.id, merged), expiresAt);
+                  onRefreshed?.();
+                  return {
+                    accessToken: next.accessToken,
+                    refreshToken: next.refreshToken ?? current.refreshToken,
+                    ...(expiresAt ? { expiresAt } : {}),
+                    ...(current.orgId ? { orgId: current.orgId } : {}),
+                    ...(current.orgName ? { orgName: current.orgName } : {}),
+                    ...(current.accountId ? { accountId: current.accountId } : {}),
+                    ...(current.email ? { email: current.email } : {}),
+                    authMethod: manifest.id,
+                  };
+                }
+              : undefined;
+
+    /**
+     * A connection may name a proxy pool. The pool is sealed, so it is opened here once per rebuild;
+     * only entries this build can apply (HTTP/S CONNECT) reach the route, and a pool that cannot be
+     * used becomes `proxyError` rather than a silent direct request.
+     */
+    const proxyPool =
+      typeof (connection as unknown as { proxyPool?: unknown }).proxyPool === 'string'
+        ? (connection as unknown as { proxyPool: string }).proxyPool.trim()
+        : '';
+    const namedPool = proxyPool && proxyPool !== 'none' ? proxyPool : '';
+    let proxyUrls: string[] = [];
+    let proxyError: string | undefined;
+    if (namedPool) {
+      const pool = readProxyPool(db, vault, namedPool);
+      if (!pool) {
+        proxyError = `This account names proxy pool "${namedPool}", but that pool does not exist.`;
+      } else if (!pool.enabled) {
+        proxyError = `This account names proxy pool "${namedPool}", but the pool is disabled.`;
+      } else {
+        const usable = usableProxyUrls(pool.proxies);
+        if (usable.urls.length > 0) proxyUrls = usable.urls;
+        else proxyError = `Proxy pool "${namedPool}" cannot be applied: ${usable.error ?? 'it has no usable entry.'}`;
+      }
+    }
+
+    const base = {
+      providerId: manifest.id,
+      baseUrl:
+        typeof (connection as unknown as { endpoint?: unknown }).endpoint === 'string' &&
+        (connection as unknown as { endpoint: string }).endpoint
+          ? (connection as unknown as { endpoint: string }).endpoint
+          : manifest.baseUrl,
+      adapter: createAdapterFor(manifest.wire, manifest.id),
+      connectionId: connection.id,
+      ...(apiKey ? { apiKey } : {}),
+      ...(providerCredential ? { credential: providerCredential } : {}),
+      ...(refresh ? { refresh } : {}),
+      ...(manifest.headers || (typeof credential?.orgId === 'string' && credential.orgId)
+        ? {
+            headers: {
+              ...manifest.headers,
+              // Kilo Code scopes a token to an organisation; the header is part of the credential,
+              // not a preference, so it travels with the route.
+              ...(typeof credential?.orgId === 'string' && credential.orgId
+                ? manifest.id === 'opencode-console'
+                  ? { 'x-opencode-org-id': credential.orgId }
+                  : { 'X-Kilocode-OrganizationID': credential.orgId }
+                : {}),
+            },
+          }
+        : {}),
+      ...(typeof (connection as unknown as { modelMeta?: unknown }).modelMeta === 'object' &&
+      (connection as unknown as { modelMeta?: unknown }).modelMeta !== null
+        ? {
+            modelMeta:
+              enrichModelMeta(
+                manifest.id,
+                (connection as unknown as { modelMeta: Record<string, Record<string, unknown>> }).modelMeta,
+              ) ?? (connection as unknown as { modelMeta: Record<string, Record<string, unknown>> }).modelMeta,
+          }
+        : {}),
+      ...(namedPool ? { proxyPool: namedPool } : {}),
+      ...(proxyUrls.length > 0 ? { proxyUrls } : {}),
+      ...(proxyError ? { proxyError } : {}),
+    };
+
+    // The catalog a check or a public read fetched is the one that routes; a manifest list is a fallback.
+    const fetched = connectionModelIds(connection);
+    const modelIds = fetched.length > 0 ? [...new Set(fetched)] : manifest.models.map((model) => model.id);
+    const claimRoute = (key: string, route: RouteDefinition): void => {
+      const owner = claimed.get(key);
+      if (owner === undefined) {
+        router.set(key, route);
+        claimed.set(key, manifest.id);
+        return;
+      }
+      // A second account of the same provider joins the route; another provider never does.
+      if (owner === manifest.id) router.add(key, route);
+    };
+
+    for (const modelId of modelIds) {
+      const declared = manifest.models.find((model) => model.id === modelId);
+      const upstreamModel = declared?.upstreamId ?? modelId;
+      const qualified = `${manifest.id}/${modelId}`;
+      claimRoute(qualified, { ...base, upstreamModel });
+      // v4 publishes `nv/model`, and the dashboard copies that id for a client. It has to resolve,
+      // but it is an alias rather than a second published id.
+      const slug = providerSlug(manifest.id);
+      if (slug !== manifest.id) router.alias(`${slug}/${modelId}`, qualified);
+      claimRoute(modelId, { ...base, upstreamModel });
+    }
+
+    /**
+     * A pass-through provider publishes no ids, so `provider/<any-model>` has to resolve through a
+     * provider wildcard. Without it every unknown id falls to the single global `*`, which belongs to
+     * whichever pass-through connection was read first — making all other pass-through providers
+     * unreachable by name.
+     */
+    if (manifest.acceptsAnyModel) claimRoute(`${manifest.id}/*`, base);
+
+    claimRoute('*', base);
+  }
+
+  return router;
+}
+
+function toProviderCredential(
+  providerId: string,
+  credential: ConnectionCredential | undefined,
+): ProviderOAuthCredential | undefined {
+  if (!credential) return undefined;
+  const accessToken = credential.accessToken ?? credential.apiKey;
+  if (!accessToken) return undefined;
+  const authMethod =
+    typeof credential.authMethod === 'string' && credential.authMethod
+      ? credential.authMethod
+      : providerId === 'kiro' && typeof credential.apiKey === 'string' && !credential.accessToken
+        ? 'api_key'
+        : credential.type === 'api-key' && providerId === 'kiro'
+          ? 'api_key'
+          : undefined;
+  return {
+    accessToken,
+    ...(typeof credential.refreshToken === 'string' ? { refreshToken: credential.refreshToken } : {}),
+    ...(typeof credential.expiresAt === 'string' ? { expiresAt: credential.expiresAt } : {}),
+    ...(typeof credential.profileArn === 'string' ? { profileArn: credential.profileArn } : {}),
+    ...(authMethod ? { authMethod } : {}),
+    ...(typeof credential.region === 'string' ? { region: credential.region } : {}),
+    ...(typeof credential.oauthClientId === 'string' ? { clientId: credential.oauthClientId } : {}),
+    ...(typeof credential.oauthClientSecret === 'string' ? { clientSecret: credential.oauthClientSecret } : {}),
+    ...(typeof credential.tokenEndpoint === 'string' ? { tokenEndpoint: credential.tokenEndpoint } : {}),
+    ...(typeof credential.scope === 'string' ? { scope: credential.scope } : {}),
+    ...(typeof credential.chatgptAccountId === 'string' ? { chatgptAccountId: credential.chatgptAccountId } : {}),
+    ...(typeof credential.planType === 'string' ? { planType: credential.planType } : {}),
+    ...(typeof credential.idToken === 'string' ? { idToken: credential.idToken } : {}),
+    ...(typeof credential.orgId === 'string' ? { orgId: credential.orgId } : {}),
+    ...(typeof credential.orgName === 'string' ? { orgName: credential.orgName } : {}),
+    ...(typeof credential.accountId === 'string' ? { accountId: credential.accountId } : {}),
+    ...(typeof credential.email === 'string' ? { email: credential.email } : {}),
+  };
+}

@@ -1,0 +1,116 @@
+/*
+ * OmniHilbras design tokens.
+ *
+ * The v4 values are frozen: this file is the visual contract. The primitive
+ * layer below is copied verbatim from OmniHilbras.old/src/index.css; the
+ * semantic and component tiers are additions so pages stop using raw values.
+ * Never restyle the default mode without a decision record and a new hash.
+ */
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #faf9f5;
+  --bg-soft: #f3f0e7;
+  --surface: #ffffff;
+  --surface-2: #f7f4ec;
+  --text: #17150f;
+  --muted: #5f584a;
+  --line: #e7e1d1;
+  --line-strong: #d8d0bb;
+  --gold: #d4af37;
+  --gold-bright: #e9c963;
+  --gold-text: #6f570c;
+  --gold-ink: #ffffff;
+  --gold-soft: rgba(212, 175, 55, 0.14);
+  --glow: rgba(212, 175, 55, 0.35);
+  --warning: #8a6508;
+  --success: #177d47;
+  --danger: #a52a20;
+  --info: #5d98e8;
+  --violet: #9b7bd1;
+  --shadow: 0 1px 2px rgba(30, 25, 5, 0.05), 0 12px 40px rgba(30, 25, 5, 0.07);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0c0b09;
+  --bg-soft: #12100c;
+  --surface: #15130e;
+  --surface-2: #1b1812;
+  --text: #f2efe6;
+  --muted: #9c9584;
+  --line: #262117;
+  --line-strong: #353021;
+  --gold: #e2bd52;
+  --gold-bright: #f3d789;
+  --gold-text: #e6c768;
+  --gold-ink: #1a1503;
+  --gold-soft: rgba(226, 189, 82, 0.12);
+  --glow: rgba(226, 189, 82, 0.25);
+  --warning: #e6c768;
+  --success: #6fdb9b;
+  --danger: #ff8a80;
+  --info: #83b7ff;
+  --violet: #b995e8;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 16px 48px rgba(0, 0, 0, 0.5);
+}
+
+/* Semantic tier: pages and components consume these, not the primitives. */
+:root {
+  --surface-page: var(--bg);
+  --surface-raised: var(--surface);
+  --surface-sunken: var(--bg-soft);
+  --surface-hover: var(--surface-2);
+  --text-primary: var(--text);
+  --text-secondary: var(--muted);
+  --border-default: var(--line);
+  --border-strong: var(--line-strong);
+  --accent: var(--gold);
+  --accent-bright: var(--gold-bright);
+  --accent-contrast: var(--gold-ink);
+  --accent-soft: var(--gold-soft);
+  --status-success: var(--success);
+  --status-warning: var(--warning);
+  --status-danger: var(--danger);
+  --status-info: var(--info);
+  --status-violet: var(--violet);
+}
+
+/* Component and layout tier: density changes these, not the type scale. */
+:root {
+  --sidebar-width: 252px;
+  --sidebar-width-collapsed: 76px;
+  --header-height: 72px;
+  --control-height: 34px;
+  --row-height: 36px;
+  --radius-card: 16px;
+  --radius-control: 10px;
+  --radius-quiet: 8px;
+  --motion-fast: 140ms;
+  --motion-base: 220ms;
+  --motion-slow: 380ms;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-bg-soft: var(--bg-soft);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-gold: var(--gold);
+  --color-gold-bright: var(--gold-bright);
+  --color-gold-text: var(--gold-text);
+  --color-gold-ink: var(--gold-ink);
+  --color-warning: var(--warning);
+  --color-success: var(--success);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
+  --color-violet: var(--violet);
+  --font-sans: 'Geist', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+}

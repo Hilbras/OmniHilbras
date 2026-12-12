@@ -1,0 +1,13 @@
+{
+  "name": "@hilbras/omnihilbras",
+  "version": "5.0.0-rc.3",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "omnihilbras": "./bin/omnihilbras.mjs"
+  },
+  "scripts": {
+    "typecheck": "node --check src/main.mjs",
+    "test": "node --test --experimental-test-isolation=none test/*.test.mjs"
+  }
+}

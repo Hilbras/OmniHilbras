@@ -1,0 +1,21 @@
+---
+title: OmniHilbras
+description: Operator documentation for the OmniHilbras gateway — providers, routing, the token saver and the surfaces behind the dashboard.
+template: splash
+hero:
+  tagline: One local gateway for every provider, with the prompt compression and the operator surfaces in one place.
+  actions:
+    - text: Quick start
+      link: /docs/quickstart/
+      icon: right-arrow
+    - text: Token saver
+      link: /docs/token-saver/
+      icon: document
+---
+
+The gateway accepts the OpenAI, Anthropic Messages and Responses request shapes and routes them to
+the provider connection you saved. Every request is recorded — tokens, cache reads, cost and what
+the token saver removed — and the dashboard reads the same rows the API serves.
+
+These pages are for operators: installing, connecting providers, understanding what the gateway
+does to a prompt, and what the stored proxy-pool, tunnel and interception records do.

@@ -1,0 +1,9 @@
+{
+  "name": "@omnihilbras/design",
+  "version": "5.0.0-rc.3",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./tokens.css": "./tokens.css"
+  }
+}

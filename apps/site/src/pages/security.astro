@@ -1,0 +1,35 @@
+---
+import Base from '../layouts/Base.astro';
+---
+<Base
+  title="Security — OmniHilbras"
+  description="How OmniHilbras protects credentials and traffic: loopback-only gateway, envelope encryption, hashed keys and a guarded supply chain."
+>
+  <section class="hero">
+    <div class="container">
+      <span class="eyebrow">Security</span>
+      <h1>Credentials stay on your machine.</h1>
+      <p class="lead">The gateway binds loopback, signs dashboard calls with a per-launch token, and seals every stored credential before it touches SQLite.</p>
+    </div>
+  </section>
+  <section class="section">
+    <div class="container grid grid-2">
+      <article class="card">
+        <h2>At rest</h2>
+        <p class="muted">Argon2id (scrypt fallback) derives a KEK. Each record gets a random DEK wrapped by the KEK, and AES-256-GCM binds the record id as AAD.</p>
+      </article>
+      <article class="card">
+        <h2>In transit</h2>
+        <p class="muted">TLS to providers with certificate validation, host-header rebinding checks, exact CORS allowlists and SSRF guards on provider URLs.</p>
+      </article>
+      <article class="card">
+        <h2>API keys</h2>
+        <p class="muted">Random 32-byte keys are stored only as SHA-256 hashes. Viewer keys are read-only; budgets are enforced before dispatch.</p>
+      </article>
+      <article class="card">
+        <h2>Supply chain</h2>
+        <p class="muted">Frozen lockfile, allowlisted build scripts, dependency audit, SBOM and signed release artifacts (release phase).</p>
+      </article>
+    </div>
+  </section>
+</Base>

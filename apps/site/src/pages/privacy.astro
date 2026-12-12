@@ -1,0 +1,27 @@
+---
+import Base from '../layouts/Base.astro';
+---
+<Base
+  title="Privacy — OmniHilbras"
+  description="OmniHilbras runs locally, keeps state in your data directory and sends no telemetry. This site uses no cookies or third-party analytics."
+>
+  <section class="hero">
+    <div class="container">
+      <span class="eyebrow">Privacy</span>
+      <h1>No account. No telemetry.</h1>
+      <p class="lead">Prompts, responses, keys and usage stay in your data directory. The gateway does not phone home.</p>
+    </div>
+  </section>
+  <section class="section">
+    <div class="container grid grid-2">
+      <article class="card">
+        <h2>Your data</h2>
+        <p class="muted">State lives under ~/.config/omnihilbras (or OMNIHILBRAS_DATA_DIR). Usage retention is bounded and configurable.</p>
+      </article>
+      <article class="card">
+        <h2>This website</h2>
+        <p class="muted">Static pages, no cookies, no third-party analytics and no tracking pixels. Fonts load from Google Fonts.</p>
+      </article>
+    </div>
+  </section>
+</Base>

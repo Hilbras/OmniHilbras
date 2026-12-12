@@ -1,0 +1,267 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type { ChatCompletionRequest } from '@omnihilbras/contract';
+import { appendSpend, createApiKey, listUsage } from '@omnihilbras/core';
+import { MapModelRouter, type ProviderAdapter, ProviderRequestError } from '@omnihilbras/providers';
+import { closeDatabase, migrate, openDatabase } from '@omnihilbras/state';
+import { createApp } from '../src/app.ts';
+
+const model = 'test/model';
+const auth = (secret: string) => ({ authorization: `Bearer ${secret}` });
+
+const adapter: ProviderAdapter = {
+  id: 'fake',
+  async chat(request) {
+    return {
+      id: 'resp-1',
+      object: 'chat.completion',
+      created: 1,
+      model: request.model,
+      choices: [{ index: 0, message: { role: 'assistant', content: 'hello' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
+    };
+  },
+  async *streamChat(request) {
+    yield {
+      id: 'chunk-1',
+      object: 'chat.completion.chunk',
+      created: 1,
+      model: request.model,
+      choices: [{ index: 0, delta: { content: 'hel' }, finish_reason: null }],
+    };
+    yield {
+      id: 'chunk-2',
+      object: 'chat.completion.chunk',
+      created: 1,
+      model: request.model,
+      choices: [],
+      usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
+    };
+  },
+};
+
+const failing: ProviderAdapter = {
+  id: 'failing',
+  async chat() {
+    throw new ProviderRequestError('fake', 429, 'rate');
+  },
+  streamChat() {
+    return {
+      [Symbol.asyncIterator]() {
+        return {
+          next: async () => {
+            throw new ProviderRequestError('fake', 429, 'rate');
+          },
+        };
+      },
+    };
+  },
+};
+
+function setup(selected: ProviderAdapter = adapter, budgetMicroUsd?: number) {
+  const db = openDatabase(':memory:');
+  migrate(db);
+  const key = createApiKey(db, {
+    name: 'owner',
+    role: 'owner',
+    ...(budgetMicroUsd === undefined ? {} : { budgetMicroUsd }),
+  });
+  const router = new MapModelRouter(selected);
+  router.set(model, { providerId: 'fake', baseUrl: 'http://fake.invalid' });
+  const app = createApp({ logErrors: false }, { db, requireApiKey: true, router });
+  return { db, app, key, router };
+}
+
+function body(stream: boolean) {
+  return JSON.stringify({ model, messages: [{ role: 'user', content: 'hi' }], stream });
+}
+
+describe('chat completions', () => {
+  it('returns JSON, records usage, and accepts the model route', async () => {
+    const { db, app, key } = setup();
+    try {
+      const response = await app.request('http://localhost/v1/chat/completions', {
+        method: 'POST',
+        headers: { ...auth(key.secret), 'content-type': 'application/json' },
+        body: body(false),
+      });
+      assert.equal(response.status, 200);
+      const json = (await response.json()) as {
+        choices: Array<{ message: { content: string } }>;
+        usage: { total_tokens: number };
+      };
+      assert.equal(json.choices[0]?.message.content, 'hello');
+      assert.equal(json.usage.total_tokens, 5);
+
+      const rows = listUsage(db, { limit: 10 });
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0]?.providerId, 'fake');
+      assert.equal(rows[0]?.model, model);
+      assert.equal(rows[0]?.totalTokens, 5);
+      assert.equal(rows[0]?.status, 200);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('streams SSE chunks and finishes with DONE', async () => {
+    const { db, app, key } = setup();
+    try {
+      const response = await app.request('http://localhost/v1/chat/completions', {
+        method: 'POST',
+        headers: { ...auth(key.secret), 'content-type': 'application/json' },
+        body: body(true),
+      });
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type') ?? '', /text\/event-stream/);
+      const text = await response.text();
+      assert.ok(text.includes('"content":"hel"'), text);
+      assert.ok(text.includes('data: [DONE]'), text);
+
+      const rows = listUsage(db, { limit: 10 });
+      assert.equal(rows[0]?.totalTokens, 5);
+      assert.equal(rows[0]?.status, 200);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('refuses a model with no route', async () => {
+    const { db, app, key } = setup();
+    try {
+      const response = await app.request('http://localhost/v1/chat/completions', {
+        method: 'POST',
+        headers: { ...auth(key.secret), 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'missing', messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      assert.equal(response.status, 404);
+      const json = (await response.json()) as { error: { code: string } };
+      assert.equal(json.error.code, 'NOT_FOUND');
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('refuses an exhausted budget before dispatch', async () => {
+    const { db, app, key } = setup(adapter, 100);
+    try {
+      appendSpend(db, { apiKeyId: key.key.id, amountMicroUsd: 100, kind: 'settle' });
+      const response = await app.request('http://localhost/v1/chat/completions', {
+        method: 'POST',
+        headers: { ...auth(key.secret), 'content-type': 'application/json' },
+        body: body(false),
+      });
+      assert.equal(response.status, 402);
+      const json = (await response.json()) as { error: { code: string } };
+      assert.equal(json.error.code, 'BUDGET_EXCEEDED');
+      assert.equal(listUsage(db, { limit: 10 }).length, 0);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('maps a provider failure to 502 and records the upstream status', async () => {
+    const { db, app, key } = setup(failing);
+    try {
+      const response = await app.request('http://localhost/v1/chat/completions', {
+        method: 'POST',
+        headers: { ...auth(key.secret), 'content-type': 'application/json' },
+        body: body(false),
+      });
+      assert.equal(response.status, 502);
+      const json = (await response.json()) as {
+        error: {
+          code: string;
+          provider?: string;
+          status?: number;
+          providerCode?: string;
+          hint?: string;
+          retryable?: boolean;
+          retryAfterMs?: number;
+        };
+      };
+      assert.equal(json.error.code, 'PROVIDER_ERROR');
+      assert.equal(json.error.provider, 'fake');
+      assert.equal(json.error.status, 429);
+      assert.equal(json.error.providerCode, 'rate_limit');
+      assert.equal(json.error.retryable, true);
+      assert.equal(json.error.retryAfterMs, 5000);
+      assert.match(json.error.hint ?? '', /throttl/i);
+      assert.equal(listUsage(db, { limit: 10 })[0]?.status, 429);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('passes image, PDF, audio and video content through to an OpenAI-compatible provider', async () => {
+    const seen: ChatCompletionRequest[] = [];
+    const capturing: ProviderAdapter = {
+      id: 'capturing',
+      async chat(request) {
+        seen.push(request);
+        return {
+          id: 'resp-media',
+          object: 'chat.completion',
+          created: 1,
+          model: request.model,
+          choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        };
+      },
+      async *streamChat(request) {
+        seen.push(request);
+        yield {
+          id: 'chunk-media',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: request.model,
+          choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }],
+        };
+      },
+    };
+    const { db, app, key } = setup(capturing);
+    try {
+      const content = [
+        { type: 'text', text: 'describe these' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } },
+        { type: 'file', file: { filename: 'a.pdf', file_data: 'data:application/pdf;base64,JVBERi0=' } },
+        { type: 'input_audio', input_audio: { data: 'AAAA', format: 'wav' } },
+        { type: 'video_url', video_url: { url: 'https://example.test/v.mp4', processing: 'agentic' } },
+      ];
+      const response = await app.request('http://localhost/v1/chat/completions', {
+        method: 'POST',
+        headers: { ...auth(key.secret), 'content-type': 'application/json' },
+        body: JSON.stringify({ model, messages: [{ role: 'user', content }] }),
+      });
+      assert.equal(response.status, 200);
+      await response.json();
+      const sent = seen[0]?.messages[0]?.content;
+      assert.ok(Array.isArray(sent));
+      assert.deepEqual(
+        sent.map((part) => part.type),
+        ['text', 'image_url', 'file', 'input_audio', 'video_url'],
+      );
+      assert.deepEqual(sent[4], content[4]);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('lists routed models', async () => {
+    const { db, app, key } = setup();
+    try {
+      const response = await app.request('http://localhost/v1/models', { headers: auth(key.secret) });
+      assert.equal(response.status, 200);
+      const json = (await response.json()) as {
+        data: Array<{ id: string; architecture?: { input_modalities?: string[]; output_modalities?: string[] } }>;
+      };
+      assert.equal(json.data[0]?.id, model);
+      // A client decides whether it may attach a PDF from this. Without it every model looked
+      // text-only and the client extracted the file locally instead of sending it.
+      assert.deepEqual(json.data[0]?.architecture?.input_modalities, ['text', 'image']);
+      assert.deepEqual(json.data[0]?.architecture?.output_modalities, ['text']);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+});

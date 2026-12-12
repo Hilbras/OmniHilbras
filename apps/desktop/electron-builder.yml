@@ -1,0 +1,63 @@
+appId: ai.hilbras.omnihilbras
+productName: OmniHilbras
+asar: true
+npmRebuild: false
+# The dashboard is English-only; keeping just en-US drops ~7 MB from the app and installers.
+electronLanguages:
+  - en-US
+directories:
+  output: release
+  buildResources: assets
+# electron-updater reads `latest*.yml` and the packaged `app-update.yml`; electron-builder only writes
+# them when a publish provider is configured. Without this block every installed build's update check
+# failed with "Cannot find latest yml" — the updater existed but the release artifacts never named it.
+# `--publish never` at package time still generates the manifests; the release job uploads them.
+publish:
+  provider: github
+  owner: Hilbras
+  repo: OmniHilbras
+files:
+  - src/**/*
+  - package.json
+extraResources:
+  - from: ../dashboard/dist
+    to: dashboard
+  - from: ../cli/server/gateway.mjs
+    to: gateway/gateway.mjs
+  - from: assets
+    to: assets
+afterPack: scripts/fuses.cjs
+linux:
+  executableName: omnihilbras
+  artifactName: omnihilbras-${version}-${arch}.${ext}
+  target:
+    - AppImage
+    - deb
+  category: Development
+  maintainer: Hilbras <opencode@example.com>
+  syncDesktopName: true
+deb:
+  # v3.90.x shipped as `omnihilbras-site` and owns the same /opt/OmniHilbras tree and
+  # /usr/share/applications/omnihilbras.desktop. Declare the transition so apt removes that package
+  # instead of dpkg aborting on "trying to overwrite ... also in package omnihilbras-site".
+  fpm:
+    - --replaces=omnihilbras-site
+    - --conflicts=omnihilbras-site
+win:
+  executableName: omnihilbras
+  target:
+    - nsis
+  # Authenticode via CSC_LINK/CSC_KEY_PASSWORD; see SIGNING.md. publisherName stays unset until the
+  # certificate subject is known.
+  signAndEditExecutable: true
+mac:
+  executableName: omnihilbras
+  target:
+    - dmg
+    - zip
+  # Developer ID signing comes from CSC_LINK/CSC_KEY_PASSWORD; notarization is enabled by the release
+  # environment (APPLE_ID/APPLE_APP_SPECIFIC_PASSWORD/APPLE_TEAM_ID). See SIGNING.md.
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: assets/entitlements.mac.plist
+  entitlementsInherit: assets/entitlements.mac.plist

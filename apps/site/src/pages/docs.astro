@@ -1,0 +1,43 @@
+---
+import Base from '../layouts/Base.astro';
+---
+<Base
+  title="OmniHilbras docs — quick start"
+  description="Install OmniHilbras, start the gateway, mint an API key and call the OpenAI-compatible endpoint in a few minutes."
+>
+  <section class="hero">
+    <div class="container">
+      <span class="eyebrow">Docs</span>
+      <h1>Quick start</h1>
+      <p class="lead">One install, one gateway, one endpoint. The dashboard token and owner key are printed on first start.</p>
+    </div>
+  </section>
+  <section class="section">
+    <div class="container grid grid-2">
+      <div>
+        <h2>Install and start</h2>
+        <pre>npm install -g @hilbras/omnihilbras
+omnihilbras start
+omnihilbras status</pre>
+      </div>
+      <div>
+        <h2>Call the gateway</h2>
+        <pre>curl http://127.0.0.1:20138/v1/models \
+  -H "Authorization: Bearer $OMNIHILBRAS_KEY"</pre>
+      </div>
+    </div>
+  </section>
+  <section class="section">
+    <div class="container">
+      <h2>Endpoints</h2>
+      <div class="grid grid-2" style="margin-top: 20px">
+        <article class="card"><h3 class="mono">POST /v1/chat/completions</h3><p class="muted">OpenAI chat, JSON or SSE, with tools.</p></article>
+        <article class="card"><h3 class="mono">POST /v1/messages</h3><p class="muted">Anthropic Messages compatibility (next).</p></article>
+        <article class="card"><h3 class="mono">GET /v1/models</h3><p class="muted">Routed model ids and capabilities.</p></article>
+        <article class="card"><h3 class="mono">GET /v1/usage</h3><p class="muted">One row per request with tokens and latency.</p></article>
+        <article class="card"><h3 class="mono">GET /v1/providers</h3><p class="muted">Provider manifests and model catalogs.</p></article>
+        <article class="card"><h3 class="mono">GET /health</h3><p class="muted">Build, status and uptime.</p></article>
+      </div>
+    </div>
+  </section>
+</Base>

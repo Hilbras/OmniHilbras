@@ -1,0 +1,258 @@
+import type { ProviderErrorCode } from '@omnihilbras/contract';
+
+/**
+ * Provider error classification.
+ *
+ * Upstreams disagree about status codes and error bodies: a quota exhaustion can be a 400, 402, 403
+ * or 429; a context overflow is usually a 400 with a provider-specific sentence; `invalid_api_key`
+ * arrives as 400, 401 or 403 depending on the vendor. This module normalizes what the provider
+ * actually said so the gateway can emit `providerCode`/`hint`/`retryAfterMs` alongside
+ * `providerMessage`, and so account rotation can tell a dead credential from a full quota.
+ */
+
+export interface ProviderErrorClassification {
+  code: ProviderErrorCode;
+  hint: string;
+  retryable: boolean;
+  retryAfterMs?: number;
+  /** The provider's own machine code, when the body exposes one. */
+  detail?: string;
+  /** The provider's own human message, when the body exposes one. */
+  message?: string;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
+}
+
+function firstString(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+interface ParsedBody {
+  detail?: string;
+  message?: string;
+  type?: string;
+  retryAfterMs?: number;
+}
+
+function parseBody(body: string | undefined): ParsedBody {
+  if (!body) return {};
+  try {
+    const parsed = asRecord(JSON.parse(body));
+    if (!parsed) return {};
+    const error = asRecord(parsed.error) ?? parsed;
+    const rawDetail = firstString(
+      error.code,
+      error.reason,
+      parsed.code,
+      parsed.reason,
+      error.title,
+      parsed.title,
+      error.type,
+      parsed.type,
+    );
+    // RFC 7807 uses `type: "about:blank"` or a documentation URL; that is not a provider code.
+    const detail =
+      rawDetail && !/^about:blank$/i.test(rawDetail) && !/^https?:\/\//i.test(rawDetail) ? rawDetail : undefined;
+    const message = firstString(error.message, parsed.message, parsed.detail, parsed.error_description);
+    const type = firstString(error.type, parsed.type);
+    const seconds = numeric(error.retry_after ?? parsed.retry_after);
+    const millis = numeric(error.retry_after_ms ?? parsed.retry_after_ms);
+    return {
+      ...(detail ? { detail } : {}),
+      ...(message ? { message } : {}),
+      ...(type ? { type } : {}),
+      ...(millis !== undefined && millis >= 0
+        ? { retryAfterMs: Math.round(millis) }
+        : seconds !== undefined && seconds >= 0
+          ? { retryAfterMs: Math.round(seconds * 1000) }
+          : {}),
+    };
+  } catch {
+    // Plain-text or streamed error bodies: the text still classifies below.
+    return {};
+  }
+}
+
+function numeric(value: unknown): number | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+function retryAfterFromHeaders(headers: Headers | undefined): number | undefined {
+  if (!headers) return undefined;
+  const millis = numeric(headers.get('retry-after-ms'));
+  if (millis !== undefined && millis >= 0) return Math.round(millis);
+  const seconds = numeric(headers.get('retry-after'));
+  if (seconds !== undefined && seconds >= 0) return Math.round(seconds * 1000);
+  return undefined;
+}
+
+const HINTS: Record<ProviderErrorCode, string> = {
+  auth: 'The provider rejected the credential. Re-check or re-sign-in this account.',
+  permission: 'The credential is valid but is not allowed to use this resource or model.',
+  rate_limit: 'The provider is throttling requests. Retry shortly or add another account.',
+  quota: 'The account is out of quota or credits. Top it up, wait for the reset, or switch accounts.',
+  model_not_found: 'The provider does not offer that model id for this account.',
+  not_found: 'The provider endpoint was not found. Check the base URL.',
+  context_length: 'The request exceeded the model context window. Shorten the history or prompt.',
+  content_filter: 'The provider blocked the request under its content policy.',
+  bad_request: 'The provider rejected the request shape. Check the model id and parameters.',
+  overloaded: 'The provider is overloaded. Retry shortly.',
+  timeout: 'The provider did not answer in time. Retry, possibly with a smaller request.',
+  network: 'The provider could not be reached from the gateway.',
+  server: 'The provider failed with a server error. Retry shortly.',
+  unknown: 'The provider request failed for an unclassified reason.',
+};
+
+function classify(text: string, type: string | undefined): ProviderErrorCode {
+  const haystack = `${text} ${type ?? ''}`.toLowerCase();
+  const has = (...needles: string[]) => needles.some((needle) => haystack.includes(needle));
+
+  if (
+    has(
+      'insufficient_quota',
+      'quota exceeded',
+      'quota_exceeded',
+      'exceeded your current quota',
+      'exceeded your quota',
+      'out of quota',
+      'out of credits',
+      'credit balance',
+      'billing',
+      'payment required',
+      'usage limit reached',
+      'usage_limit_reached',
+      'spending limit',
+    )
+  ) {
+    return 'quota';
+  }
+  if (
+    has(
+      'context_length',
+      'context window',
+      'maximum context',
+      'too many tokens',
+      'reduce the length',
+      'prompt is too long',
+      'input is too long',
+      'token limit',
+    )
+  ) {
+    return 'context_length';
+  }
+  if (
+    has(
+      'content_filter',
+      'content policy',
+      'content management policy',
+      'safety system',
+      'safety_violation',
+      'blocked by',
+      'moderation',
+    )
+  ) {
+    return 'content_filter';
+  }
+  if (has('model_not_found', 'model not found', 'no such model', 'unknown model', 'does not exist', 'not available')) {
+    return 'model_not_found';
+  }
+  if (
+    has('invalid_api_key', 'invalid api key', 'incorrect api key', 'invalid token', 'authentication', 'unauthorized')
+  ) {
+    return 'auth';
+  }
+  return 'unknown';
+}
+
+export function classifyProviderError(status: number, body?: string, headers?: Headers): ProviderErrorClassification {
+  const parsed = parseBody(body);
+  const headerRetry = retryAfterFromHeaders(headers);
+  const text = `${body ?? ''} ${parsed.detail ?? ''}`.slice(0, 4000);
+  const hint = (code: ProviderErrorCode) => HINTS[code];
+  const finish = (code: ProviderErrorCode, retryable: boolean, retryAfterMs?: number): ProviderErrorClassification => ({
+    code,
+    hint: hint(code),
+    retryable,
+    ...(parsed.detail ? { detail: parsed.detail } : {}),
+    ...(parsed.message ? { message: parsed.message } : {}),
+    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+  });
+
+  // fetch-level failures (no HTTP response) are reported by adapters as status 0.
+  if (!Number.isFinite(status) || status <= 0) {
+    return finish('network', true, 5000);
+  }
+  if (status === 401) {
+    // Some gateways answer 401 with "quota exceeded"; the body wins over the status.
+    if (classify(text, parsed.type) === 'quota') return finish('quota', true, 60_000);
+    return finish('auth', false);
+  }
+  if (status === 402) return finish('quota', true, headerRetry ?? parsed.retryAfterMs ?? 60_000);
+  if (status === 403) {
+    const kind = classify(text, parsed.type);
+    if (kind === 'quota') return finish('quota', true, headerRetry ?? parsed.retryAfterMs ?? 60_000);
+    return finish('permission', false);
+  }
+  if (status === 404) {
+    const kind = classify(text, parsed.type);
+    if (kind === 'model_not_found') return finish('model_not_found', false);
+    if (kind === 'not_found') return finish('not_found', false);
+    // Many gateways return a bare 404 for an unknown model id.
+    return finish(/model/i.test(text) ? 'model_not_found' : 'not_found', false);
+  }
+  if (status === 408) return finish('timeout', true, headerRetry ?? parsed.retryAfterMs ?? 5000);
+  // 410 Gone is how providers retire a model id (NVIDIA's end-of-life answers this way).
+  if (status === 410) return finish('model_not_found', false);
+  if (status === 413) {
+    const kind = classify(text, parsed.type);
+    return finish(kind === 'context_length' ? 'context_length' : 'bad_request', false);
+  }
+  if (status === 422) {
+    const kind = classify(text, parsed.type);
+    return finish(kind === 'unknown' ? 'bad_request' : kind, false);
+  }
+  if (status === 429) {
+    const kind = classify(text, parsed.type);
+    if (kind === 'quota') return finish('quota', true, headerRetry ?? parsed.retryAfterMs ?? 60_000);
+    return finish('rate_limit', true, headerRetry ?? parsed.retryAfterMs ?? 5000);
+  }
+  if (status === 503 || status === 529) {
+    return finish('overloaded', true, headerRetry ?? parsed.retryAfterMs ?? 5000);
+  }
+  if (status >= 500) {
+    return finish('server', true, headerRetry ?? parsed.retryAfterMs ?? 5000);
+  }
+  if (status === 400) {
+    const kind = classify(text, parsed.type);
+    return finish(kind === 'unknown' ? 'bad_request' : kind, false);
+  }
+  return finish('unknown', false);
+}
+
+/** The provider's own most useful sentence, for `providerMessage` without JSON noise. */
+export function providerErrorMessage(status: number, body?: string): string {
+  const parsed = parseBody(body);
+  if (parsed.message) {
+    // Keep the machine code when the sentence does not already carry it (Kiro's
+    // "Improperly formed request." hides REQUEST_BODY_INVALID in a sibling field).
+    // Only a machine-looking code (snake/kebab/colon or ALL_CAPS) is worth appending; an RFC 7807
+    // title such as "Gone" would just restate the sentence.
+    const detail = parsed.detail;
+    const codeLike = detail !== undefined && (/[_:-]/.test(detail) || /^[A-Z0-9_]+$/.test(detail));
+    return codeLike && detail !== undefined && !parsed.message.includes(detail)
+      ? `${parsed.message} (${detail})`
+      : parsed.message;
+  }
+  const trimmed = (body ?? '').trim();
+  return trimmed ? trimmed.slice(0, 500) : `The provider responded ${status}.`;
+}
