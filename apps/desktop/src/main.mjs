@@ -24,6 +24,9 @@ import { updateFeed } from './update-feed.mjs';
 
 const { autoUpdater } = electronUpdater;
 
+/** First line of the main process; the startup trace reports both window and gateway against it. */
+const processStartedAt = Date.now();
+
 const SCHEME = 'app';
 const HOST = 'omnihilbras';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -231,6 +234,9 @@ async function startGateway() {
     serverState = 'running';
     serverStartedAt = new Date().toISOString();
     serverLastError = undefined;
+    if (process.env.OMNIHILBRAS_STARTUP_TRACE === '1') {
+      console.log(`DESKTOP_GATEWAY_READY ${Date.now() - processStartedAt}ms`);
+    }
   } catch (error) {
     serverState = 'failed';
     serverLastError = error instanceof Error ? error.message : String(error);
@@ -297,7 +303,12 @@ function createWindow() {
   });
 
   mainWindow.loadURL(`${SCHEME}://${HOST}/dashboard`);
-  mainWindow.once('ready-to-show', () => mainWindow?.show());
+  mainWindow.once('ready-to-show', () => {
+    if (process.env.OMNIHILBRAS_STARTUP_TRACE === '1') {
+      console.log(`DESKTOP_WINDOW_READY ${Date.now() - processStartedAt}ms`);
+    }
+    mainWindow?.show();
+  });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     // Provider links belong in the user's browser, not in a second Electron window.
     if (url.startsWith('https://')) void shell.openExternal(url);
@@ -373,12 +384,15 @@ function showWindow() {
 }
 
 async function boot() {
-  if (desktopSettings.autoStartGateway) {
+  const smoke = process.env.OMNIHILBRAS_SMOKE === '1';
+  // The smoke test is deterministic: it waits for the gateway so the captured page is the real one.
+  // A normal launch does not: the window and dashboard are local files, so waiting for a health check
+  // first only delays the first paint by the gateway's whole cold start.
+  if (smoke && desktopSettings.autoStartGateway) {
     try {
       await startGateway();
     } catch {
-      // The window shows the failed state and offers Restart; a startup failure is not a reason to
-      // quit and lose the log that explains it.
+      // The smoke run records the failure text; a startup failure is not a reason to skip cleanup.
     }
   }
   protocol.handle(SCHEME, serveApp);
@@ -387,6 +401,12 @@ async function boot() {
   registerIpc();
   setupUpdater();
   app.on('activate', () => showWindow());
+  if (!smoke && desktopSettings.autoStartGateway) {
+    startGateway().catch(() => {
+      // The window shows the failed state and offers Restart; a startup failure is not a reason to
+      // quit and lose the log that explains it.
+    });
+  }
 }
 
 function createTray() {

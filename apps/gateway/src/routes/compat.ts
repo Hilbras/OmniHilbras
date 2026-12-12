@@ -1041,14 +1041,22 @@ export function registerCompatRoutes(
     if (typeof parsed.value.passphrase !== 'string' || parsed.value.passphrase.length < 12) {
       return fail(c, 'INVALID_REQUEST', 'The passphrase must be at least 12 characters.');
     }
+    let unreadableCredentials = 0;
     const connections = listConnections(db).map((connection) => {
       const copy = { ...connection } as Loose;
       const sealed = copy.credential;
       delete copy.credential;
-      return {
-        record: copy,
-        credential: typeof sealed === 'string' && vault ? vault.open(connection.id, sealed) : null,
-      };
+      let credential: Loose | null = null;
+      if (typeof sealed === 'string' && vault) {
+        try {
+          credential = vault.open<Loose>(connection.id, sealed);
+        } catch {
+          // One corrupted envelope must not make the whole workspace unexportable. The account row
+          // still travels, its credential is reported as not carried, and the preview says so.
+          unreadableCredentials += 1;
+        }
+      }
+      return { record: copy, credential };
     });
     const keys = db
       .prepare(
@@ -1077,6 +1085,12 @@ export function registerCompatRoutes(
       backup: sealBackup(parsed.value.passphrase, payload),
       sections: {
         connections: connections.length,
+        // Provider keys and tokens live inside `connections`. Count them separately so the preview
+        // shows how many accounts actually carry a credential, not only how many rows exist.
+        credentials: connections.filter((row) => row.credential != null).length,
+        // Only non-zero in the export response: a sealed envelope that no longer opens is left as a
+        // null credential so the row and the rest of the workspace still travel.
+        credentialsUnreadable: unreadableCredentials,
         apiKeys: keys.length,
         settings: settings.length,
         operatorRecords: operatorStores.proxyPools.length + operatorStores.tunnels.length + operatorStores.mitm.length,
@@ -1111,6 +1125,9 @@ export function registerCompatRoutes(
         createdAt: String(payload.createdAt ?? ''),
         sections: {
           connections: Array.isArray(payload.connections) ? payload.connections.length : 0,
+          credentials: Array.isArray(payload.connections)
+            ? payload.connections.filter((entry) => (entry as { credential?: unknown })?.credential != null).length
+            : 0,
           apiKeys: Array.isArray(payload.keys) ? payload.keys.length : 0,
           settings: Array.isArray(payload.settings) ? payload.settings.length : 0,
           operatorRecords:
@@ -1264,6 +1281,9 @@ export function registerCompatRoutes(
       removed: 0,
       sections: {
         connections: connections.length,
+        // Provider keys and tokens travel inside `connections`; report how many restored accounts
+        // carry one, separately from accounts that authenticate by endpoint alone.
+        credentials: connections.filter((row) => row.credential != null).length,
         apiKeys: keys.length,
         settings: settings.length,
         operatorRecords,

@@ -249,26 +249,51 @@ describe('v4 dashboard compatibility', () => {
   });
 
   it('exports and verifies an encrypted backup', async () => {
-    const { db, app } = setup();
+    const { db, app, vault } = setup();
     try {
+      // A real sealed credential plus one envelope that no longer opens: export must count both and
+      // still finish, instead of failing the whole backup on a single unreadable credential.
+      createConnection(
+        db,
+        { providerId: 'openai', authType: 'api-key', label: 'backup' },
+        { credential: vault.seal('conn-backup', { type: 'api-key', apiKey: 'sk-backup' }) },
+        'conn-backup',
+      );
+      createConnection(
+        db,
+        { providerId: 'openai', authType: 'api-key', label: 'broken' },
+        { credential: 'not-a-sealed-envelope' },
+        'conn-broken',
+      );
       const exported = await app.request('http://localhost/v1/backup/export', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ passphrase: 'correct horse battery staple' }),
       });
       assert.equal(exported.status, 200);
-      const body = (await exported.json()) as { backup: Record<string, unknown> };
+      const body = (await exported.json()) as {
+        backup: Record<string, unknown>;
+        sections: { connections: number; credentials: number; credentialsUnreadable: number };
+      };
       assert.equal(body.backup.format, 'omnihilbras-backup');
       assert.equal(body.backup.algorithm, 'aes-256-gcm');
+      assert.equal(body.sections.connections, 2);
+      assert.equal(body.sections.credentials, 1);
+      assert.equal(body.sections.credentialsUnreadable, 1);
 
       const verified = await app.request('http://localhost/v1/backup/verify', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ passphrase: 'correct horse battery staple', backup: body.backup }),
       });
-      const preview = (await verified.json()) as { valid: boolean; sections: { apiKeys: number } };
+      const preview = (await verified.json()) as {
+        valid: boolean;
+        sections: { apiKeys: number; connections: number; credentials: number };
+      };
       assert.equal(preview.valid, true);
       assert.equal(preview.sections.apiKeys, 1);
+      assert.equal(preview.sections.connections, 2);
+      assert.equal(preview.sections.credentials, 1);
 
       const wrong = await app.request('http://localhost/v1/backup/verify', {
         method: 'POST',

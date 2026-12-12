@@ -18,7 +18,6 @@ import { repriceUsageCosts } from './cost-backfill.ts';
 import { importLegacyJson, quarantineLegacyState } from './legacy-import.ts';
 import { McpRuntime } from './mcp.ts';
 import { loadModelsDevCache, modelsDevCacheStale, refreshModelsDev } from './model-prices.ts';
-import { buildRouterFromConnections } from './router.ts';
 
 function dataDir(): string {
   if (process.env.OMNIHILBRAS_DATA_DIR) return process.env.OMNIHILBRAS_DATA_DIR;
@@ -52,11 +51,9 @@ function bootstrapOwnerKey(dir: string, db: ReturnType<typeof openDatabase>): st
 
 function buildRouter(registry: ProviderRegistry): MapModelRouter | undefined {
   const baseUrl = process.env.OMNIHILBRAS_PROVIDER_URL;
-  if (!baseUrl) {
-    // No explicit route: serve what the operator saved, if anything.
-    const fromConnections = buildRouterFromConnections(db, vault, registry);
-    return fromConnections.models().length > 0 ? fromConnections : undefined;
-  }
+  // In the normal path the router is built from saved connections inside `createApp`, which also
+  // reprices the ledger once. Building it here too ran the same work twice on every boot.
+  if (!baseUrl) return undefined;
   const router = new MapModelRouter();
   const providerId = process.env.OMNIHILBRAS_PROVIDER_ID ?? 'openai-compatible';
   const route = {
@@ -78,19 +75,35 @@ function buildRouter(registry: ProviderRegistry): MapModelRouter | undefined {
 }
 
 const dir = ensureDataDir();
+/**
+ * Startup timing for the desktop shell and the CLI (`OMNIHILBRAS_STARTUP_TRACE=1`).
+ *
+ * The gateway is the long pole in a desktop launch: the window is local files, but every page's data
+ * waits for `/health`. Per-step marks make a regression visible instead of a vague "slow to connect".
+ */
+const bootStartedAt = Date.now();
+function bootMark(step: string): void {
+  if (process.env.OMNIHILBRAS_STARTUP_TRACE === '1') {
+    console.log(`BOOT ${step} ${Date.now() - bootStartedAt}ms`);
+  }
+}
 // A 4.x state.db uses a different schema and no PRAGMA user_version. Move it aside before v5's
 // migration 1 sees its `settings` table; the JSON stores are imported below.
 const legacyBackup = quarantineLegacyState(dir);
 if (legacyBackup) console.log(`Migration  legacy 4.x state moved to ${legacyBackup}`);
+bootMark('quarantine');
 const dbPath = join(dir, 'state.db');
 const db = openDatabase(dbPath);
 migrate(db);
+bootMark('database');
 // Yesterday's public price list is enough to reprice before the network is consulted.
 loadModelsDevCache(dir);
 chmodSync(dbPath, 0o600);
+bootMark('prices-cache');
 
 const keyfile = loadOrCreateKeyfile(join(dir, 'kek'));
 const vault = new CredentialVault(keyfile.key, 'local');
+bootMark('keyfile');
 try {
   const imported = importLegacyJson({ db, dir, vault, force: Boolean(legacyBackup) });
   if (imported.skipped) {
@@ -105,22 +118,27 @@ try {
   // still serves rather than leaving the desktop stuck at "the gateway process exited".
   console.error(`Migration  legacy import failed: ${error instanceof Error ? error.message : String(error)}`);
 }
-repriceUsageCosts(db);
 const bootstrapKeyPath = bootstrapOwnerKey(dir, db);
 const dashboardToken = process.env.OMNIHILBRAS_DASHBOARD_TOKEN ?? randomBytes(32).toString('base64url');
 const requireApiKey = process.env.OMNIHILBRAS_REQUIRE_API_KEY !== '0';
 const registry = createProviderRegistry();
+bootMark('registry');
 const router = buildRouter(registry);
+// With an explicit OMNIHILBRAS_PROVIDER_URL, createApp does not build a connection router and does
+// not reprice; the default path reprices inside createApp's initial build, so only this path pays here.
+if (router) repriceUsageCosts(db);
 const mcp = new McpRuntime(db);
-
+bootMark('router');
 const port = Number(process.env.OMNIHILBRAS_PORT ?? 20138);
 const hostname = process.env.OMNIHILBRAS_HOST ?? '127.0.0.1';
 const app = createApp(
   { allowAnyHost: process.env.OMNIHILBRAS_ALLOW_ANY_HOST === '1' },
   { db, vault, requireApiKey, dashboardToken, router, registry, mcp },
 );
+bootMark('app');
 
 const server = serve({ fetch: app.fetch, hostname, port }, (info) => {
+  bootMark('listen');
   publishDashboardToken(dir, info.port, dashboardToken);
   console.log(`OmniHilbras gateway ${VERSION}`);
   console.log(`Gateway  http://${hostname}:${info.port}`);

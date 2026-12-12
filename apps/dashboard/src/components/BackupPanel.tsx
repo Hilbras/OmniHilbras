@@ -130,7 +130,8 @@ export function BackupPanel() {
         batches, cache rows, and the sealed operator stores — proxy pools, tunnels and MITM profiles. The file is
         AES-256-GCM with a scrypt-derived key (N=32768) and a passphrase of at least 12 characters; the passphrase is
         not stored anywhere. API keys travel as their stored hashes, so they keep working after import but cannot be
-        shown again.
+        shown again. The preview counts both `connections` (account rows) and `credentials` (rows carrying an API key or
+        sign-in), so a provider account's secret is visibly part of the file rather than implied.
       </p>
       <p className="muted mt-2 text-xs leading-relaxed">
         Not in the file: the master key and this installation's dashboard token. Credentials travel decrypted inside the

@@ -82,7 +82,7 @@ describe('models, usage, health', () => {
   it('parses health', () => {
     const health = healthSchema.parse({
       service: 'omnihilbras-gateway',
-      build: { version: '5.0.0-rc.3' },
+      build: { version: '5.0.0-rc.4' },
       status: 'ok',
       uptimeMs: 1,
     });

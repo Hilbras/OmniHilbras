@@ -1,5 +1,34 @@
 # Changelog
 
+## 5.0.0-rc.4 — 2026-12-12
+
+Backup previews name provider credentials, and the desktop paints before the gateway.
+
+### Backup
+
+- Export/verify/import report `credentials` beside `connections`. On the migrated store the file now
+  says `connections: 48, credentials: 47, apiKeys: 2, usage: 1000` instead of leaving the 47 provider
+  keys and tokens implied by the connection rows. Import into a fresh store restored the same counts
+  (`applied: 50`).
+- One sealed credential that no longer opens no longer fails the entire export. The account row still
+  travels with a null credential, and the export response counts it in `credentialsUnreadable`
+  (covered by a test with one good and one broken envelope).
+- The backup page text says API keys travel as hashes and that `credentials` counts rows carrying an
+  API key or sign-in.
+
+### Desktop startup
+
+- The window, tray and IPC are created before the gateway starts, so first paint no longer waits for
+  `/health`. Smoke mode still starts the gateway first for a deterministic capture.
+- Gateway boot was building the connection router and repricing the ledger **twice**: `index.ts`
+  built a router, then `createApp` rebuilt it from the same connections and repriced again. The
+  second build was removed; the explicit `OMNIHILBRAS_PROVIDER_URL` path still builds and reprices
+  once. Measured cold start on the migrated 48-connection store: **1984 ms → 942 ms**.
+- `OMNIHILBRAS_STARTUP_TRACE=1` prints `BOOT <step> <ms>` in the gateway and
+  `DESKTOP_WINDOW_READY`/`DESKTOP_GATEWAY_READY` in the shell. A warm desktop launch now paints the
+  window and reaches gateway-ready at about 1.6 s, instead of adding the gateway's start in front of
+  the window.
+
 ## 5.0.0-rc.3 — 2026-12-12
 
 Desktop updater proven end to end, and a release path for its artifacts.
