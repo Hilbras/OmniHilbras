@@ -15,6 +15,7 @@ import { closeDatabase, migrate, openDatabase } from '@omnihilbras/state';
 import { createApp } from './app.ts';
 import { VERSION } from './config.ts';
 import { repriceUsageCosts } from './cost-backfill.ts';
+import { repairConnectionEndpoints } from './endpoint-repair.ts';
 import { importLegacyJson, quarantineLegacyState } from './legacy-import.ts';
 import { McpRuntime } from './mcp.ts';
 import { loadModelsDevCache, modelsDevCacheStale, refreshModelsDev } from './model-prices.ts';
@@ -104,8 +105,10 @@ bootMark('prices-cache');
 const keyfile = loadOrCreateKeyfile(join(dir, 'kek'));
 const vault = new CredentialVault(keyfile.key, 'local');
 bootMark('keyfile');
+const registry = createProviderRegistry();
+bootMark('registry');
 try {
-  const imported = importLegacyJson({ db, dir, vault, force: Boolean(legacyBackup) });
+  const imported = importLegacyJson({ db, dir, vault, registry, force: Boolean(legacyBackup) });
   if (imported.skipped) {
     if (legacyBackup) console.log(`Migration  legacy JSON skipped: ${imported.skipped}`);
   } else {
@@ -121,8 +124,13 @@ try {
 const bootstrapKeyPath = bootstrapOwnerKey(dir, db);
 const dashboardToken = process.env.OMNIHILBRAS_DASHBOARD_TOKEN ?? randomBytes(32).toString('base64url');
 const requireApiKey = process.env.OMNIHILBRAS_REQUIRE_API_KEY !== '0';
-const registry = createProviderRegistry();
-bootMark('registry');
+// Runs on every boot because it is idempotent: only rows still carrying a v4 site origin change.
+const repairedEndpoints = repairConnectionEndpoints(db, registry);
+if (repairedEndpoints > 0) {
+  console.log(
+    `Migration  repaired ${repairedEndpoints} connection endpoint${repairedEndpoints === 1 ? '' : 's'} against their provider's API base`,
+  );
+}
 const router = buildRouter(registry);
 // With an explicit OMNIHILBRAS_PROVIDER_URL, createApp does not build a connection router and does
 // not reprice; the default path reprices inside createApp's initial build, so only this path pays here.

@@ -107,3 +107,36 @@ test('providerErrorMessage prefers the provider sentence and falls back to raw t
   assert.equal(providerErrorMessage(500, 'plain failure'), 'plain failure');
   assert.equal(providerErrorMessage(502, ''), 'The provider responded 502.');
 });
+
+test('relay error_msg / msg bodies surface the sentence, not the JSON', () => {
+  // APISIX answers a route miss this way; echoing the object was the visible bug.
+  assert.equal(providerErrorMessage(404, '{"error_msg":"404 Route Not Found"}'), '404 Route Not Found');
+  assert.equal(classifyProviderError(404, '{"error_msg":"404 Route Not Found"}').code, 'not_found');
+  // CodeBuddy wraps its sentence in `msg` beside a numeric `code`.
+  assert.equal(providerErrorMessage(400, '{"code":11128,"msg":"request illegal","requestId":"x"}'), 'request illegal');
+});
+
+test('an HTML error page is summarized instead of echoed', () => {
+  const html =
+    '<!DOCTYPE html><html data-dpl-id="dpl_ELp9Pkz2ywp9ruhGDzmjTNJbrv9g" lang="en"><head><title>404: This page could not be found.</title></head><body><div>missing</div></body></html>';
+  const message = providerErrorMessage(404, html);
+  assert.match(message, /^The endpoint answered with a web page/);
+  assert.match(message, /404: This page could not be found\./);
+  assert.doesNotMatch(message, /</);
+  // The classification is still the honest one for a 404.
+  assert.equal(classifyProviderError(404, html).code, 'not_found');
+});
+
+test('HTML inside a JSON string is summarized too', () => {
+  const message = providerErrorMessage(502, JSON.stringify('<html><body><h1>Bad gateway</h1></body></html>'));
+  assert.match(message, /^The endpoint answered with a web page/);
+  assert.doesNotMatch(message, /<h1>/);
+});
+
+test('a bare string error field is a sentence, not JSON', () => {
+  assert.equal(providerErrorMessage(404, '{"error":"Not Found","success":false}'), 'Not Found');
+});
+
+test('a multi-line plain-text body is collapsed into one sentence', () => {
+  assert.equal(providerErrorMessage(500, 'first line\n\nsecond   line'), 'first line second line');
+});

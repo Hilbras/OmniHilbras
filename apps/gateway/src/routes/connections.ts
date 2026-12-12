@@ -16,7 +16,7 @@ import {
   setConnectionProbe,
   updateConnection,
 } from '@omnihilbras/core';
-import { listKiroModels, type ProviderRegistry, probeProvider } from '@omnihilbras/providers';
+import { effectiveBaseUrl, listKiroModels, type ProviderRegistry, probeProvider } from '@omnihilbras/providers';
 import type { Database } from '@omnihilbras/state';
 import { z } from 'zod';
 import type { AppEnv } from '../context.ts';
@@ -126,7 +126,15 @@ export async function probeSavedConnection(
     apiKey = credentialBearer(openConnectionCredential(vault, connection.id, sealed));
   }
   const probeOptions = manifestProbeOptions(manifest);
-  const probe = await probeProvider(manifestProbeTarget(manifest, { ...(apiKey ? { apiKey } : {}) }), {
+  // Probe the base the route actually uses, not the manifest default: a custom endpoint (or a v4
+  // origin repaired against the manifest) must be the one under test.
+  const baseUrl = effectiveBaseUrl(
+    manifest.baseUrl,
+    typeof (connection as unknown as { endpoint?: unknown }).endpoint === 'string'
+      ? (connection as unknown as { endpoint: string }).endpoint
+      : undefined,
+  );
+  const probe = await probeProvider(manifestProbeTarget(manifest, { baseUrl, ...(apiKey ? { apiKey } : {}) }), {
     ...probeOptions,
     // A forced check must make a request; a credential-mode catalogue read can pass on a revoked session.
     ...(options.force && probeOptions.mode === 'credential' ? { mode: 'models' as const } : {}),
@@ -193,9 +201,11 @@ export function registerConnectionRoutes(
     // scratch on a create is fine; on an edit it would throw away the account's model list.
     const data: Record<string, unknown> = {
       ...(existing ? (readConnectionData(db, id) ?? {}) : {}),
-      endpoint:
+      endpoint: effectiveBaseUrl(
+        manifest.baseUrl,
         parsed.value.endpoint ??
-        (typeof existing?.endpoint === 'string' && existing.endpoint ? existing.endpoint : manifest.baseUrl),
+          (typeof existing?.endpoint === 'string' && existing.endpoint ? existing.endpoint : undefined),
+      ),
       ...(parsed.value.proxyPool ? { proxyPool: parsed.value.proxyPool } : {}),
       ...(parsed.value.modelPolicy ? { modelPolicy: parsed.value.modelPolicy } : {}),
     };
@@ -232,7 +242,11 @@ export function registerConnectionRoutes(
       try {
         // The connection's endpoint, not the manifest default: a custom or local provider is saved
         // with the URL the operator typed, and probing localhost:8000 would fail a working account.
-        const baseUrl = typeof data.endpoint === 'string' && data.endpoint ? data.endpoint : manifest.baseUrl;
+        // A v4-imported origin is repaired against the manifest's API prefix first.
+        const baseUrl = effectiveBaseUrl(
+          manifest.baseUrl,
+          typeof data.endpoint === 'string' && data.endpoint ? data.endpoint : undefined,
+        );
         const probe = await probeProvider(
           manifestProbeTarget(manifest, { baseUrl, apiKey: key }),
           manifestProbeOptions(manifest),
@@ -456,7 +470,15 @@ export function registerConnectionRoutes(
       return fail(c, 'PROVIDER_ERROR', 'This connection has no credential to test.');
     }
     const probe = await probeProvider(
-      manifestProbeTarget(manifest, { ...(apiKey ? { apiKey } : {}) }),
+      manifestProbeTarget(manifest, {
+        ...(apiKey ? { apiKey } : {}),
+        baseUrl: effectiveBaseUrl(
+          manifest.baseUrl,
+          typeof (connection as unknown as { endpoint?: unknown }).endpoint === 'string'
+            ? (connection as unknown as { endpoint: string }).endpoint
+            : undefined,
+        ),
+      }),
       manifestProbeOptions(manifest),
     );
     storeProbeOutcome(db, connection.id, probe);
@@ -478,7 +500,7 @@ export function registerConnectionRoutes(
       latencyMs: probe.latencyMs,
       // A public catalog is still a real answer beside a refused credential.
       models: probe.models,
-      error: probe.error ?? 'The provider refused the credential.',
+      error: probe.message ?? probe.error ?? 'The provider refused the credential.',
     });
   });
 

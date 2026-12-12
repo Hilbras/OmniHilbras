@@ -42,9 +42,14 @@ interface ParsedBody {
 function parseBody(body: string | undefined): ParsedBody {
   if (!body) return {};
   try {
-    const parsed = asRecord(JSON.parse(body));
+    const json: unknown = JSON.parse(body);
+    // A relay can wrap the whole error in a JSON string (`"<html>…"`).
+    if (typeof json === 'string') return json.trim() ? { message: json.trim() } : {};
+    const parsed = asRecord(json);
     if (!parsed) return {};
     const error = asRecord(parsed.error) ?? parsed;
+    // A bare string under `error` is a sentence (Cline answers 404 with `{"error":"Not Found"}`).
+    const errorText = typeof parsed.error === 'string' ? parsed.error.trim() : undefined;
     const rawDetail = firstString(
       error.code,
       error.reason,
@@ -58,7 +63,22 @@ function parseBody(body: string | undefined): ParsedBody {
     // RFC 7807 uses `type: "about:blank"` or a documentation URL; that is not a provider code.
     const detail =
       rawDetail && !/^about:blank$/i.test(rawDetail) && !/^https?:\/\//i.test(rawDetail) ? rawDetail : undefined;
-    const message = firstString(error.message, parsed.message, parsed.detail, parsed.error_description);
+    /*
+     * `error_msg` and `msg` are what several relay panels (APISIX, and the one-api family) put the
+     * human sentence in. Missing them echoed the raw JSON at the user, e.g.
+     * `{"error_msg":"404 Route Not Found"}` instead of "404 Route Not Found".
+     */
+    const message = firstString(
+      errorText,
+      error.message,
+      error.error_msg,
+      error.msg,
+      parsed.message,
+      parsed.error_msg,
+      parsed.msg,
+      parsed.detail,
+      parsed.error_description,
+    );
     const type = firstString(error.type, parsed.type);
     const seconds = numeric(error.retry_after ?? parsed.retry_after);
     const millis = numeric(error.retry_after_ms ?? parsed.retry_after_ms);
@@ -73,7 +93,7 @@ function parseBody(body: string | undefined): ParsedBody {
           : {}),
     };
   } catch {
-    // Plain-text or streamed error bodies: the text still classifies below.
+    // Plain-text, HTML or streamed error bodies: the text still classifies below.
     return {};
   }
 }
@@ -239,10 +259,38 @@ export function classifyProviderError(status: number, body?: string, headers?: H
   return finish('unknown', false);
 }
 
-/** The provider's own most useful sentence, for `providerMessage` without JSON noise. */
+/**
+ * A web page is not an API error.
+ *
+ * A wrong base URL (or a v4 origin copied without its API prefix) makes the host answer with its
+ * HTML 404 page. Echoing that document into the UI produced a wall of Next.js markup where a
+ * sentence belongs, so a markup body is summarized instead.
+ */
+function looksLikeMarkup(text: string): boolean {
+  const start = text.trimStart().slice(0, 512);
+  return (
+    /^(?:<!doctype\s+html\b|<html\b|<head\b|<body\b|<\?xml\b|<!--)/i.test(start) ||
+    /<\/(?:html|head|body)>/i.test(start)
+  );
+}
+
+function markupTitle(text: string): string | undefined {
+  const match = /<title[^>]*>([^<]{1,160})<\/title>/i.exec(text);
+  const title = match?.[1]?.replace(/\s+/g, ' ').replace(/&amp;/g, '&').trim();
+  return title || undefined;
+}
+
+function webPageMessage(text: string): string {
+  const title = markupTitle(text);
+  return `The endpoint answered with a web page${title ? ` ("${title}")` : ''} instead of an API response. Check that the base URL points at the provider's API.`;
+}
+
+/** The provider's own most useful sentence, for `providerMessage` without JSON or HTML noise. */
 export function providerErrorMessage(status: number, body?: string): string {
   const parsed = parseBody(body);
   if (parsed.message) {
+    // A relay can put its HTML page inside a JSON string; the sentence is still not an API error.
+    if (looksLikeMarkup(parsed.message)) return webPageMessage(parsed.message);
     // Keep the machine code when the sentence does not already carry it (Kiro's
     // "Improperly formed request." hides REQUEST_BODY_INVALID in a sibling field).
     // Only a machine-looking code (snake/kebab/colon or ALL_CAPS) is worth appending; an RFC 7807
@@ -254,5 +302,8 @@ export function providerErrorMessage(status: number, body?: string): string {
       : parsed.message;
   }
   const trimmed = (body ?? '').trim();
-  return trimmed ? trimmed.slice(0, 500) : `The provider responded ${status}.`;
+  if (!trimmed) return `The provider responded ${status}.`;
+  if (looksLikeMarkup(trimmed)) return webPageMessage(trimmed);
+  // Plain text: collapse whitespace so a multi-line engine trace stays one readable sentence.
+  return trimmed.replace(/\s+/g, ' ').slice(0, 300) || `The provider responded ${status}.`;
 }

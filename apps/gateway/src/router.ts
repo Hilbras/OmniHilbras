@@ -9,6 +9,7 @@ import {
 import {
   createAdapterFor,
   descriptor,
+  effectiveBaseUrl,
   MapModelRouter,
   type ProviderOAuthCredential,
   type ProviderRegistry,
@@ -192,11 +193,17 @@ export function buildRouterFromConnections(
 
     const base = {
       providerId: manifest.id,
-      baseUrl:
-        typeof (connection as unknown as { endpoint?: unknown }).endpoint === 'string' &&
-        (connection as unknown as { endpoint: string }).endpoint
+      /*
+       * A v4 import kept the site origin, but the adapter appends only the wire path. Repair it
+       * against the manifest, whose base carries the API prefix; a genuinely custom endpoint on
+       * another origin still wins (see `effectiveBaseUrl`).
+       */
+      baseUrl: effectiveBaseUrl(
+        manifest.baseUrl,
+        typeof (connection as unknown as { endpoint?: unknown }).endpoint === 'string'
           ? (connection as unknown as { endpoint: string }).endpoint
-          : manifest.baseUrl,
+          : undefined,
+      ),
       adapter: createAdapterFor(manifest.wire, manifest.id),
       connectionId: connection.id,
       ...(apiKey ? { apiKey } : {}),

@@ -11,6 +11,7 @@ export * from './auth/descriptors.ts';
 export * from './auth/kilocode.ts';
 export * from './auth/kiro.ts';
 export * from './auth/nous.ts';
+export * from './base-url.ts';
 export * from './cline/models.ts';
 export * from './codex/models.ts';
 export * from './codex/request.ts';

@@ -150,4 +150,60 @@ describe('proxy-pool routing', () => {
       closeDatabase(socksCase.db);
     }
   });
+
+  it('repairs a v4 site origin against the manifest API base', () => {
+    const { db, vault, registry } = setup();
+    try {
+      // These are the endpoints the 4.x import copied verbatim. v5 appends only the wire path, so
+      // using them reached `/chat/completions` on the site host: APISIX 404 JSON or a Vercel HTML page.
+      createConnection(
+        db,
+        { providerId: 'kilocode', authType: 'oauth', label: 'kilo', priority: 1 },
+        {
+          endpoint: 'https://api.kilo.ai',
+          credential: vault.seal('conn_kilo', { type: 'oauth', accessToken: 'kilo-token' }),
+          probe: { verifiedAt: new Date().toISOString(), models: ['kilo-test-model'], latencyMs: 1 },
+        },
+        'conn_kilo',
+      );
+      createConnection(
+        db,
+        { providerId: 'zcode', authType: 'oauth', label: 'zcode', priority: 2 },
+        {
+          endpoint: 'https://zcode.z.ai',
+          credential: vault.seal('conn_zcode', { type: 'oauth', accessToken: 'zcode-token' }),
+          probe: { verifiedAt: new Date().toISOString(), models: ['zcode-test-model'], latencyMs: 1 },
+        },
+        'conn_zcode',
+      );
+      const router = buildRouterFromConnections(db, vault, registry);
+      assert.equal(router.resolve('kilocode/kilo-test-model')?.baseUrl, 'https://api.kilo.ai/api/openrouter');
+      assert.equal(
+        router.resolve('zcode/zcode-test-model')?.baseUrl,
+        'https://zcode.z.ai/api/v1/zcode-plan/anthropic/v1',
+      );
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('keeps a custom endpoint on another origin', () => {
+    const { db, vault, registry } = setup();
+    try {
+      createConnection(
+        db,
+        { providerId: 'openrouter', authType: 'api-key', label: 'proxy' },
+        {
+          endpoint: 'https://proxy.example.com/v1',
+          credential: vault.seal('conn_proxy_or', { apiKey: 'sk-or' }),
+          probe: { verifiedAt: new Date().toISOString(), models: ['openai/gpt-4o'], latencyMs: 1 },
+        },
+        'conn_proxy_or',
+      );
+      const router = buildRouterFromConnections(db, vault, registry);
+      assert.equal(router.resolve('openrouter/openai/gpt-4o')?.baseUrl, 'https://proxy.example.com/v1');
+    } finally {
+      closeDatabase(db);
+    }
+  });
 });

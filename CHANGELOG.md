@@ -1,5 +1,51 @@
 # Changelog
 
+## 5.0.0 — 2026-12-13
+
+Provider model tests work for accounts migrated from 4.x, AnyRouter publishes its whole catalog,
+and a provider failure reads as a sentence instead of an HTML page.
+
+### Imported 4.x endpoints
+
+- The 4.x JSON import stored each provider's **site origin** in `connections.endpoint`
+  (`https://api.kilo.ai`, `https://zcode.z.ai`, `https://www.codebuddy.ai`). A v5 adapter appends
+  only the wire path (`/chat/completions`, `/messages`), so a model test reached a route the host
+  does not serve: APISIX answered `{"error_msg":"404 Route Not Found"}` and Vercel answered an HTML
+  404 page. Seven accounts on the migrated store were affected (Cline ×2, Kilo Code, ZCode ×2,
+  MiniMax Code, Kimi Code, CodeBuddy after its re-sign).
+- `effectiveBaseUrl` repairs only a same-origin endpoint that lacks the manifest's API prefix. A
+  custom proxy, a local model server, or a same-origin path the operator chose is kept. It is used
+  by the router, the credential probe, model refresh, connection save, and the import itself; a
+  boot pass rewrites stored rows once so the provider page's Endpoint field shows what requests
+  actually use.
+- A model test now honours the `x-omnihilbras-provider` and `x-omnihilbras-connection` headers the
+  dashboard already sent. Without them a test could spend whichever account had claimed the same
+  bare model id first.
+
+### AnyRouter and large catalogs
+
+- The catalog probe truncated response bodies at 1 MB. AnyRouter publishes a **3.47 MB / 532-model**
+  list, so the body was cut mid-JSON, `JSON.parse` failed, and the account showed "no models" while
+  the provider was answering 200. The cap is now 8 MB; the gateway's refresh route stored all 532
+  models in 3.1 s.
+
+### Provider errors
+
+- Error bodies are no longer echoed raw. `error_msg` (APISIX), `msg` (CodeBuddy), a bare string
+  `error` (Cline) and JSON-string bodies surface the provider's sentence; an HTML page becomes
+  `The endpoint answered with a web page ("404: This page could not be found.") instead of an API
+  response.` instead of a wall of Next.js markup. Plain text is collapsed to one sentence.
+- CodeBuddy's subscription lane refuses `stream: false` ("Non-stream chat request is currently not
+  supported"). A non-stream request now retries once as a stream and assembles the completion, so
+  the model Test button works on that lane. The assembler is shared with OpenCode Console's free
+  lane.
+
+### Verification
+
+- Providers 171 tests, gateway 125, all workspaces green; `pnpm verify` passed.
+- AnyRouter live catalog read: 532 models. The model-refresh route was exercised end to end against
+  a copy of the migrated store (7 endpoints repaired on boot); the real install was not touched.
+
 ## 5.0.0-rc.4 — 2026-12-12
 
 Backup previews name provider credentials, and the desktop paints before the gateway.

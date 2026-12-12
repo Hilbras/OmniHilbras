@@ -17,6 +17,7 @@ import { completeWithMcp, type McpRuntime, streamWithMcp } from '../mcp.ts';
 import { usageCostFor } from '../model-cost.ts';
 import { modelsDevCatalog } from '../model-prices.ts';
 import { proxyPoolFailure } from '../operator-stores.ts';
+import { noRouteMessage, resolveRequestedTarget } from '../route-target.ts';
 import {
   conversationIdFrom,
   newCompressionTelemetry,
@@ -151,8 +152,8 @@ export function registerChatRoutes(
     const parsed = await readJson(c, chatCompletionRequestSchema);
     if (!parsed.ok) return parsed.response;
     const body = parsed.value;
-    const target = router?.resolve(body.model);
-    if (!target) return fail(c, 'NOT_FOUND', `No provider is configured for model ${body.model}.`);
+    const { target, providerId: requestedProvider } = resolveRequestedTarget(c, router, body.model);
+    if (!target) return fail(c, 'NOT_FOUND', noRouteMessage(body.model, requestedProvider));
     const poolRefusal = proxyPoolFailure(target);
     if (poolRefusal) return fail(c, 'POLICY_DENIED', poolRefusal);
 

@@ -142,6 +142,74 @@ function normalizeChunk(chunk: ChatCompletionChunk, upstreamModel: string): Chat
   };
 }
 
+/**
+ * Some subscription lanes (CodeBuddy among them) refuse `stream: false` outright. A non-stream
+ * client still has to get a completion, so the stream is consumed and assembled into the ordinary
+ * response body. Tool calls are collected by index, which is how the OpenAI stream carries them.
+ */
+export async function collectChatStream(source: AsyncIterable<ChatCompletionChunk>): Promise<ChatCompletionResponse> {
+  let id = `chatcmpl-${randomUUID()}`;
+  let model = '';
+  let content = '';
+  let reasoning = '';
+  let finish: ChatCompletionResponse['choices'][number]['finish_reason'] = 'stop';
+  let usage: Usage | undefined;
+  const tools = new Map<number, { id: string; name: string; arguments: string }>();
+  for await (const chunk of source) {
+    id = chunk.id || id;
+    model = chunk.model || model;
+    if (chunk.usage) usage = chunk.usage;
+    for (const choice of chunk.choices) {
+      if (choice.delta.content) content += choice.delta.content;
+      const delta = choice.delta as { reasoning_content?: string; reasoning?: string };
+      reasoning += delta.reasoning_content ?? delta.reasoning ?? '';
+      for (const call of choice.delta.tool_calls ?? []) {
+        const index = call.index ?? tools.size;
+        const current = tools.get(index) ?? { id: call.id ?? `call_${index}`, name: '', arguments: '' };
+        if (call.id) current.id = call.id;
+        if (call.function?.name) current.name = call.function.name;
+        if (call.function?.arguments) current.arguments += call.function.arguments;
+        tools.set(index, current);
+      }
+      if (choice.finish_reason) finish = choice.finish_reason;
+    }
+  }
+  const calls = [...tools.values()].map((call) => ({
+    id: call.id,
+    type: 'function' as const,
+    function: { name: call.name, arguments: call.arguments || '{}' },
+  }));
+  return {
+    id,
+    object: 'chat.completion',
+    created: Math.floor(Date.now() / 1000),
+    model,
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: 'assistant',
+          content: content || null,
+          ...(reasoning ? { reasoning_content: reasoning } : {}),
+          ...(calls.length > 0 ? { tool_calls: calls } : {}),
+        },
+        finish_reason: calls.length > 0 ? 'tool_calls' : finish,
+      },
+    ],
+    ...(usage ? { usage } : {}),
+  };
+}
+
+/**
+ * A refusal that means "retry this as a stream": the lane does not implement non-streaming turns
+ * rather than rejecting the request itself. Kept narrow so an ordinary 400 is not retried.
+ */
+function isStreamOnlyRefusal(error: unknown): boolean {
+  if (!(error instanceof ProviderRequestError)) return false;
+  if (error.status !== 400 && error.status !== 405 && error.status !== 422) return false;
+  return /non-?stream|stream(?:ing)? (?:is )?(?:required|not supported)|only .{0,20}stream/i.test(error.body);
+}
+
 async function request(
   requestBody: ChatCompletionRequest,
   target: ProviderTarget,
@@ -191,33 +259,53 @@ async function request(
   }
 }
 
-export function createOpenAICompatibleAdapter(id = 'openai-compatible'): ProviderAdapter {
+/** One non-streaming turn; the shared body `chat` and its stream-only retry both end in. */
+async function chatOnce(
+  requestBody: ChatCompletionRequest,
+  target: ProviderTarget,
+  upstreamModel: string,
+  signal?: AbortSignal,
+): Promise<ChatCompletionResponse> {
+  const response = await request(requestBody, target, upstreamModel, false, signal);
+  const raw = await response.json();
+  const failure = envelopeError(raw);
+  if (failure) {
+    throw new ProviderRequestError(
+      target.providerId,
+      errorStatus(failure),
+      typeof failure.message === 'string' ? failure.message : JSON.stringify(failure),
+    );
+  }
+  const json = unwrapCompletion<ChatCompletionResponse>(raw);
+  if (!json || !Array.isArray(json.choices)) {
+    throw new ProviderRequestError(target.providerId, 502, 'provider returned no choices');
+  }
   return {
+    id: json.id ?? randomUUID(),
+    object: 'chat.completion',
+    created: json.created ?? Math.floor(Date.now() / 1000),
+    model: json.model ?? upstreamModel,
+    choices: json.choices,
+    ...(json.usage ? { usage: normalizeUsage(json.usage) ?? json.usage } : {}),
+  };
+}
+
+export function createOpenAICompatibleAdapter(id = 'openai-compatible'): ProviderAdapter {
+  const adapter: ProviderAdapter = {
     id,
 
     async chat(requestBody, target, upstreamModel, signal) {
-      const response = await request(requestBody, target, upstreamModel, false, signal);
-      const raw = await response.json();
-      const failure = envelopeError(raw);
-      if (failure) {
-        throw new ProviderRequestError(
-          target.providerId,
-          errorStatus(failure),
-          typeof failure.message === 'string' ? failure.message : JSON.stringify(failure),
-        );
+      try {
+        return await chatOnce(requestBody, target, upstreamModel, signal);
+      } catch (error) {
+        /*
+         * CodeBuddy's subscription lane answers 400 "Non-stream chat request is currently not
+         * supported" — the request is valid, only the mode is not. Retry once as a stream and
+         * assemble the reply so a client that asked for a single body still gets one.
+         */
+        if (!isStreamOnlyRefusal(error)) throw error;
+        return collectChatStream(adapter.streamChat(requestBody, target, upstreamModel, signal));
       }
-      const json = unwrapCompletion<ChatCompletionResponse>(raw);
-      if (!json || !Array.isArray(json.choices)) {
-        throw new ProviderRequestError(target.providerId, 502, 'provider returned no choices');
-      }
-      return {
-        id: json.id ?? randomUUID(),
-        object: 'chat.completion',
-        created: json.created ?? Math.floor(Date.now() / 1000),
-        model: json.model ?? upstreamModel,
-        choices: json.choices,
-        ...(json.usage ? { usage: normalizeUsage(json.usage) ?? json.usage } : {}),
-      };
     },
 
     async *streamChat(requestBody, target, upstreamModel, signal) {
@@ -305,4 +393,5 @@ export function createOpenAICompatibleAdapter(id = 'openai-compatible'): Provide
       }
     },
   };
+  return adapter;
 }

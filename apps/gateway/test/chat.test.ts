@@ -126,6 +126,42 @@ describe('chat completions', () => {
     }
   });
 
+  it('honours the provider and connection test headers when a bare id is shared', async () => {
+    const naming: ProviderAdapter = {
+      ...adapter,
+      async chat(request, target) {
+        const response = await adapter.chat(request, target, request.model);
+        return {
+          ...response,
+          choices: [{ index: 0, message: { role: 'assistant', content: target.providerId }, finish_reason: 'stop' }],
+        };
+      },
+    };
+    const { db, app, key, router } = setup(naming);
+    try {
+      router.set(model, { providerId: 'fake', baseUrl: 'http://fake.invalid', connectionId: 'conn-a' });
+      router.add(model, { providerId: 'other', baseUrl: 'http://other.invalid', connectionId: 'conn-b' });
+      const send = (headers: Record<string, string>) =>
+        app.request('http://localhost/v1/chat/completions', {
+          method: 'POST',
+          headers: { ...auth(key.secret), 'content-type': 'application/json', ...headers },
+          body: body(false),
+        });
+
+      const byProvider = await send({ 'x-omnihilbras-provider': 'other' });
+      assert.equal(byProvider.status, 200);
+      const providerJson = (await byProvider.json()) as { choices: Array<{ message: { content: string } }> };
+      assert.equal(providerJson.choices[0]?.message.content, 'other');
+
+      const byConnection = await send({ 'x-omnihilbras-connection': 'conn-a' });
+      assert.equal(byConnection.status, 200);
+      const connectionJson = (await byConnection.json()) as { choices: Array<{ message: { content: string } }> };
+      assert.equal(connectionJson.choices[0]?.message.content, 'fake');
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
   it('refuses a model with no route', async () => {
     const { db, app, key } = setup();
     try {

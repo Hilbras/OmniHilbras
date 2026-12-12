@@ -12,7 +12,7 @@ import {
   setConnectionCatalog,
   setConnectionEnabled,
 } from '@omnihilbras/core';
-import { listKiroModels, type ProviderRegistry, probeProvider } from '@omnihilbras/providers';
+import { effectiveBaseUrl, listKiroModels, type ProviderRegistry, probeProvider } from '@omnihilbras/providers';
 import type { Database } from '@omnihilbras/state';
 import type { Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
@@ -1411,11 +1411,14 @@ export function registerCompatRoutes(
       return saved ? c.json({ connection: toV4(saved) }) : fail(c, 'NOT_FOUND', 'Connection not found.');
     }
     const apiKey = connectionApiKey(existing, vault);
-    const baseUrl =
-      typeof (existing as unknown as { endpoint?: string }).endpoint === 'string' &&
-      (existing as unknown as { endpoint?: string }).endpoint
+    // A v4-imported endpoint is the site origin; the manifest knows the API prefix the adapter
+    // needs. A custom endpoint on another origin is kept (`effectiveBaseUrl`).
+    const baseUrl = effectiveBaseUrl(
+      manifest.baseUrl,
+      typeof (existing as unknown as { endpoint?: unknown }).endpoint === 'string'
         ? (existing as unknown as { endpoint: string }).endpoint
-        : manifest.baseUrl;
+        : undefined,
+    );
     const probe = await probeProvider(
       manifestProbeTarget(manifest, { baseUrl, ...(apiKey ? { apiKey } : {}) }),
       manifestProbeOptions(manifest),

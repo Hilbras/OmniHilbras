@@ -7,7 +7,7 @@ let server: ReturnType<typeof createServer>;
 let baseUrl = '';
 let lastAuth = '';
 let lastUrl = '';
-let mode: 'ok' | 'unauthorized' | 'huggingface' = 'ok';
+let mode: 'ok' | 'unauthorized' | 'huggingface' | 'large' = 'ok';
 
 before(async () => {
   server = createServer((request, response) => {
@@ -33,6 +33,17 @@ before(async () => {
     if (mode === 'unauthorized') {
       response.writeHead(401, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ error: 'bad key' }));
+      return;
+    }
+    if (mode === 'large') {
+      // AnyRouter publishes a 3.4 MB catalog; the old 1 MB cap cut it mid-JSON and reported no
+      // models while the provider was answering 200.
+      const data = Array.from({ length: 6000 }, (_, index) => ({
+        id: `model-${index}`,
+        description: 'x'.repeat(200),
+      }));
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ object: 'list', data }));
       return;
     }
     if (mode === 'huggingface') {
@@ -119,6 +130,15 @@ describe('credential probe', () => {
     assert.equal(refused.status, 401);
     // The public catalog is still returned beside a refused key: the models are a provider fact.
     assert.ok(refused.models.length > 0);
+  });
+
+  it('parses a catalog larger than 1 MB instead of reporting no models', async () => {
+    mode = 'large';
+    const result = await probeProvider({ providerId: 'anyrouter', baseUrl, apiKey: 'sk-ar-v1-test' });
+    assert.equal(result.ok, true);
+    assert.equal(result.models.length, 6000);
+    assert.equal(result.models[5999], 'model-5999');
+    mode = 'ok';
   });
 
   it('reads a catalog from an explicit modelsUrl', async () => {

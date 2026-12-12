@@ -1,5 +1,4 @@
-import { randomUUID } from 'node:crypto';
-import type { ChatCompletionChunk, ChatCompletionRequest, ChatCompletionResponse, Usage } from '@omnihilbras/contract';
+import type { ChatCompletionRequest } from '@omnihilbras/contract';
 
 type ChatCompletionTool = NonNullable<ChatCompletionRequest['tools']>[number];
 
@@ -13,7 +12,7 @@ import {
 } from '../opencode-console/console.ts';
 import type { ProviderAdapter, ProviderTarget } from '../types.ts';
 import { createAnthropicAdapter } from './anthropic.ts';
-import { createOpenAICompatibleAdapter, ProviderRequestError } from './openai-compatible.ts';
+import { collectChatStream, createOpenAICompatibleAdapter, ProviderRequestError } from './openai-compatible.ts';
 
 /**
  * OpenCode Console routes each model to the endpoint the account config names, so one provider has
@@ -89,60 +88,8 @@ function freeHeaders(target: ProviderTarget, request: ChatCompletionRequest): Re
 
 /**
  * The free lane only accepts a stream, so a non-stream call consumes that stream and assembles the
- * response here. Tool calls are collected by index, which is how the OpenAI stream carries them.
+ * response here; the assembler is shared with the OpenAI-compatible adapter's own stream-only retry.
  */
-async function collectStream(source: AsyncIterable<ChatCompletionChunk>): Promise<ChatCompletionResponse> {
-  let id = `opencode-${randomUUID()}`;
-  let model = '';
-  let content = '';
-  let reasoning = '';
-  let finish: ChatCompletionResponse['choices'][number]['finish_reason'] = 'stop';
-  let usage: Usage | undefined;
-  const tools = new Map<number, { id: string; name: string; arguments: string }>();
-  for await (const chunk of source) {
-    id = chunk.id || id;
-    model = chunk.model || model;
-    if (chunk.usage) usage = chunk.usage;
-    for (const choice of chunk.choices) {
-      if (choice.delta.content) content += choice.delta.content;
-      const delta = choice.delta as { reasoning_content?: string; reasoning?: string };
-      reasoning += delta.reasoning_content ?? delta.reasoning ?? '';
-      for (const call of choice.delta.tool_calls ?? []) {
-        const index = call.index ?? tools.size;
-        const current = tools.get(index) ?? { id: call.id ?? `call_${index}`, name: '', arguments: '' };
-        if (call.id) current.id = call.id;
-        if (call.function?.name) current.name = call.function.name;
-        if (call.function?.arguments) current.arguments += call.function.arguments;
-        tools.set(index, current);
-      }
-      if (choice.finish_reason) finish = choice.finish_reason;
-    }
-  }
-  const calls = [...tools.values()].map((call) => ({
-    id: call.id,
-    type: 'function' as const,
-    function: { name: call.name, arguments: call.arguments || '{}' },
-  }));
-  return {
-    id,
-    object: 'chat.completion',
-    created: Math.floor(Date.now() / 1000),
-    model,
-    choices: [
-      {
-        index: 0,
-        message: {
-          role: 'assistant',
-          content: content || null,
-          ...(reasoning ? { reasoning_content: reasoning } : {}),
-          ...(calls.length > 0 ? { tool_calls: calls } : {}),
-        },
-        finish_reason: calls.length > 0 ? 'tool_calls' : finish,
-      },
-    ],
-    ...(usage ? { usage } : {}),
-  };
-}
 
 function freeRequest(request: ChatCompletionRequest): ChatCompletionRequest {
   const hasCallerTools = Array.isArray(request.tools) && request.tools.length > 0;
@@ -170,7 +117,7 @@ export function createOpencodeConsoleAdapter(id = 'opencode-console'): ProviderA
           headers: freeHeaders(target, request),
         };
         const shaped = freeRequest(request);
-        return collectStream(openai.streamChat(shaped, freeTarget, upstreamModel, signal));
+        return collectChatStream(openai.streamChat(shaped, freeTarget, upstreamModel, signal));
       }
       const { lanes, orgId } = await lanesFor(target);
       const lane = lanes.get(bareModel(upstreamModel));

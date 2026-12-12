@@ -16,6 +16,7 @@ import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { CredentialVault } from '@omnihilbras/core';
+import { effectiveBaseUrl, type ProviderRegistry } from '@omnihilbras/providers';
 import type { Database } from '@omnihilbras/state';
 
 const AAD = Buffer.from('omnihilbras-credentials-v1');
@@ -176,11 +177,14 @@ export function importLegacyJson({
   db,
   dir,
   vault,
+  registry,
   force = false,
 }: {
   db: Database;
   dir: string;
   vault: CredentialVault;
+  /** Resolves a v4 endpoint against the manifest's API base; omitted by tests that import no manifest. */
+  registry?: ProviderRegistry;
   force?: boolean;
 }): { skipped?: string; connections?: number; keys?: number; usage?: number } {
   const marker = db.prepare('SELECT value FROM settings WHERE key = ?').get(MARKER) as { value: string } | undefined;
@@ -215,8 +219,21 @@ export function importLegacyJson({
     for (const record of connections) {
       if (typeof record.id !== 'string' || typeof record.providerId !== 'string') continue;
       const mapped = mapCredential(credentials[record.id]);
+      /**
+       * v4 wrote the provider's site origin here and appended its own paths at request time. A v5
+       * adapter appends only `/chat/completions` (or `/messages`), so the manifest's API prefix has
+       * to be in the base or the request lands on a route the host does not serve. A custom
+       * endpoint on another origin is kept verbatim.
+       */
+      const manifest = registry?.get(record.providerId);
+      const endpoint =
+        manifest && typeof record.endpoint === 'string'
+          ? effectiveBaseUrl(manifest.baseUrl, record.endpoint)
+          : typeof record.endpoint === 'string'
+            ? record.endpoint
+            : '';
       const data: Record<string, unknown> = {
-        endpoint: typeof record.endpoint === 'string' ? record.endpoint : '',
+        endpoint,
         modelIds: Array.isArray(record.modelIds) ? record.modelIds.filter((id) => typeof id === 'string') : [],
         customModelIds: Array.isArray(record.customModelIds) ? record.customModelIds : [],
         modelMeta: record.modelMeta && typeof record.modelMeta === 'object' ? record.modelMeta : {},

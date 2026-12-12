@@ -56,7 +56,15 @@ function failureDetails(
   };
 }
 
-const MAX_BODY_BYTES = 1_000_000;
+/**
+ * The largest catalog body worth parsing.
+ *
+ * This used to be 1 MB, which silently broke any catalog bigger than that: AnyRouter publishes a
+ * 3.4 MB `/models` list, the body was cut mid-JSON, `JSON.parse` failed, and the account showed
+ * "no models" while the provider was answering 200. Parsing the whole list is the point of the
+ * probe; the limit only exists so a runaway response cannot exhaust memory.
+ */
+const MAX_BODY_BYTES = 8_000_000;
 
 /**
  * The credential probe.

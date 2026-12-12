@@ -55,21 +55,30 @@ export class MapModelRouter implements ModelRouter {
     return this;
   }
 
-  resolve(model: string): ChatTarget | undefined {
+  resolve(model: string, options?: { providerId?: string; connectionId?: string }): ChatTarget | undefined {
+    const pick = (routes: RouteDefinition[] | undefined): RouteDefinition[] => {
+      const list = routes ?? [];
+      if (!options?.providerId && !options?.connectionId) return list;
+      return list.filter(
+        (route) =>
+          (!options.providerId || route.providerId === options.providerId) &&
+          (!options.connectionId || route.connectionId === options.connectionId),
+      );
+    };
     const canonical = this.aliases.get(model) ?? model;
-    const exact = this.routes.get(canonical);
-    if (exact?.length) return this.toTarget(canonical, exact, exact[0]?.upstreamModel ?? canonical);
+    const exact = pick(this.routes.get(canonical));
+    if (exact.length) return this.toTarget(canonical, exact, exact[0]?.upstreamModel ?? canonical);
 
     const slash = canonical.indexOf('/');
     if (slash > 0) {
-      const wildcard = this.routes.get(`${canonical.slice(0, slash)}/*`);
-      if (wildcard?.length) {
+      const wildcard = pick(this.routes.get(`${canonical.slice(0, slash)}/*`));
+      if (wildcard.length) {
         return this.toTarget(canonical, wildcard, wildcard[0]?.upstreamModel ?? canonical.slice(slash + 1));
       }
     }
 
-    const fallback = this.routes.get('*');
-    if (fallback?.length) return this.toTarget(canonical, fallback, fallback[0]?.upstreamModel ?? canonical);
+    const fallback = pick(this.routes.get('*'));
+    if (fallback.length) return this.toTarget(canonical, fallback, fallback[0]?.upstreamModel ?? canonical);
     return undefined;
   }
 

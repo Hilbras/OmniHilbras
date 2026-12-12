@@ -20,6 +20,24 @@ before(async () => {
         res.end('{"error":"rate"}');
         return;
       }
+      if (body.model === 'stream-only') {
+        if (body.stream !== true) {
+          res.writeHead(400, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ code: 11101, msg: 'Non-stream chat request is currently not supported' }));
+          return;
+        }
+        const gap = String.fromCharCode(10, 10);
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.end(
+          'data: {"id":"s1","object":"chat.completion.chunk","created":1,"model":"up","choices":[{"index":0,"delta":{"content":"hello "},"finish_reason":null}]}' +
+            gap +
+            'data: {"id":"s1","object":"chat.completion.chunk","created":1,"model":"up","choices":[{"index":0,"delta":{"content":"world"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}' +
+            gap +
+            'data: [DONE]' +
+            gap,
+        );
+        return;
+      }
       if (body.model === 'error-200') {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ data: { error: { message: 'no quota left', code: 402 } } }));
@@ -165,6 +183,26 @@ describe('openai-compatible adapter', () => {
     assert.equal(chunks[0]?.choices[0]?.delta.content, 'hi');
   });
 
+  it('retries a stream-only refusal as a stream and assembles the reply', async () => {
+    // CodeBuddy answers 400 "Non-stream chat request is currently not supported" for stream:false.
+    const response = await adapter.chat(
+      request('stream-only'),
+      { providerId: 'test', baseUrl: baseUrl() },
+      'stream-only',
+    );
+    assert.equal(seen.stream, true);
+    assert.equal(response.choices[0]?.message.content, 'hello world');
+    assert.equal(response.choices[0]?.finish_reason, 'stop');
+    assert.equal(response.usage?.total_tokens, 5);
+  });
+
+  it('does not retry an ordinary 400 as a stream', async () => {
+    await assert.rejects(
+      adapter.chat(request('fail'), { providerId: 'test', baseUrl: baseUrl() }, 'fail'),
+      (error: unknown) => error instanceof ProviderRequestError && error.status === 429,
+    );
+  });
+
   it('keeps cache read and cache write tokens from a nested usage shape', async () => {
     const response = await adapter.chat(request(), { providerId: 'test', baseUrl: baseUrl() }, 'cached');
     assert.equal(response.usage?.cached_tokens, 400);
@@ -226,6 +264,15 @@ describe('model router', () => {
     assert.equal(router.resolve('other')?.upstreamModel, 'other');
     // Provider wildcards resolve by prefix but are not published as model ids.
     assert.deepEqual(router.models(), ['exact']);
+  });
+
+  it('restricts resolution to a requested provider or account', () => {
+    const router = new MapModelRouter();
+    router.set('shared', { providerId: 'a', connectionId: 'conn-a', baseUrl: 'http://a' });
+    router.add('shared', { providerId: 'b', connectionId: 'conn-b', baseUrl: 'http://b' });
+    assert.equal(router.resolve('shared', { providerId: 'b' })?.baseUrl, 'http://b');
+    assert.equal(router.resolve('shared', { connectionId: 'conn-b' })?.providerId, 'b');
+    assert.equal(router.resolve('shared', { providerId: 'c' }), undefined);
   });
 
   it('rotates accounts and fails over on a rate limit', async () => {

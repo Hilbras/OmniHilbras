@@ -14,6 +14,7 @@ import { fail, readJson } from '../http.ts';
 import { completeWithMcp, type McpRuntime, streamWithMcp } from '../mcp.ts';
 import { usageCostFor } from '../model-cost.ts';
 import { proxyPoolFailure } from '../operator-stores.ts';
+import { noRouteMessage, resolveRequestedTarget } from '../route-target.ts';
 import {
   conversationIdFrom,
   newCompressionTelemetry,
@@ -65,8 +66,8 @@ export function registerMessageRoutes(
     if (!parsed.ok) return parsed.response;
     const body = parsed.value;
     const openai = toOpenAIRequest(body);
-    const target = router?.resolve(openai.model);
-    if (!target) return fail(c, 'NOT_FOUND', `No provider is configured for model ${body.model}.`);
+    const { target, providerId: requestedProvider } = resolveRequestedTarget(c, router, openai.model);
+    if (!target) return fail(c, 'NOT_FOUND', noRouteMessage(body.model, requestedProvider));
     const poolRefusal = proxyPoolFailure(target);
     if (poolRefusal) return fail(c, 'POLICY_DENIED', poolRefusal);
 

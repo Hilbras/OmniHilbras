@@ -78,7 +78,14 @@ export interface ChatTarget extends ProviderTarget {
 }
 
 export interface ModelRouter {
-  resolve(model: string): ChatTarget | undefined;
+  /**
+   * Resolve a model to an account route.
+   *
+   * `options` narrows the candidates to one provider or account, which is what a provider-page
+   * model test means by "test this row": several providers publish the same bare model id, and
+   * without the filter the request went to whichever account claimed the id first.
+   */
+  resolve(model: string, options?: { providerId?: string; connectionId?: string }): ChatTarget | undefined;
   models(): string[];
 }
 
