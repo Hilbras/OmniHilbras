@@ -337,6 +337,16 @@ export async function getGatewaySystemStats(signal?: AbortSignal) {
 }
 
 /**
+ * Which workspace this page is connected to.
+ *
+ * The browser dashboard and the desktop app run separate gateways over separate data directories.
+ * Both render the same UI, so the backup page names the directory it is about to replace.
+ */
+export async function getGatewaySystemInfo(signal?: AbortSignal) {
+  return requestJson<{ version: string; dataDir: string | null }>('/v1/system/info', { signal });
+}
+
+/**
  * Whether the gateway is currently answering.
  *
  * Set by every request, so the dashboard can tell "the gateway is down" from "this failed",
@@ -2305,10 +2315,14 @@ export function exportGatewayBackup(passphrase: string, signal?: AbortSignal) {
   }).then((body) => body.backup);
 }
 
+export type GatewayBackupSource = { dataDir?: string | null; version?: string } | null;
+
 export type GatewayBackupPreview = {
   valid: true;
   version: number;
   createdAt?: string;
+  /** Where the file was exported from, added by v5 rc.5; older files have no source. */
+  source?: GatewayBackupSource;
   sections: Record<string, number>;
   notCarried: string[];
 };
@@ -2329,6 +2343,8 @@ export function importGatewayBackup(passphrase: string, backup: unknown, signal?
     aliases: number;
     apiKeys: number;
     removed: number;
+    /** Where the file was exported from, added by v5 rc.5; older files have no source. */
+    source?: GatewayBackupSource;
     /** Records applied per section, so the page can name what was replaced instead of only the connections. */
     sections: Record<string, number>;
     /** Sections the file did not carry. Those stores keep what they hold; the page says which. */

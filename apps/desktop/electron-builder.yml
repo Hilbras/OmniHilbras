@@ -39,9 +39,29 @@ linux:
   target:
     - AppImage
     - deb
+    - snap
   category: Development
   maintainer: Hilbras <opencode@example.com>
   syncDesktopName: true
+# Snap Store (Ubuntu App Center). Published to `latest/stable` as `omnihilbras`.
+# `network-bind` is not in electron-builder's default plug set, but the bundled gateway listens on
+# 127.0.0.1:20198, and strict confinement refuses a bind without it.
+snapcraft:
+  base: core24
+  core24:
+    confinement: strict
+    grade: stable
+    title: OmniHilbras
+    # This machine is Ubuntu 26.04, and snapcraft refuses a core24 destructive build on a different
+    # host. Build on Launchpad instead; it is also the reproducible environment the Store expects.
+    useDestructiveMode: false
+    remoteBuild:
+      enabled: true
+      launchpadUsername: lacrous
+    plugs:
+      - default
+      - network-bind
+
 deb:
   # v3.90.x shipped as `omnihilbras-site` and owns the same /opt/OmniHilbras tree and
   # /usr/share/applications/omnihilbras.desktop. Declare the transition so apt removes that package

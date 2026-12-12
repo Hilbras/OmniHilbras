@@ -17,7 +17,10 @@ function setup() {
   migrate(db);
   const key = createApiKey(db, { name: 'owner', role: 'owner' });
   const vault = new CredentialVault(Buffer.alloc(32, 3), 'k1');
-  const app = createApp({ logErrors: false }, { db, vault, registry: createProviderRegistry(), requireApiKey: false });
+  const app = createApp(
+    { logErrors: false },
+    { db, vault, registry: createProviderRegistry(), requireApiKey: false, dataDir: '/tmp/test-workspace' },
+  );
   return { db, app, key, vault };
 }
 
@@ -288,9 +291,11 @@ describe('v4 dashboard compatibility', () => {
       });
       const preview = (await verified.json()) as {
         valid: boolean;
+        source?: { dataDir?: string | null };
         sections: { apiKeys: number; connections: number; credentials: number };
       };
       assert.equal(preview.valid, true);
+      assert.equal(preview.source?.dataDir, '/tmp/test-workspace');
       assert.equal(preview.sections.apiKeys, 1);
       assert.equal(preview.sections.connections, 2);
       assert.equal(preview.sections.credentials, 1);
@@ -316,6 +321,11 @@ describe('v4 dashboard compatibility', () => {
       assert.equal(body.settings.host, '127.0.0.1');
       assert.ok(Array.isArray(body.settings.corsOrigins));
       assert.match(body.settings.endpoints.openai, /\/v1$/);
+
+      const info = await app.request('http://localhost/v1/system/info');
+      const system = (await info.json()) as { version: string; dataDir: string | null };
+      assert.equal(system.dataDir, '/tmp/test-workspace');
+      assert.match(system.version, /^\d+\.\d+\.\d+/);
 
       for (const path of ['/v1/mitm', '/v1/proxy-pools', '/v1/tunnels']) {
         const response = await app.request(`http://localhost${path}`);

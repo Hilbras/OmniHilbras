@@ -133,7 +133,7 @@ const port = Number(process.env.OMNIHILBRAS_PORT ?? 20138);
 const hostname = process.env.OMNIHILBRAS_HOST ?? '127.0.0.1';
 const app = createApp(
   { allowAnyHost: process.env.OMNIHILBRAS_ALLOW_ANY_HOST === '1' },
-  { db, vault, requireApiKey, dashboardToken, router, registry, mcp },
+  { db, vault, requireApiKey, dashboardToken, router, registry, mcp, dataDir: dir },
 );
 bootMark('app');
 

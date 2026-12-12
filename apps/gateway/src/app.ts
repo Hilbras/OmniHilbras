@@ -68,6 +68,8 @@ export interface AppDependencies {
   dashboardToken?: string;
   router?: ModelRouter;
   registry?: ProviderRegistry;
+  /** The gateway's state directory, shown by the dashboard so two workspaces cannot be confused. */
+  dataDir?: string;
   /** Caller-owned outbound MCP runtime; the owner closes it so stdio children do not outlive the gateway. */
   mcp?: McpRuntime;
 }
@@ -350,7 +352,15 @@ export function createApp(overrides: Partial<GatewayConfig> = {}, dependencies: 
       new OAuthSessionStore(),
       rebuildRouter,
     );
-    registerCompatRoutes(app, dependencies.db, dependencies.vault, dependencies.registry, config, rebuildRouter);
+    registerCompatRoutes(
+      app,
+      dependencies.db,
+      dependencies.vault,
+      dependencies.registry,
+      config,
+      rebuildRouter,
+      dependencies.dataDir,
+    );
   }
 
   app.notFound((c) => c.json(errorEnvelope('NOT_FOUND', 'The requested route does not exist.'), 404));

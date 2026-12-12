@@ -1,9 +1,10 @@
 import { Download, FileKey2, Upload } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { desktopBridge } from '../lib/electronBridge';
 import {
   exportGatewayBackup,
   type GatewayBackupPreview,
+  getGatewaySystemInfo,
   importGatewayBackup,
   verifyGatewayBackup,
 } from '../lib/gatewayClient';
@@ -20,6 +21,21 @@ export function BackupPanel() {
   const [confirmed, setConfirmed] = useState(false);
   const [preview, setPreview] = useState<GatewayBackupPreview | undefined>();
   const [verifying, setVerifying] = useState(false);
+  const [workspace, setWorkspace] = useState<{ version: string; dataDir: string | null } | undefined>();
+
+  useEffect(() => {
+    let active = true;
+    void getGatewaySystemInfo()
+      .then((info) => {
+        if (active) setWorkspace(info);
+      })
+      .catch(() => {
+        // The target line is diagnostic; an older gateway simply does not have it.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const passphraseProblem =
     passphrase.length > 0 && passphrase.length < 12
@@ -73,10 +89,11 @@ export function BackupPanel() {
     try {
       const next = await verifyGatewayBackup(passphrase, file.envelope);
       setPreview(next);
+      const source = next.source?.dataDir ? ` Exported from ${next.source.dataDir}.` : '';
       setMessage(
         `This file is readable: ${Object.entries(next.sections)
           .map(([name, count]) => `${name} ${count}`)
-          .join(', ')}.`,
+          .join(', ')}.${source}`,
       );
     } catch (error) {
       setPreview(undefined);
@@ -103,8 +120,9 @@ export function BackupPanel() {
         (result.notCarried ?? []).length > 0
           ? ` The file carried no ${result.notCarried.join(', ')}, so those stores were left as they were.`
           : '';
+      const from = result.source?.dataDir ? ` It was exported from ${result.source.dataDir}.` : '';
       setMessage(
-        `Imported ${result.connections} connections and ${result.apiKeys} API keys. Sections replaced: ${carried}.${untouched} Reloading.`,
+        `Imported ${result.connections} connections and ${result.apiKeys} API keys. Sections replaced: ${carried}.${untouched}${from} Reloading.`,
       );
       setFile(undefined);
       setConfirmed(false);
@@ -123,6 +141,11 @@ export function BackupPanel() {
         <FileKey2 className="h-4 w-4 text-gold-text" aria-hidden="true" />
         Encrypted backup
       </h2>
+      {workspace && (
+        <p className="mt-1 font-mono text-[10px] text-muted">
+          Target workspace: {workspace.dataDir ?? 'unknown directory'} · gateway {workspace.version}
+        </p>
+      )}
       <p className="muted mt-1 text-xs leading-relaxed">
         Exports the whole workspace: connections and their credentials (API keys, OAuth sign-ins and keyless providers
         such as Ollama), the API-key store, every gateway setting (the token saver, skills, virtual models, budgets,
@@ -244,6 +267,9 @@ export function BackupPanel() {
         {preview && (
           <div className="rounded-lg border border-line bg-bg-soft p-3 text-[11px]">
             <p className="font-semibold">This file is readable.</p>
+            {preview.source?.dataDir && (
+              <p className="muted mt-0.5 font-mono text-[10px]">Exported from {preview.source.dataDir}</p>
+            )}
             <ul className="mt-1 grid grid-cols-2 gap-x-4 gap-y-0.5 font-mono text-[10px]">
               {Object.entries(preview.sections).map(([name, count]) => (
                 <li key={name}>

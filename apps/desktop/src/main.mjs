@@ -20,6 +20,7 @@ import electronUpdater from 'electron-updater';
 import { assetPath, dashboardDir, gatewayEntry } from './paths.mjs';
 import { reclaimDesktopPort, removePidFile, writePidFile } from './port-reclaim.mjs';
 import { DESKTOP_GATEWAY_PORT, readDesktopSettings, writeDesktopSettings } from './settings.mjs';
+import { detectStore, storeUpdateReason } from './store-mode.mjs';
 import { updateFeed } from './update-feed.mjs';
 
 const { autoUpdater } = electronUpdater;
@@ -58,14 +59,41 @@ let quitInProgress = false;
 let updateTimers;
 
 const isMac = process.platform === 'darwin';
+/**
+ * A store build owns both the data location and the update channel:
+ *
+ * - Snap: `$SNAP_USER_COMMON` survives revisions; `$SNAP_USER_DATA` is revision-scoped, so the
+ *   default `$HOME/.config` would lose settings and accounts on every refresh.
+ * - Microsoft Store (MSIX): writes under the packaged `%APPDATA%` location, not the CLI's unrelated
+ *   `~/.config` path.
+ *
+ * Direct `.deb`, AppImage, NSIS and macOS builds keep the shared CLI vault exactly as before.
+ */
+const store = detectStore(process.env, process.windowsStore === true);
+if (store.kind === 'snap' && store.commonDir) {
+  const storeUserData = join(store.commonDir, 'desktop');
+  try {
+    mkdirSync(storeUserData, { recursive: true, mode: 0o700 });
+  } catch {
+    // The settings reader creates the directory again; a read-only common dir will report itself.
+  }
+  app.setPath('userData', storeUserData);
+}
 const settingsFile = join(app.getPath('userData'), 'config.json');
 /**
- * The CLI and the desktop gateway must share one vault. The desktop's Electron `userData` directory
- * is not it: that made an exported backup imported in the other surface look like it did nothing.
- * `$XDG_CONFIG_HOME/omnihilbras` (or `~/.config/omnihilbras`) is the same directory the standalone
- * gateway chooses when `OMNIHILBRAS_DATA_DIR` is unset.
+ * The CLI and the desktop gateway share one vault on direct installs. The desktop's Electron
+ * `userData` directory is not it: that made an exported backup imported in the other surface look
+ * like it did nothing. `$XDG_CONFIG_HOME/omnihilbras` (or `~/.config/omnihilbras`) is the same
+ * directory the standalone gateway chooses when `OMNIHILBRAS_DATA_DIR` is unset.
  */
-const sharedDataDir = join(process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), '.config'), 'omnihilbras');
+const storeDataDir =
+  store.kind === 'snap' && store.commonDir
+    ? join(store.commonDir, 'omnihilbras')
+    : store.kind === 'microsoft'
+      ? join(app.getPath('userData'), 'gateway-data')
+      : undefined;
+const sharedDataDir =
+  storeDataDir ?? join(process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), '.config'), 'omnihilbras');
 const legacyDataDir = app.getPath('userData');
 if (!existsSync(join(sharedDataDir, 'state.db'))) {
   const legacyState = join(legacyDataDir, 'state.db');
@@ -166,8 +194,9 @@ async function waitForGateway(timeoutMs = 15000) {
 function gatewayEnv() {
   return {
     ...process.env,
-    // No `OMNIHILBRAS_DATA_DIR`: the gateway then uses the same `$XDG_CONFIG_HOME/omnihilbras`
-    // directory as the CLI. The desktop shell must not create a second vault.
+    // Direct installs omit this so the gateway picks the same `$XDG_CONFIG_HOME/omnihilbras` as the
+    // CLI. Store builds pass their own persistent directory because the store guarantees it.
+    ...(storeDataDir ? { OMNIHILBRAS_DATA_DIR: sharedDataDir } : {}),
     OMNIHILBRAS_PORT: String(gatewayPort),
     OMNIHILBRAS_DASHBOARD_TOKEN: dashboardToken,
   };
@@ -482,6 +511,7 @@ function updateTrust() {
 }
 
 function canSelfUpdate() {
+  if (store.kind !== 'none') return false;
   if (process.platform === 'linux') return Boolean(process.env.APPIMAGE);
   if (process.platform === 'darwin') return Boolean(pendingZipFile);
   return true;
@@ -569,6 +599,14 @@ async function loadUpdater() {
 }
 
 async function checkForUpdates(manual = false) {
+  if (store.kind !== 'none') {
+    return publishUpdate({
+      status: 'skipped',
+      version: app.getVersion(),
+      canInstall: false,
+      reason: storeUpdateReason(store),
+    });
+  }
   if (!app.isPackaged) {
     publishUpdate({ status: 'skipped', reason: 'Development build: updates are checked in the packaged app.' });
     return updateState;
@@ -624,6 +662,7 @@ async function downloadDebUpdate() {
 }
 
 async function downloadUpdate() {
+  if (store.kind !== 'none') throw new Error(storeUpdateReason(store));
   try {
     if (updateState.status === 'available' && updateState.installMethod === 'deb') return await downloadDebUpdate();
     const active = await loadUpdater();
@@ -639,6 +678,7 @@ async function downloadUpdate() {
 }
 
 async function installUpdate(options = {}) {
+  if (store.kind !== 'none') throw new Error(storeUpdateReason(store));
   if (updateState.status !== 'downloaded') throw new Error('No downloaded update is ready to install.');
   const trust = updateTrust();
   if (!trust.signed && options?.allowUnsigned !== true) {
@@ -680,6 +720,15 @@ function clearUpdateTimers() {
  */
 function configureUpdateChecks() {
   clearUpdateTimers();
+  if (store.kind !== 'none') {
+    publishUpdate({
+      status: 'skipped',
+      version: app.getVersion(),
+      canInstall: false,
+      reason: storeUpdateReason(store),
+    });
+    return;
+  }
   if (!app.isPackaged || !desktopSettings.checkUpdatesOnLaunch) return;
   const first = setTimeout(() => void checkForUpdates(false), 5_000);
   const periodic = setInterval(() => void checkForUpdates(false), 6 * 60 * 60 * 1000);

@@ -236,6 +236,7 @@ export function registerCompatRoutes(
   registry: ProviderRegistry | undefined,
   config: GatewayConfig,
   onChanged?: () => void,
+  dataDir?: string,
 ): void {
   const toV4 = (connection: Connection) =>
     v4Connection(db, connection, {
@@ -260,6 +261,18 @@ export function registerCompatRoutes(
     c.json({
       unavailable: true,
       reason: 'This gateway does not check a release feed; the desktop shell owns updates.',
+    }),
+  );
+
+  /**
+   * Which workspace this page is talking to. The browser dashboard (20337) and the desktop app
+   * (20198) are separate gateways; showing the data directory is the only reliable way to tell them
+   * apart before exporting or importing a backup.
+   */
+  app.get('/v1/system/info', (c) =>
+    c.json({
+      version: config.version,
+      dataDir: dataDir ?? null,
     }),
   );
 
@@ -1073,6 +1086,7 @@ export function registerCompatRoutes(
     const payload = {
       version: 2,
       createdAt: nowIso(),
+      source: { dataDir: dataDir ?? null, version: config.version },
       connections,
       keys,
       settings,
@@ -1123,6 +1137,7 @@ export function registerCompatRoutes(
         valid: true,
         version: Number(payload.version ?? 1),
         createdAt: String(payload.createdAt ?? ''),
+        source: payload.source ?? null,
         sections: {
           connections: Array.isArray(payload.connections) ? payload.connections.length : 0,
           credentials: Array.isArray(payload.connections)
@@ -1279,6 +1294,7 @@ export function registerCompatRoutes(
       aliases: 0,
       apiKeys: keys.length,
       removed: 0,
+      source: payload.source ?? null,
       sections: {
         connections: connections.length,
         // Provider keys and tokens travel inside `connections`; report how many restored accounts
