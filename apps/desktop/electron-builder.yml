@@ -39,7 +39,6 @@ linux:
   target:
     - AppImage
     - deb
-    - snap
   category: Development
   maintainer: Hilbras <opencode@example.com>
   syncDesktopName: true
@@ -52,6 +51,7 @@ snapcraft:
     confinement: strict
     grade: stable
     title: OmniHilbras
+    summary: Local AI gateway, model router and coding-agent dashboard
     # This machine is Ubuntu 26.04, and snapcraft refuses a core24 destructive build on a different
     # host. Build on Launchpad instead; it is also the reproducible environment the Store expects.
     useDestructiveMode: false
