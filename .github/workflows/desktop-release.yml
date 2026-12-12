@@ -56,13 +56,6 @@ jobs:
               apps/desktop/release/*.zip
               apps/desktop/release/latest-mac.yml
     runs-on: ${{ matrix.os }}
-    env:
-      # Optional. Empty values mean an unsigned build; Linux needs neither. See SIGNING.md.
-      CSC_LINK: ${{ secrets.CSC_LINK }}
-      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -77,7 +70,24 @@ jobs:
       - run: pnpm build:cli
       # `--publish never` still writes app-update.yml and latest*.yml because the builder config
       # names a publish provider. The artifacts are uploaded here and published by the next job.
-      - run: pnpm --filter @omnihilbras/desktop exec electron-builder ${{ matrix.target }} --publish never
+      #
+      # A GitHub Actions `env:` entry exists even when its secret is empty, and an empty CSC_LINK
+      # made electron-builder codesign the project directory:
+      # `/Users/runner/.../apps/desktop not a file`. Unset empty secrets first so an unsigned build
+      # stays unsigned; the same step signs when the secrets exist.
+      - name: Package
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name:-}" ]; then unset "$name"; fi
+          done
+          pnpm --filter @omnihilbras/desktop exec electron-builder ${{ matrix.target }} --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.artifact }}

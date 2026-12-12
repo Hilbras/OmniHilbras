@@ -10,8 +10,11 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const v4Root = process.env.OMNIHILBRAS_V4_ROOT ?? '/mnt/sda3/work/Hilbras/OmniHilbras.old';
-const sourcePath = join(v4Root, 'Kernel/API/src/core/route-contracts.ts');
+// CI has no OmniHilbras.old checkout. The committed fixture is the same v4 source, so the gate
+// recomputes the route surface everywhere instead of failing on a missing /mnt/sda3 path.
+const fixturePath = join(root, 'tools/oracle/fixtures/route-contracts.ts');
+const v4Root = process.env.OMNIHILBRAS_V4_ROOT;
+const sourcePath = v4Root ? join(v4Root, 'Kernel/API/src/core/route-contracts.ts') : fixturePath;
 const targetPath = join(root, 'packages/contract/src/surface.json');
 
 function extractArray(source, name) {
