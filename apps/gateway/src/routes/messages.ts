@@ -9,6 +9,7 @@ import {
   toOpenAIRequest,
 } from '@omnihilbras/providers';
 import type { Database } from '@omnihilbras/state';
+import { applyAutoDecision } from '../auto-router.ts';
 import type { AppEnv } from '../context.ts';
 import { fail, readJson } from '../http.ts';
 import { completeWithMcp, type McpRuntime, streamWithMcp } from '../mcp.ts';
@@ -84,6 +85,12 @@ export function registerMessageRoutes(
     const saverConfig = resolveTokenSaverConfig(db);
     const saverTelemetry = newCompressionTelemetry();
     const conversationId = conversationIdFrom(c.req.header('x-omnihilbras-conversation-id'));
+    target.requestId = requestId;
+    target.endpoint = ENDPOINT;
+    if (apiKeyId) target.apiKeyId = apiKeyId;
+    if (conversationId) target.conversationId = conversationId;
+    const requestedPhase = c.req.header('x-omnihilbras-phase')?.trim().toLowerCase();
+    if (requestedPhase === 'plan' || requestedPhase === 'execute') target.phase = requestedPhase;
     const executor = wrapAdapter(
       target.adapter,
       {
@@ -141,10 +148,22 @@ export function registerMessageRoutes(
         const response = mcp
           ? await completeWithMcp(mcp, executor, openai, target, target.upstreamModel, signal)
           : await executor.chat(openai, target, target.upstreamModel, signal);
-        record(200, response.usage);
+        applyAutoDecision(target);
+        record(
+          200,
+          response.usage,
+          target.virtualModel
+            ? {
+                virtualModel: target.virtualModel,
+                ...(target.role ? { role: target.role } : {}),
+                ...(target.phase ? { phase: target.phase } : {}),
+              }
+            : undefined,
+        );
         return c.json(fromOpenAIResponse(response, body.model), 200);
       } catch (error) {
         const status = signal?.aborted ? 499 : error instanceof ProviderRequestError ? error.status : 502;
+        applyAutoDecision(target);
         record(
           status,
           undefined,
@@ -318,7 +337,18 @@ export function registerMessageRoutes(
           });
         } finally {
           clearInterval(heartbeat);
-          record(status, usage, failureMeta);
+          applyAutoDecision(target);
+          const merged = {
+            ...(failureMeta ?? {}),
+            ...(target.virtualModel
+              ? {
+                  virtualModel: target.virtualModel,
+                  ...(target.role ? { role: target.role } : {}),
+                  ...(target.phase ? { phase: target.phase } : {}),
+                }
+              : {}),
+          };
+          record(status, usage, Object.keys(merged).length > 0 ? merged : undefined);
           closeThinking();
           closeText();
           for (const block of [...tools.values()].sort((a, b) => a.index - b.index)) {

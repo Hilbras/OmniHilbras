@@ -11,6 +11,7 @@ import {
   priceForModel,
 } from '@omnihilbras/providers';
 import type { Database } from '@omnihilbras/state';
+import { applyAutoDecision } from '../auto-router.ts';
 import type { AppEnv } from '../context.ts';
 import { fail, readJson } from '../http.ts';
 import { completeWithMcp, type McpRuntime, streamWithMcp } from '../mcp.ts';
@@ -26,6 +27,7 @@ import {
   wrapAdapter,
 } from '../token-saver.ts';
 import { cancelledMeta, internalFailureMeta, providerFailure, providerFailureMeta } from '../upstream-error.ts';
+import { readVirtualModels } from '../virtual-models.ts';
 
 const ENDPOINT = '/v1/chat/completions';
 
@@ -141,12 +143,26 @@ export function registerChatRoutes(
   mcp?: McpRuntime,
   registry?: ProviderRegistry,
 ): void {
-  app.get('/v1/models', (c) =>
-    c.json({
+  app.get('/v1/models', (c) => {
+    /*
+     * A phase model has three public ids: the base (default phase) and the two explicit suffixes.
+     * The suffixes are aliases, so they are not in `router.models()`; list them here so an agent can
+     * discover how to ask for plan vs execute.
+     */
+    const phaseVariants = readVirtualModels(db)
+      .filter(
+        (model) =>
+          model.enabled &&
+          model.strategy === 'phase' &&
+          ((model.phases?.plan?.length ?? 0) > 0 || (model.phases?.execute?.length ?? 0) > 0),
+      )
+      .flatMap((model) => [`${model.id}:plan`, `${model.id}:execute`]);
+    const ids = [...new Set([...(router?.models() ?? []), ...phaseVariants])];
+    return c.json({
       object: 'list' as const,
-      data: (router?.models() ?? []).map((id) => ({ id, ...modelDescriptor(id, router, registry) })),
-    }),
-  );
+      data: ids.map((id) => ({ id, ...modelDescriptor(id, router, registry) })),
+    });
+  });
 
   app.post('/v1/chat/completions', async (c) => {
     const parsed = await readJson(c, chatCompletionRequestSchema);
@@ -170,6 +186,17 @@ export function registerChatRoutes(
     const saverConfig = resolveTokenSaverConfig(db);
     const saverTelemetry = newCompressionTelemetry();
     const conversationId = conversationIdFrom(c.req.header('x-omnihilbras-conversation-id'));
+    /*
+     * A virtual-model adapter (`oh/auto`) needs the client-facing request id, endpoint and key to
+     * attribute its brain call, and the conversation key to pin a specialist across a tool loop.
+     * These are metadata on the target; the provider itself never sees them.
+     */
+    target.requestId = requestId;
+    target.endpoint = ENDPOINT;
+    if (apiKeyId) target.apiKeyId = apiKeyId;
+    if (conversationId) target.conversationId = conversationId;
+    const requestedPhase = c.req.header('x-omnihilbras-phase')?.trim().toLowerCase();
+    if (requestedPhase === 'plan' || requestedPhase === 'execute') target.phase = requestedPhase;
     const executor = wrapAdapter(
       target.adapter,
       {
@@ -222,16 +249,39 @@ export function registerChatRoutes(
         ...(meta ? { meta } : {}),
       });
     };
+    /** Which virtual model and role produced this row, once an oh/auto adapter has chosen one. */
+    const virtualMeta = (): Record<string, unknown> | undefined =>
+      target.virtualModel
+        ? {
+            virtualModel: target.virtualModel,
+            ...(target.role ? { role: target.role } : {}),
+            ...(target.phase ? { phase: target.phase } : {}),
+            ...(target.routerFallback ? { routerFallback: target.routerFallback } : {}),
+          }
+        : undefined;
 
     if (!body.stream) {
       try {
         const response = mcp
           ? await completeWithMcp(mcp, executor, body, target, target.upstreamModel, signal)
           : await executor.chat(body, target, target.upstreamModel, signal);
-        record(200, response.usage);
-        return c.json(response, 200);
+        applyAutoDecision(target);
+        record(200, response.usage, virtualMeta());
+        return c.json(
+          {
+            ...response,
+            provider: target.providerId,
+            ...(target.connectionId ? { connection: target.connectionId } : {}),
+            ...(target.virtualModel ? { virtual_model: target.virtualModel } : {}),
+            ...(target.role ? { role: target.role } : {}),
+            ...(target.phase ? { phase: target.phase } : {}),
+            ...(target.virtualModel && target.upstreamModel ? { upstream_model: target.upstreamModel } : {}),
+          },
+          200,
+        );
       } catch (error) {
         const status = signal?.aborted ? 499 : error instanceof ProviderRequestError ? error.status : 502;
+        applyAutoDecision(target);
         record(
           status,
           undefined,
@@ -292,7 +342,9 @@ export function registerChatRoutes(
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(envelope)}\n\n`));
         } finally {
           clearInterval(heartbeat);
-          record(status, usage, failureMeta);
+          applyAutoDecision(target);
+          const merged = { ...(failureMeta ?? {}), ...(virtualMeta() ?? {}) };
+          record(status, usage, Object.keys(merged).length > 0 ? merged : undefined);
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));
           controller.close();
         }

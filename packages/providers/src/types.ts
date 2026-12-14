@@ -50,6 +50,28 @@ export interface ProviderTarget {
   /** The pool the route names, and why it could not be applied when that is the case. */
   proxyPool?: string;
   proxyError?: string;
+  /*
+   * Request metadata, filled by the gateway after `resolve`.
+   *
+   * A virtual-model adapter (oh/auto) uses these to attribute the internal specialist call and to
+   * record its own brain call against the same client request. They are always optional so an
+   * adapter can be unit-tested with a bare target.
+   */
+  requestId?: string;
+  /** The client-facing endpoint, for the usage row of an internal call. */
+  endpoint?: string;
+  apiKeyId?: string;
+  /** Conversation key for route pinning across tool loops. */
+  conversationId?: string;
+  upstreamModel?: string;
+  model?: string;
+  /** Set by a virtual-model adapter once it chose a specialist. */
+  virtualModel?: string;
+  role?: string;
+  /** The explicit phase a client asked for (`opusplan`-style routing). */
+  phase?: 'plan' | 'execute';
+  /** Why the router fell back instead of using the brain's answer (`brain-failed`, …). */
+  routerFallback?: string;
 }
 
 export interface ProviderAdapter {

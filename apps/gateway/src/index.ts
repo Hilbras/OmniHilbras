@@ -19,6 +19,7 @@ import { repairConnectionEndpoints } from './endpoint-repair.ts';
 import { importLegacyJson, quarantineLegacyState } from './legacy-import.ts';
 import { McpRuntime } from './mcp.ts';
 import { loadModelsDevCache, modelsDevCacheStale, refreshModelsDev } from './model-prices.ts';
+import { ensureDefaultVirtualModel } from './virtual-models.ts';
 
 function dataDir(): string {
   if (process.env.OMNIHILBRAS_DATA_DIR) return process.env.OMNIHILBRAS_DATA_DIR;
@@ -96,6 +97,8 @@ bootMark('quarantine');
 const dbPath = join(dir, 'state.db');
 const db = openDatabase(dbPath);
 migrate(db);
+// The built-in oh/auto exists from first boot, disabled until a brain and a specialist are chosen.
+if (ensureDefaultVirtualModel(db)) console.log('Virtual  seeded built-in models (disabled until configured)');
 bootMark('database');
 // Yesterday's public price list is enough to reprice before the network is consulted.
 loadModelsDevCache(dir);

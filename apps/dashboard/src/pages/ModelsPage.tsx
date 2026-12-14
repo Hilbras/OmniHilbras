@@ -1,5 +1,6 @@
 import { Activity, Boxes, LoaderCircle, Pencil, Play, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   type GatewayConnection,
   type GatewayRoutingState,
@@ -21,11 +22,28 @@ const strategies: Array<{ value: GatewayVirtualModel['strategy']; label: string;
   { value: 'priority', label: 'Priority', hint: 'Try the lowest-numbered target first.' },
   { value: 'round-robin', label: 'Round robin', hint: 'Rotate targets in order.' },
   { value: 'fastest', label: 'Fastest', hint: 'Prefer the measured fastest account; unmeasured targets come last.' },
+  {
+    value: 'router',
+    label: 'Auto router',
+    hint: 'A strong brain picks one specialist per turn; only the specialist writes the answer.',
+  },
+  {
+    value: 'phase',
+    label: 'Plan / execute switch',
+    hint: 'A strong model for plan mode and a fast one for execution, selected by an explicit phase. No classifier call.',
+  },
   { value: 'smart', label: 'Smart', hint: 'One billable router turn picks a target by confidence.' },
   { value: 'fusion', label: 'Fusion', hint: 'One billable turn per panel member plus one judge turn.' },
 ];
 
 type DraftTarget = { connectionId: string; upstreamModelId: string; priority: number; enabled: boolean };
+type DraftRole = {
+  id: string;
+  label: string;
+  description: string;
+  enabled: boolean;
+  targets: DraftTarget[];
+};
 type Draft = {
   id: string;
   name: string;
@@ -39,18 +57,30 @@ type Draft = {
   quorum: number;
   graceMs: number;
   hardTimeoutMs: number;
+  brainTargets: DraftTarget[];
+  brainMaxTokens: number;
+  roles: DraftRole[];
+  defaultRole: string;
+  digestMaxChars: number;
+  planTargets: DraftTarget[];
+  executeTargets: DraftTarget[];
+  defaultPhase: 'plan' | 'execute';
 };
+
+const MAIN_ROLE_DESCRIPTION =
+  'General conversation, questions, and anything that does not clearly belong to another specialist.';
 
 function emptyDraft(connections: GatewayConnection[]): Draft {
   const first = connections[0];
+  const target = first
+    ? { connectionId: first.id, upstreamModelId: first.modelIds[0] ?? '', priority: 0, enabled: true }
+    : undefined;
   return {
     id: 'oh/',
     name: '',
     strategy: 'priority',
     enabled: true,
-    targets: first
-      ? [{ connectionId: first.id, upstreamModelId: first.modelIds[0] ?? '', priority: 1, enabled: true }]
-      : [],
+    targets: first ? [{ ...target!, priority: 1 }] : [],
     routerModel: '',
     confidenceThreshold: 0.8,
     sessionSticky: true,
@@ -58,6 +88,22 @@ function emptyDraft(connections: GatewayConnection[]): Draft {
     quorum: 2,
     graceMs: 2000,
     hardTimeoutMs: 90000,
+    brainTargets: target ? [{ ...target }] : [],
+    brainMaxTokens: 256,
+    roles: [
+      {
+        id: 'main',
+        label: 'Main',
+        description: MAIN_ROLE_DESCRIPTION,
+        enabled: true,
+        targets: target ? [{ ...target, priority: 0 }] : [],
+      },
+    ],
+    defaultRole: 'main',
+    digestMaxChars: 6000,
+    planTargets: target ? [{ ...target, priority: 0 }] : [],
+    executeTargets: target ? [{ ...target, priority: 0 }] : [],
+    defaultPhase: 'execute',
   };
 }
 
@@ -75,6 +121,20 @@ function toDraft(model: GatewayVirtualModel): Draft {
     quorum: model.quorum ?? 2,
     graceMs: model.graceMs ?? 2000,
     hardTimeoutMs: model.hardTimeoutMs ?? 90000,
+    brainTargets: (model.brain?.targets ?? []).map((target) => ({ ...target })),
+    brainMaxTokens: model.brain?.maxTokens ?? 256,
+    roles: (model.roles ?? []).map((role) => ({
+      id: role.id,
+      label: role.label,
+      description: role.description,
+      enabled: role.enabled,
+      targets: role.targets.map((target) => ({ ...target })),
+    })),
+    defaultRole: model.defaultRole ?? '',
+    digestMaxChars: model.digestMaxChars ?? 6000,
+    planTargets: (model.phases?.plan ?? []).map((target) => ({ ...target })),
+    executeTargets: (model.phases?.execute ?? []).map((target) => ({ ...target })),
+    defaultPhase: model.defaultPhase ?? 'execute',
   };
 }
 
@@ -88,6 +148,8 @@ export function ModelsContent() {
   const dialogOpen = draft !== null;
   useEffect(() => {
     if (!dialogOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const panel = dialogRef.current;
     const focusables = () => [
@@ -118,6 +180,7 @@ export function ModelsContent() {
     return () => {
       cancelAnimationFrame(frame);
       document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
       opener?.focus();
     };
   }, [dialogOpen]);
@@ -195,13 +258,204 @@ export function ModelsContent() {
       };
     });
 
+  const blankTarget = (priority = 0): DraftTarget => {
+    const connection = connections[0];
+    return {
+      connectionId: connection?.id ?? '',
+      upstreamModelId: connection?.modelIds[0] ?? '',
+      priority,
+      enabled: true,
+    };
+  };
+
+  const addBrainTarget = () =>
+    setDraft((current) =>
+      current
+        ? { ...current, brainTargets: [...current.brainTargets, blankTarget(current.brainTargets.length)] }
+        : current,
+    );
+
+  const patchBrainTarget = (index: number, patch: Partial<DraftTarget>) =>
+    setDraft((current) =>
+      current
+        ? {
+            ...current,
+            brainTargets: current.brainTargets.map((target, at) => (at === index ? { ...target, ...patch } : target)),
+          }
+        : current,
+    );
+
+  const addRole = () =>
+    setDraft((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        roles: [
+          ...current.roles,
+          {
+            id: `role${current.roles.length + 1}`,
+            label: 'Specialist',
+            description: '',
+            enabled: true,
+            targets: [blankTarget(0)],
+          },
+        ],
+      };
+    });
+
+  const patchRole = (index: number, patch: Partial<DraftRole>) =>
+    setDraft((current) =>
+      current
+        ? { ...current, roles: current.roles.map((role, at) => (at === index ? { ...role, ...patch } : role)) }
+        : current,
+    );
+
+  const patchRoleTarget = (roleIndex: number, targetIndex: number, patch: Partial<DraftTarget>) =>
+    setDraft((current) =>
+      current
+        ? {
+            ...current,
+            roles: current.roles.map((role, at) =>
+              at === roleIndex
+                ? {
+                    ...role,
+                    targets: role.targets.map((target, targetAt) =>
+                      targetAt === targetIndex ? { ...target, ...patch } : target,
+                    ),
+                  }
+                : role,
+            ),
+          }
+        : current,
+    );
+
+  /** One target row editor, shared by the combo list, the brain and every specialist role. */
+  const targetRows = (targets: DraftTarget[], update: (next: DraftTarget[]) => void) => (
+    <div className="mt-2 space-y-2">
+      {targets.length === 0 && (
+        <p className="muted rounded-xl border border-dashed border-line p-4 text-xs">
+          No targets. Add one to make this routable.
+        </p>
+      )}
+      {targets.map((target, index) => {
+        const connection = connections.find((entry) => entry.id === target.connectionId);
+        return (
+          <div
+            key={index}
+            className="grid gap-2 rounded-xl border border-line bg-bg-soft p-3 sm:grid-cols-[1fr_1fr_auto_auto]"
+          >
+            <label className="block">
+              <span className="mono-label mb-1 block text-[9px]">Provider</span>
+              <select
+                value={target.connectionId}
+                onChange={(event) => {
+                  const next = connections.find((entry) => entry.id === event.target.value);
+                  update(
+                    targets.map((row, at) =>
+                      at === index
+                        ? { ...row, connectionId: event.target.value, upstreamModelId: next?.modelIds[0] ?? '' }
+                        : row,
+                    ),
+                  );
+                }}
+                className="input !py-1.5 !text-xs"
+              >
+                {connections.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {providerLabel(entry)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mono-label mb-1 block text-[9px]">Upstream model</span>
+              <select
+                value={target.upstreamModelId}
+                onChange={(event) =>
+                  update(
+                    targets.map((row, at) => (at === index ? { ...row, upstreamModelId: event.target.value } : row)),
+                  )
+                }
+                className="input !py-1.5 !text-xs"
+              >
+                {(connection?.modelIds ?? []).map((modelId) => (
+                  <option key={modelId} value={modelId}>
+                    {modelId}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mono-label mb-1 block text-[9px]">Priority</span>
+              <input
+                type="number"
+                min={0}
+                max={1000}
+                value={target.priority}
+                onChange={(event) =>
+                  update(
+                    targets.map((row, at) => (at === index ? { ...row, priority: Number(event.target.value) } : row)),
+                  )
+                }
+                className="input !w-20 !py-1.5 !text-xs"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => update(targets.filter((_, at) => at !== index))}
+              className="muted mt-4 grid h-8 w-8 place-items-center rounded-lg hover:bg-bg hover:text-danger"
+              aria-label="Remove target"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+
   const save = async () => {
     if (!draft) return;
     if (!draft.id.startsWith('oh/') || draft.id.length <= 3) {
       setError('A virtual model id must start with "oh/" and have a name after it.');
       return;
     }
-    if (draft.targets.length === 0) {
+    if (draft.strategy === 'router') {
+      if (draft.brainTargets.length === 0) {
+        setError('The brain needs at least one provider target.');
+        return;
+      }
+      const roles = draft.roles.filter((role) => role.enabled);
+      if (roles.length === 0) {
+        setError('Add at least one enabled specialist role.');
+        return;
+      }
+      if (roles.some((role) => !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(role.id))) {
+        setError('Role ids are lowercase letters, digits, dashes or underscores (1–32 characters).');
+        return;
+      }
+      if (new Set(roles.map((role) => role.id)).size !== roles.length) {
+        setError('Role ids must be unique.');
+        return;
+      }
+      if (roles.some((role) => role.targets.length === 0)) {
+        setError('Every specialist role needs at least one target.');
+        return;
+      }
+      if (draft.defaultRole && !roles.some((role) => role.id === draft.defaultRole)) {
+        setError('The default role must be one of the configured roles.');
+        return;
+      }
+    } else if (draft.strategy === 'phase') {
+      if (draft.planTargets.length === 0) {
+        setError('The plan phase needs at least one target.');
+        return;
+      }
+      if (draft.executeTargets.length === 0) {
+        setError('The execute phase needs at least one target.');
+        return;
+      }
+    } else if (draft.targets.length === 0) {
       setError('Add at least one target.');
       return;
     }
@@ -235,12 +489,61 @@ export function ModelsContent() {
               hardTimeoutMs: draft.hardTimeoutMs,
             }
           : {}),
-        targets: draft.targets.map((target) => ({
-          connectionId: target.connectionId,
-          upstreamModelId: target.upstreamModelId,
-          priority: target.priority,
-          enabled: target.enabled,
-        })),
+        ...(draft.strategy === 'router'
+          ? {
+              brain: {
+                targets: draft.brainTargets.map((target) => ({
+                  connectionId: target.connectionId,
+                  upstreamModelId: target.upstreamModelId,
+                  priority: target.priority,
+                  enabled: target.enabled,
+                })),
+                maxTokens: draft.brainMaxTokens,
+              },
+              roles: draft.roles.map((role) => ({
+                id: role.id,
+                label: role.label,
+                description: role.description,
+                enabled: role.enabled,
+                targets: role.targets.map((target) => ({
+                  connectionId: target.connectionId,
+                  upstreamModelId: target.upstreamModelId,
+                  priority: target.priority,
+                  enabled: target.enabled,
+                })),
+              })),
+              defaultRole: draft.defaultRole,
+              digestMaxChars: draft.digestMaxChars,
+            }
+          : {}),
+        ...(draft.strategy === 'phase'
+          ? {
+              phases: {
+                plan: draft.planTargets.map((target) => ({
+                  connectionId: target.connectionId,
+                  upstreamModelId: target.upstreamModelId,
+                  priority: target.priority,
+                  enabled: target.enabled,
+                })),
+                execute: draft.executeTargets.map((target) => ({
+                  connectionId: target.connectionId,
+                  upstreamModelId: target.upstreamModelId,
+                  priority: target.priority,
+                  enabled: target.enabled,
+                })),
+              },
+              defaultPhase: draft.defaultPhase,
+            }
+          : {}),
+        targets:
+          draft.strategy === 'router' || draft.strategy === 'phase'
+            ? []
+            : draft.targets.map((target) => ({
+                connectionId: target.connectionId,
+                upstreamModelId: target.upstreamModelId,
+                priority: target.priority,
+                enabled: target.enabled,
+              })),
       };
       if (models.some((model) => model.id === draft.id)) await updateGatewayVirtualModel(draft.id, input);
       else await saveGatewayVirtualModel({ id: draft.id, ...input });
@@ -318,7 +621,16 @@ export function ModelsContent() {
       const account = result.connection
         ? (connectionById.get(result.connection)?.name ?? result.connection)
         : undefined;
-      const served = [result.provider || 'unknown provider', account, result.model].filter(Boolean).join(' · ');
+      const served = [
+        result.provider || 'unknown provider',
+        account,
+        result.model,
+        result.role ? `role ${result.role}` : undefined,
+        result.phase ? `phase ${result.phase}` : undefined,
+        result.virtualModel ? `via ${result.virtualModel}` : undefined,
+      ]
+        .filter(Boolean)
+        .join(' · ');
       setProbes((current) => ({
         ...current,
         [model.id]: {
@@ -491,10 +803,16 @@ export function ModelsContent() {
                 </div>
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   <span className="rounded-full border border-line bg-bg-soft px-2 py-0.5 font-mono text-[10px] text-muted">
-                    {model.strategy}
+                    {strategies.find((strategy) => strategy.value === model.strategy)?.label ?? model.strategy}
                   </span>
                   <span className="rounded-full border border-line bg-bg-soft px-2 py-0.5 font-mono text-[10px] text-muted">
-                    {model.targets.filter((target) => target.enabled).length} targets
+                    {model.strategy === 'router'
+                      ? `${(model.roles ?? []).filter((role) => role.enabled).length} specialists · ${
+                          model.brain?.targets.length ?? 0
+                        } brain`
+                      : model.strategy === 'phase'
+                        ? `${model.phases?.plan.length ?? 0} plan · ${model.phases?.execute.length ?? 0} execute`
+                        : `${model.targets.filter((target) => target.enabled).length} targets`}
                   </span>
                   <span
                     className={`rounded-full border px-2 py-0.5 font-mono text-[10px] ${model.enabled ? 'border-success/25 bg-success/10 text-success' : 'border-line bg-bg-soft text-muted'}`}
@@ -581,305 +899,483 @@ export function ModelsContent() {
         </div>
       )}
 
-      {draft && (
-        <div
-          ref={dialogRef}
-          className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-black/60 p-3 sm:p-6"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="model-dialog-title"
-        >
-          <div className="card w-full max-w-2xl p-5 sm:p-6">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="eyebrow">Virtual model</p>
-                <h2 id="model-dialog-title" className="mt-1 text-lg font-semibold">
-                  {models.some((model) => model.id === draft.id) ? 'Edit model' : 'Create model'}
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDraft(null)}
-                className="muted grid h-8 w-8 place-items-center rounded-lg hover:bg-bg-soft hover:text-text"
-                aria-label="Close"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-            <div className="mt-5 grid gap-4 sm:grid-cols-2">
-              <label className="block sm:col-span-2">
-                <span className="mono-label mb-1.5 block">Public model id</span>
-                <input
-                  value={draft.id}
-                  onChange={(event) =>
-                    setDraft((current) => (current ? { ...current, id: event.target.value } : current))
-                  }
-                  placeholder="oh/chat"
-                  className="input font-mono"
-                />
-                <span
-                  className={`mt-1 block text-[10px] ${draft.id.startsWith('oh/') && draft.id.length > 3 ? 'text-muted' : 'text-danger'}`}
+      {draft &&
+        createPortal(
+          <div
+            ref={dialogRef}
+            className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-black/60 p-3 sm:p-6"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="model-dialog-title"
+          >
+            <div className="card dashboard-scroll max-h-[calc(100dvh-1.5rem)] w-full max-w-2xl overflow-y-auto p-5 sm:p-6">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="eyebrow">Virtual model</p>
+                  <h2 id="model-dialog-title" className="mt-1 text-lg font-semibold">
+                    {models.some((model) => model.id === draft.id) ? 'Edit model' : 'Create model'}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDraft(null)}
+                  className="muted grid h-8 w-8 place-items-center rounded-lg hover:bg-bg-soft hover:text-text"
+                  aria-label="Close"
                 >
-                  Must start with <code className="font-mono">oh/</code>. Clients send this exact id.
-                </span>
-              </label>
-              <label className="block">
-                <span className="mono-label mb-1.5 block">Display name</span>
-                <input
-                  value={draft.name}
-                  onChange={(event) =>
-                    setDraft((current) => (current ? { ...current, name: event.target.value } : current))
-                  }
-                  placeholder="Chat"
-                  className="input"
-                />
-              </label>
-              <label className="block">
-                <span className="mono-label mb-1.5 block">Strategy</span>
-                <select
-                  value={draft.strategy}
-                  onChange={(event) =>
-                    setDraft((current) =>
-                      current ? { ...current, strategy: event.target.value as Draft['strategy'] } : current,
-                    )
-                  }
-                  className="input"
-                >
-                  {strategies.map((strategy) => (
-                    <option key={strategy.value} value={strategy.value}>
-                      {strategy.label} — {strategy.hint}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {(draft.strategy === 'smart' || draft.strategy === 'fusion') && (
-                <p
-                  role="note"
-                  className="rounded-lg border border-warning/25 bg-warning/10 px-3 py-2 text-[11px] text-warning sm:col-span-2"
-                >
-                  {draft.strategy === 'smart'
-                    ? 'Smart spends one additional billable router turn before each new conversation. Low confidence or a router error keeps the declared target order.'
-                    : 'Fusion spends one billable turn on every enabled target plus one billable judge turn. Panel answers are anonymised as Source N before the judge sees them.'}
-                </p>
-              )}
-              {draft.strategy === 'smart' && (
-                <>
-                  <label className="block sm:col-span-2">
-                    <span className="mono-label mb-1.5 block">Router model id</span>
-                    <input
-                      value={draft.routerModel}
-                      onChange={(event) =>
-                        setDraft((current) => (current ? { ...current, routerModel: event.target.value } : current))
-                      }
-                      placeholder="openai/gpt-4o-mini"
-                      className="input font-mono"
-                    />
-                    <span className="muted mt-1 block text-[10px]">
-                      A concrete model the gateway can call. It must not be an <code className="font-mono">oh/</code>{' '}
-                      id.
-                    </span>
-                  </label>
-                  <label className="block">
-                    <span className="mono-label mb-1.5 block">Confidence threshold (0–1)</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={draft.confidenceThreshold}
-                      onChange={(event) =>
-                        setDraft((current) =>
-                          current ? { ...current, confidenceThreshold: Number(event.target.value) } : current,
-                        )
-                      }
-                      className="input"
-                    />
-                  </label>
-                  <label className="flex items-center gap-2 self-end pb-2 text-xs text-muted">
-                    <input
-                      type="checkbox"
-                      checked={draft.sessionSticky}
-                      onChange={(event) =>
-                        setDraft((current) => (current ? { ...current, sessionSticky: event.target.checked } : current))
-                      }
-                    />{' '}
-                    Sticky per conversation
-                  </label>
-                </>
-              )}
-              {draft.strategy === 'fusion' && (
-                <>
-                  <label className="block sm:col-span-2">
-                    <span className="mono-label mb-1.5 block">Judge model id</span>
-                    <input
-                      value={draft.judgeModel}
-                      onChange={(event) =>
-                        setDraft((current) => (current ? { ...current, judgeModel: event.target.value } : current))
-                      }
-                      placeholder="openai/gpt-4o-mini"
-                      className="input font-mono"
-                    />
-                    <span className="muted mt-1 block text-[10px]">
-                      A concrete model that synthesises the panel. It must not be an{' '}
-                      <code className="font-mono">oh/</code> id.
-                    </span>
-                  </label>
-                  <label className="block">
-                    <span className="mono-label mb-1.5 block">Quorum</span>
-                    <input
-                      type="number"
-                      min={1}
-                      value={draft.quorum}
-                      onChange={(event) =>
-                        setDraft((current) => (current ? { ...current, quorum: Number(event.target.value) } : current))
-                      }
-                      className="input"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="mono-label mb-1.5 block">Grace after quorum (ms)</span>
-                    <input
-                      type="number"
-                      min={0}
-                      value={draft.graceMs}
-                      onChange={(event) =>
-                        setDraft((current) => (current ? { ...current, graceMs: Number(event.target.value) } : current))
-                      }
-                      className="input"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="mono-label mb-1.5 block">Hard timeout (ms)</span>
-                    <input
-                      type="number"
-                      min={0}
-                      value={draft.hardTimeoutMs}
-                      onChange={(event) =>
-                        setDraft((current) =>
-                          current ? { ...current, hardTimeoutMs: Number(event.target.value) } : current,
-                        )
-                      }
-                      className="input"
-                    />
-                  </label>
-                </>
-              )}
-            </div>
-
-            <div className="mt-5">
-              <div className="flex items-center justify-between">
-                <span className="mono-label">Targets</span>
-                <button type="button" onClick={addTarget} className="btn-ghost !px-2.5 !py-1.5 !text-[11px]">
-                  <Plus className="h-3 w-3" aria-hidden="true" />
-                  Add target
+                  <X className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
-              <div className="mt-2 space-y-2">
-                {draft.targets.length === 0 && (
-                  <p className="muted rounded-xl border border-dashed border-line p-4 text-xs">
-                    No targets. Add one to make this model routable.
+              <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                <label className="block sm:col-span-2">
+                  <span className="mono-label mb-1.5 block">Public model id</span>
+                  <input
+                    value={draft.id}
+                    onChange={(event) =>
+                      setDraft((current) => (current ? { ...current, id: event.target.value } : current))
+                    }
+                    placeholder="oh/chat"
+                    className="input font-mono"
+                  />
+                  <span
+                    className={`mt-1 block text-[10px] ${draft.id.startsWith('oh/') && draft.id.length > 3 ? 'text-muted' : 'text-danger'}`}
+                  >
+                    Must start with <code className="font-mono">oh/</code>. Clients send this exact id.
+                  </span>
+                </label>
+                <label className="block">
+                  <span className="mono-label mb-1.5 block">Display name</span>
+                  <input
+                    value={draft.name}
+                    onChange={(event) =>
+                      setDraft((current) => (current ? { ...current, name: event.target.value } : current))
+                    }
+                    placeholder="Chat"
+                    className="input"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mono-label mb-1.5 block">Strategy</span>
+                  <select
+                    value={draft.strategy}
+                    onChange={(event) =>
+                      setDraft((current) =>
+                        current ? { ...current, strategy: event.target.value as Draft['strategy'] } : current,
+                      )
+                    }
+                    className="input"
+                  >
+                    {strategies.map((strategy) => (
+                      <option key={strategy.value} value={strategy.value}>
+                        {strategy.label} — {strategy.hint}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {(draft.strategy === 'smart' ||
+                  draft.strategy === 'fusion' ||
+                  draft.strategy === 'router' ||
+                  draft.strategy === 'phase') && (
+                  <p
+                    role="note"
+                    className="rounded-lg border border-warning/25 bg-warning/10 px-3 py-2 text-[11px] text-warning sm:col-span-2"
+                  >
+                    {draft.strategy === 'smart'
+                      ? 'Smart spends one additional billable router turn before each new conversation. Low confidence or a router error keeps the declared target order.'
+                      : draft.strategy === 'fusion'
+                        ? 'Fusion spends one billable turn on every enabled target plus one billable judge turn. Panel answers are anonymised as Source N before the judge sees them.'
+                        : draft.strategy === 'phase'
+                          ? 'Plan / execute spends no classifier call: the client names the phase and the gateway picks that target. Plan mode uses the strong target; execution uses the fast one.'
+                          : 'Auto spends one capped brain turn before the answer. The brain sees a compact digest and returns one role id; the specialist writes the answer and owns tools. A tool loop reuses the chosen role instead of asking the brain again.'}
                   </p>
                 )}
-                {draft.targets.map((target, index) => {
-                  const connection = connectionById.get(target.connectionId);
-                  return (
-                    <div
-                      key={index}
-                      className="grid gap-2 rounded-xl border border-line bg-bg-soft p-3 sm:grid-cols-[1fr_1fr_auto_auto]"
-                    >
-                      <label className="block">
-                        <span className="mono-label mb-1 block text-[9px]">Provider</span>
-                        <select
-                          value={target.connectionId}
-                          onChange={(event) => {
-                            const next = connections.find((entry) => entry.id === event.target.value);
-                            patchTarget(index, {
-                              connectionId: event.target.value,
-                              upstreamModelId: next?.modelIds[0] ?? '',
-                            });
-                          }}
-                          className="input !py-1.5 !text-xs"
-                        >
-                          {connections.map((entry) => (
-                            <option key={entry.id} value={entry.id}>
-                              {providerLabel(entry)}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="block">
-                        <span className="mono-label mb-1 block text-[9px]">Upstream model</span>
-                        <select
-                          value={target.upstreamModelId}
-                          onChange={(event) => patchTarget(index, { upstreamModelId: event.target.value })}
-                          className="input !py-1.5 !text-xs"
-                        >
-                          {(connection?.modelIds ?? []).map((modelId) => (
-                            <option key={modelId} value={modelId}>
-                              {modelId}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="block">
-                        <span className="mono-label mb-1 block text-[9px]">Priority</span>
-                        <input
-                          type="number"
-                          min={0}
-                          max={1000}
-                          value={target.priority}
-                          onChange={(event) => patchTarget(index, { priority: Number(event.target.value) })}
-                          className="input !w-20 !py-1.5 !text-xs"
-                        />
-                      </label>
+                {draft.strategy === 'smart' && (
+                  <>
+                    <label className="block sm:col-span-2">
+                      <span className="mono-label mb-1.5 block">Router model id</span>
+                      <input
+                        value={draft.routerModel}
+                        onChange={(event) =>
+                          setDraft((current) => (current ? { ...current, routerModel: event.target.value } : current))
+                        }
+                        placeholder="openai/gpt-4o-mini"
+                        className="input font-mono"
+                      />
+                      <span className="muted mt-1 block text-[10px]">
+                        A concrete model the gateway can call. It must not be an <code className="font-mono">oh/</code>{' '}
+                        id.
+                      </span>
+                    </label>
+                    <label className="block">
+                      <span className="mono-label mb-1.5 block">Confidence threshold (0–1)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={draft.confidenceThreshold}
+                        onChange={(event) =>
+                          setDraft((current) =>
+                            current ? { ...current, confidenceThreshold: Number(event.target.value) } : current,
+                          )
+                        }
+                        className="input"
+                      />
+                    </label>
+                    <label className="flex items-center gap-2 self-end pb-2 text-xs text-muted">
+                      <input
+                        type="checkbox"
+                        checked={draft.sessionSticky}
+                        onChange={(event) =>
+                          setDraft((current) =>
+                            current ? { ...current, sessionSticky: event.target.checked } : current,
+                          )
+                        }
+                      />{' '}
+                      Sticky per conversation
+                    </label>
+                  </>
+                )}
+                {draft.strategy === 'fusion' && (
+                  <>
+                    <label className="block sm:col-span-2">
+                      <span className="mono-label mb-1.5 block">Judge model id</span>
+                      <input
+                        value={draft.judgeModel}
+                        onChange={(event) =>
+                          setDraft((current) => (current ? { ...current, judgeModel: event.target.value } : current))
+                        }
+                        placeholder="openai/gpt-4o-mini"
+                        className="input font-mono"
+                      />
+                      <span className="muted mt-1 block text-[10px]">
+                        A concrete model that synthesises the panel. It must not be an{' '}
+                        <code className="font-mono">oh/</code> id.
+                      </span>
+                    </label>
+                    <label className="block">
+                      <span className="mono-label mb-1.5 block">Quorum</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={draft.quorum}
+                        onChange={(event) =>
+                          setDraft((current) =>
+                            current ? { ...current, quorum: Number(event.target.value) } : current,
+                          )
+                        }
+                        className="input"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mono-label mb-1.5 block">Grace after quorum (ms)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={draft.graceMs}
+                        onChange={(event) =>
+                          setDraft((current) =>
+                            current ? { ...current, graceMs: Number(event.target.value) } : current,
+                          )
+                        }
+                        className="input"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mono-label mb-1.5 block">Hard timeout (ms)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={draft.hardTimeoutMs}
+                        onChange={(event) =>
+                          setDraft((current) =>
+                            current ? { ...current, hardTimeoutMs: Number(event.target.value) } : current,
+                          )
+                        }
+                        className="input"
+                      />
+                    </label>
+                  </>
+                )}
+              </div>
+
+              {draft.strategy === 'phase' ? (
+                <>
+                  <div className="mt-5">
+                    <div className="flex items-center justify-between">
+                      <span className="mono-label">Plan phase — strong reasoning</span>
                       <button
                         type="button"
                         onClick={() =>
                           setDraft((current) =>
                             current
-                              ? { ...current, targets: current.targets.filter((_, at) => at !== index) }
+                              ? {
+                                  ...current,
+                                  planTargets: [...current.planTargets, blankTarget(current.planTargets.length)],
+                                }
                               : current,
                           )
                         }
-                        className="muted mt-4 grid h-8 w-8 place-items-center rounded-lg hover:bg-bg hover:text-danger"
-                        aria-label="Remove target"
+                        className="btn-ghost !px-2.5 !py-1.5 !text-[11px]"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Plus className="h-3 w-3" aria-hidden="true" />
+                        Add target
                       </button>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
+                    {targetRows(draft.planTargets, (planTargets) =>
+                      setDraft((current) => (current ? { ...current, planTargets } : current)),
+                    )}
+                  </div>
+                  <div className="mt-5">
+                    <div className="flex items-center justify-between">
+                      <span className="mono-label">Execute phase — fast implementation</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraft((current) =>
+                            current
+                              ? {
+                                  ...current,
+                                  executeTargets: [
+                                    ...current.executeTargets,
+                                    blankTarget(current.executeTargets.length),
+                                  ],
+                                }
+                              : current,
+                          )
+                        }
+                        className="btn-ghost !px-2.5 !py-1.5 !text-[11px]"
+                      >
+                        <Plus className="h-3 w-3" aria-hidden="true" />
+                        Add target
+                      </button>
+                    </div>
+                    {targetRows(draft.executeTargets, (executeTargets) =>
+                      setDraft((current) => (current ? { ...current, executeTargets } : current)),
+                    )}
+                  </div>
+                  <label className="mt-3 block">
+                    <span className="mono-label mb-1.5 block">Default phase</span>
+                    <select
+                      value={draft.defaultPhase}
+                      onChange={(event) =>
+                        setDraft((current) =>
+                          current ? { ...current, defaultPhase: event.target.value as 'plan' | 'execute' } : current,
+                        )
+                      }
+                      className="input"
+                    >
+                      <option value="execute">Execute</option>
+                      <option value="plan">Plan</option>
+                    </select>
+                    <span className="muted mt-1 block text-[10px]">
+                      Clients ask for a phase with <code className="font-mono">oh/id:plan</code> /{' '}
+                      <code className="font-mono">:execute</code> or the{' '}
+                      <code className="font-mono">x-omnihilbras-phase</code> header. No router call is made; a tool loop
+                      reuses the phase it started in.
+                    </span>
+                  </label>
+                </>
+              ) : draft.strategy !== 'router' ? (
+                <div className="mt-5">
+                  <div className="flex items-center justify-between">
+                    <span className="mono-label">Targets</span>
+                    <button type="button" onClick={addTarget} className="btn-ghost !px-2.5 !py-1.5 !text-[11px]">
+                      <Plus className="h-3 w-3" aria-hidden="true" />
+                      Add target
+                    </button>
+                  </div>
+                  {targetRows(draft.targets, (targets) =>
+                    setDraft((current) => (current ? { ...current, targets } : current)),
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div className="mt-5">
+                    <div className="flex items-center justify-between">
+                      <span className="mono-label">Brain — routes, does not write</span>
+                      <button type="button" onClick={addBrainTarget} className="btn-ghost !px-2.5 !py-1.5 !text-[11px]">
+                        <Plus className="h-3 w-3" aria-hidden="true" />
+                        Add brain target
+                      </button>
+                    </div>
+                    {targetRows(draft.brainTargets, (brainTargets) =>
+                      setDraft((current) => (current ? { ...current, brainTargets } : current)),
+                    )}
+                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                      <label className="block">
+                        <span className="mono-label mb-1.5 block">Brain answer cap (tokens)</span>
+                        <input
+                          type="number"
+                          min={32}
+                          max={1024}
+                          value={draft.brainMaxTokens}
+                          onChange={(event) =>
+                            setDraft((current) =>
+                              current ? { ...current, brainMaxTokens: Number(event.target.value) } : current,
+                            )
+                          }
+                          className="input"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="mono-label mb-1.5 block">Digest limit (characters)</span>
+                        <input
+                          type="number"
+                          min={1000}
+                          max={20000}
+                          value={draft.digestMaxChars}
+                          onChange={(event) =>
+                            setDraft((current) =>
+                              current ? { ...current, digestMaxChars: Number(event.target.value) } : current,
+                            )
+                          }
+                          className="input"
+                        />
+                      </label>
+                    </div>
+                    <p className="muted mt-2 text-[10px]">
+                      The brain sees a compact digest, never the tool transcript, and answers with one role id. That is
+                      where the token saving comes from.
+                    </p>
+                  </div>
 
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
-              <label className="flex items-center gap-2 text-xs text-muted">
-                <input
-                  type="checkbox"
-                  checked={draft.enabled}
-                  onChange={(event) =>
-                    setDraft((current) => (current ? { ...current, enabled: event.target.checked } : current))
-                  }
-                />{' '}
-                Enabled
-              </label>
-              <div className="flex gap-2">
-                <button type="button" onClick={() => setDraft(null)} className="btn-ghost !px-3 !py-2 !text-xs">
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void save()}
-                  disabled={saving}
-                  className="btn-gold !px-3 !py-2 !text-xs"
-                >
-                  {saving ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}Save model
-                </button>
+                  <div className="mt-5">
+                    <div className="flex items-center justify-between">
+                      <span className="mono-label">Specialists</span>
+                      <button type="button" onClick={addRole} className="btn-ghost !px-2.5 !py-1.5 !text-[11px]">
+                        <Plus className="h-3 w-3" aria-hidden="true" />
+                        Add specialist
+                      </button>
+                    </div>
+                    <div className="mt-2 space-y-3">
+                      {draft.roles.map((role, index) => (
+                        <div key={index} className="rounded-xl border border-line bg-bg-soft p-3">
+                          <div className="grid gap-2 sm:grid-cols-[140px_1fr_auto_auto]">
+                            <label className="block">
+                              <span className="mono-label mb-1 block text-[9px]">Role id</span>
+                              <input
+                                value={role.id}
+                                onChange={(event) => patchRole(index, { id: event.target.value.toLowerCase() })}
+                                placeholder="coder"
+                                className="input font-mono !py-1.5 !text-xs"
+                              />
+                            </label>
+                            <label className="block">
+                              <span className="mono-label mb-1 block text-[9px]">Label</span>
+                              <input
+                                value={role.label}
+                                onChange={(event) => patchRole(index, { label: event.target.value })}
+                                placeholder="Coding writer"
+                                className="input !py-1.5 !text-xs"
+                              />
+                            </label>
+                            <label className="flex items-center gap-2 self-end pb-2 text-xs text-muted">
+                              <input
+                                type="checkbox"
+                                checked={role.enabled}
+                                onChange={(event) => patchRole(index, { enabled: event.target.checked })}
+                              />
+                              Enabled
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraft((current) =>
+                                  current
+                                    ? {
+                                        ...current,
+                                        roles: current.roles.filter((_, at) => at !== index),
+                                        ...(current.defaultRole === role.id ? { defaultRole: '' } : {}),
+                                      }
+                                    : current,
+                                )
+                              }
+                              className="muted mt-4 grid h-8 w-8 place-items-center rounded-lg hover:bg-bg hover:text-danger"
+                              aria-label="Remove specialist"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                          <label className="mt-2 block">
+                            <span className="mono-label mb-1 block text-[9px]">When should the brain pick it?</span>
+                            <input
+                              value={role.description}
+                              onChange={(event) => patchRole(index, { description: event.target.value })}
+                              placeholder="Writes, edits and debugs code."
+                              className="input !py-1.5 !text-xs"
+                            />
+                          </label>
+                          <div className="mt-3 flex items-center justify-between">
+                            <span className="mono-label">Targets</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                patchRole(index, { targets: [...role.targets, blankTarget(role.targets.length)] })
+                              }
+                              className="btn-ghost !px-2.5 !py-1.5 !text-[11px]"
+                            >
+                              <Plus className="h-3 w-3" aria-hidden="true" />
+                              Add target
+                            </button>
+                          </div>
+                          {targetRows(role.targets, (targets) => patchRole(index, { targets }))}
+                        </div>
+                      ))}
+                    </div>
+                    <label className="mt-3 block">
+                      <span className="mono-label mb-1.5 block">Default role</span>
+                      <select
+                        value={draft.defaultRole}
+                        onChange={(event) =>
+                          setDraft((current) => (current ? { ...current, defaultRole: event.target.value } : current))
+                        }
+                        className="input"
+                      >
+                        <option value="">First enabled specialist</option>
+                        {draft.roles.map((role) => (
+                          <option key={role.id} value={role.id}>
+                            {role.label} ({role.id})
+                          </option>
+                        ))}
+                      </select>
+                      <span className="muted mt-1 block text-[10px]">
+                        Used when the brain fails, the answer is invalid, or the request is a tool-loop continuation. A
+                        tool loop reuses the first chosen specialist instead of asking again.
+                      </span>
+                    </label>
+                  </div>
+                </>
+              )}
+
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+                <label className="flex items-center gap-2 text-xs text-muted">
+                  <input
+                    type="checkbox"
+                    checked={draft.enabled}
+                    onChange={(event) =>
+                      setDraft((current) => (current ? { ...current, enabled: event.target.checked } : current))
+                    }
+                  />{' '}
+                  Enabled
+                </label>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => setDraft(null)} className="btn-ghost !px-3 !py-2 !text-xs">
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void save()}
+                    disabled={saving}
+                    className="btn-gold !px-3 !py-2 !text-xs"
+                  >
+                    {saving ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}Save model
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

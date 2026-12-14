@@ -520,6 +520,17 @@ function autoSessionKey(messages: readonly SavableMessage[]): string | undefined
   return `auto:${digest}`;
 }
 
+/**
+ * The conversation key a client did not send but the request shape implies.
+ *
+ * Exported for the virtual-model router: a coding agent resends the history on every tool round
+ * without a conversation header, and the router must pin the specialist for that loop instead of
+ * asking the brain on every tool result. Same opening → same key, deliberately.
+ */
+export function autoConversationKey(request: ChatCompletionRequest): string | undefined {
+  return autoSessionKey(request.messages as SavableMessage[]);
+}
+
 async function prepare(
   request: ChatCompletionRequest,
   config: TokenSaverConfig,

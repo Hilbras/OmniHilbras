@@ -1,5 +1,64 @@
 # Changelog
 
+## 5.1.0 — 2026-12-14
+
+Two built-in routed models — a brain/specialist router and a deterministic plan/execute pair — plus
+viewport-centered popup forms.
+
+A built-in virtual model whose strong, user-chosen brain routes each turn to a user-chosen
+specialist, so the expensive model writes one JSON label instead of the answer. A second strategy
+switches between a plan model and an execute model from an explicit phase, with no router call.
+
+### Auto router
+
+- `oh/auto` is seeded on first boot, disabled until configured. It is editable on the Models page
+  and reserved: the router refuses an `oh/`-less id for the strategy.
+- Brain: ordered target list (account + model) and a hard answer cap (32–1024 tokens, default 256).
+  It receives a compact digest — system prompt, first request, last answer, current request — never
+  the tool transcript, and answers with one role id.
+- Specialists: user-defined roles (`main`, `planner`, `coder`, `researcher`, …), each with a
+  description, ordered target list and enabled flag. One specialist answers a turn; the role's
+  targets fall back in order and the brain is not in the tool loop.
+- Capability filter: a role is not offered when the catalog says its model cannot take the declared
+  tools, does not accept image/file input, or has too small a context window. Unknown metadata is
+  allowed, not refused.
+- A tool-loop continuation reuses the pinned role instead of billing the brain again; the cheap
+  digest and the cap are what make the strategy save tokens. `main` is the fallback when the brain
+  fails, the decision is invalid, or no specialist qualifies.
+- Usage records the brain call separately (`meta.slot: "brain"`) and attributes the specialist row
+  to the real provider/connection with `meta.virtualModel` and `meta.role`. Non-stream chat
+  responses report `provider`, `connection`, `role`, `virtual_model` and `upstream_model`.
+- `oh/auto` appears in `/v1/models` once enabled with a brain and at least one specialist, and works
+  on the chat, Messages and Responses lanes. The map router now carries request metadata to the
+  inner account target, which is what lets the adapter attribute its internal calls.
+
+### Console / API
+
+- `POST`/`PUT /v1/virtual-models` normalize router config: role ids (lowercase slug, unique), role
+  targets, brain token cap, digest cap and default role; invalid roles are dropped instead of stored.
+- Saving, editing or deleting a virtual model rebuilds the router immediately.
+
+### Plan / execute switch
+
+- New `strategy: 'phase'` and a seeded `oh/plan-exec`: a plan target and an execute target, selected
+  by the explicit model suffix (`oh/plan-exec:plan`, `:execute`) or the `x-omnihilbras-phase`
+  header. No classifier call and no router tokens — the `opusplan`-style alternative to `oh/auto`.
+- `/v1/models` advertises the two suffixes as aliases; the base id uses `defaultPhase`.
+- A tool-loop continuation reuses the phase it started in even if the request carries a different
+  suffix, so tool-call pairing and prompt cache are preserved.
+- A phase with no eligible target falls back to the other phase (`routerFallback:
+  "phase-unavailable"`); capability filtering and per-phase target fallbacks match `oh/auto`.
+- Usage records `meta.phase`; non-stream chat returns `phase` alongside `virtual_model`.
+
+### Dashboard
+
+- Popup forms are now centered in the **viewport**, not the page. The Models dialog was top-aligned
+  and not portaled; it now opens through a body portal, centers vertically, caps its height and
+  scrolls internally. The API-keys dialog also portals to the body. This matters because page/card
+  entry animations leave a `transform` on their ancestor, which makes a non-portaled `fixed` overlay
+  position relative to that ancestor instead of the screen.
+- Both dialogs lock body scroll while open and restore it on close.
+
 ## 5.0.0 — 2026-12-13
 
 Provider model tests work for accounts migrated from 4.x, AnyRouter publishes its whole catalog,

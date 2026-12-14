@@ -6,11 +6,13 @@ from behavior — not imported.
 - Plan and phase log: [PLAN.md](./PLAN.md)
 - Provider coverage: [docs/provider-matrix.md](./docs/provider-matrix.md)
 - Token saver: [docs/token-saver.md](./docs/token-saver.md)
+- Auto router (`oh/auto`): [docs/oh-auto.md](./docs/oh-auto.md)
+- Plan / execute switch (`oh/plan-exec`): [docs/plan-execute.md](./docs/plan-execute.md)
 - Design: the v4 tokens, layout and colours are frozen; modernisation stays under the skin.
 
 ## Status
 
-Current: **5.0.0** (2026-12-13). Desktop installers are built under `apps/desktop/release`;
+Current: **5.1.0** (2026-12-14). Desktop installers are built under `apps/desktop/release`;
 signing is pending the items listed in [CHANGELOG.md](./CHANGELOG.md).
 
 | Phase | State |

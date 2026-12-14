@@ -44,6 +44,14 @@ import {
   retrieveCompressed,
 } from '../token-saver.ts';
 import { isKeylessManifest, periodSince, readJsonSetting, v4Connection, v4Usage, writeJsonSetting } from '../v4.ts';
+import {
+  normalizePhaseConfig,
+  normalizeRouterConfig,
+  normalizeTargets,
+  readVirtualModels,
+  type VirtualModel,
+  writeVirtualModels,
+} from '../virtual-models.ts';
 import { probeSavedConnection } from './connections.ts';
 
 type Loose = Record<string, unknown>;
@@ -414,79 +422,86 @@ export function registerCompatRoutes(
   });
 
   // ── Virtual models ────────────────────────────────────────────────────────
-  // v5 has no virtual-model executor; the records are still persisted so the Models page keeps
-  // the operator's definitions. They are carried in settings, not invented on read.
-  const virtualKey = 'v4.virtual-models';
-  type VirtualModel = {
-    id: string;
-    name: string;
-    enabled: boolean;
-    strategy: string;
-    targets: Array<{ connectionId: string; upstreamModelId: string; priority: number; enabled: boolean }>;
-    createdAt: string;
-    updatedAt: string;
-  } & Loose;
-
-  const readVirtual = (): VirtualModel[] => readJsonSetting<VirtualModel[]>(db, virtualKey, []);
-  const writeVirtual = (models: VirtualModel[]): void => writeJsonSetting(db, virtualKey, models);
-
-  app.get('/v1/virtual-models', (c) => c.json({ object: 'list' as const, data: readVirtual() }));
+  // `strategy: 'router'` is the oh/auto brain+specialist model the map router executes; every other
+  // strategy is the older target-list combo. Both share one stored schema.
+  app.get('/v1/virtual-models', (c) => c.json({ object: 'list' as const, data: readVirtualModels(db) }));
 
   app.post('/v1/virtual-models', async (c) => {
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     const input = parsed.value;
     const id = typeof input.id === 'string' && input.id ? input.id : newId('vm');
+    if (
+      (input.strategy === 'router' || input.strategy === 'phase') &&
+      typeof input.strategy === 'string' &&
+      !id.startsWith('oh/')
+    ) {
+      return fail(c, 'INVALID_REQUEST', 'A routed virtual model id must start with "oh/".');
+    }
     const now = nowIso();
-    const models = readVirtual();
+    const models = readVirtualModels(db);
     const existing = models.find((model) => model.id === id);
+    const strategy = typeof input.strategy === 'string' ? input.strategy : (existing?.strategy ?? 'priority');
     const saved: VirtualModel = {
       ...existing,
       ...input,
       id,
       name: typeof input.name === 'string' && input.name ? input.name : (existing?.name ?? id),
       enabled: input.enabled !== false,
-      strategy: typeof input.strategy === 'string' ? input.strategy : (existing?.strategy ?? 'priority'),
-      targets: Array.isArray(input.targets)
-        ? input.targets.map((target, index) => {
-            const entry = target as Loose;
-            return {
-              connectionId: String(entry.connectionId ?? ''),
-              upstreamModelId: String(entry.upstreamModelId ?? ''),
-              priority: typeof entry.priority === 'number' ? entry.priority : index,
-              enabled: entry.enabled !== false,
-            };
-          })
-        : (existing?.targets ?? []),
+      strategy,
+      targets: Array.isArray(input.targets) ? normalizeTargets(input.targets) : (existing?.targets ?? []),
+      ...(strategy === 'router' ? normalizeRouterConfig(input, existing) : {}),
+      ...(strategy === 'phase' ? normalizePhaseConfig(input, existing) : {}),
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
-    writeVirtual([...models.filter((model) => model.id !== id), saved]);
+    writeVirtualModels(db, [...models.filter((model) => model.id !== id), saved]);
+    onChanged?.();
     return c.json({ model: saved }, 201);
   });
 
   app.put('/v1/virtual-models/:id', async (c) => {
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
-    const models = readVirtual();
+    const models = readVirtualModels(db);
     const existing = models.find((model) => model.id === c.req.param('id'));
     if (!existing) return fail(c, 'NOT_FOUND', 'Virtual model not found.');
+    const strategy =
+      typeof parsed.value.strategy === 'string' ? parsed.value.strategy : (existing.strategy ?? 'priority');
+    if (strategy === 'router' && !existing.id.startsWith('oh/')) {
+      return fail(c, 'INVALID_REQUEST', 'An auto-router model id must start with "oh/".');
+    }
+    if (strategy === 'phase' && !existing.id.startsWith('oh/')) {
+      return fail(c, 'INVALID_REQUEST', 'A routed virtual model id must start with "oh/".');
+    }
     const saved: VirtualModel = {
       ...existing,
       ...parsed.value,
       id: existing.id,
+      strategy,
+      targets: Array.isArray(parsed.value.targets) ? normalizeTargets(parsed.value.targets) : existing.targets,
+      ...(strategy === 'router' ? normalizeRouterConfig(parsed.value, existing) : {}),
+      ...(strategy === 'phase' ? normalizePhaseConfig(parsed.value, existing) : {}),
       createdAt: existing.createdAt,
       updatedAt: nowIso(),
     };
-    writeVirtual(models.map((model) => (model.id === existing.id ? saved : model)));
+    writeVirtualModels(
+      db,
+      models.map((model) => (model.id === existing.id ? saved : model)),
+    );
+    onChanged?.();
     return c.json({ model: saved });
   });
 
   app.delete('/v1/virtual-models/:id', (c) => {
-    const models = readVirtual();
+    const models = readVirtualModels(db);
     const id = c.req.param('id');
     if (!models.some((model) => model.id === id)) return fail(c, 'NOT_FOUND', 'Virtual model not found.');
-    writeVirtual(models.filter((model) => model.id !== id));
+    writeVirtualModels(
+      db,
+      models.filter((model) => model.id !== id),
+    );
+    onChanged?.();
     return c.json({ deleted: true, id });
   });
 

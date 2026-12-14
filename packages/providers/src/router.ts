@@ -1,7 +1,7 @@
 import type { ChatCompletionChunk } from '@omnihilbras/contract';
 import { createOpenAICompatibleAdapter, ProviderRequestError } from './adapters/openai-compatible.ts';
 import { nextProxy, proxyDispatcherFor } from './proxy.ts';
-import type { ChatTarget, ModelRouter, ProviderAdapter, RouteDefinition } from './types.ts';
+import type { ChatTarget, ModelRouter, ProviderAdapter, ProviderTarget, RouteDefinition } from './types.ts';
 
 /**
  * Exact ids win, then `provider/*`, then the `*` fallback. A model may have several routes (one per
@@ -174,12 +174,24 @@ function rotatingAdapter(
   onFailure: (connectionId: string, status: number) => void,
 ): ProviderAdapter {
   const order = accounts.map((_, index) => accounts[(start + index) % accounts.length]).filter(Boolean) as ChatTarget[];
+  /**
+   * The route target carries request-scoped metadata the route set after `resolve` (request id,
+   * endpoint, key id, conversation key). The adapter is handed the inner account object, so copy it
+   * across before every attempt; a virtual-model adapter needs it to attribute its internal calls.
+   */
+  const carry = (route: ProviderTarget, account: ChatTarget): void => {
+    if (route.requestId) account.requestId = route.requestId;
+    if (route.endpoint) account.endpoint = route.endpoint;
+    if (route.apiKeyId) account.apiKeyId = route.apiKeyId;
+    if (route.conversationId) account.conversationId = route.conversationId;
+  };
   return {
     id: `rotating-${providerId}`,
-    async chat(request, _target, upstreamModel, signal) {
+    async chat(request, routeTarget, upstreamModel, signal) {
       let lastError: unknown;
       for (const account of order) {
         try {
+          carry(routeTarget, account);
           return await account.adapter.chat(request, account, upstreamModel, signal);
         } catch (error) {
           lastError = error;
@@ -195,13 +207,15 @@ function rotatingAdapter(
       if (order.length === 1 && transientServerFailure(lastError) && signal?.aborted !== true) {
         await new Promise((resolve) => setTimeout(resolve, 300));
         const account = order[0]!;
+        carry(routeTarget, account);
         return account.adapter.chat(request, account, upstreamModel, signal);
       }
       throw lastError ?? new Error('Every account for this provider failed.');
     },
-    async *streamChat(request, _target, upstreamModel, signal) {
+    async *streamChat(request, routeTarget, upstreamModel, signal) {
       let lastError: unknown;
       for (const account of order) {
+        carry(routeTarget, account);
         const iterator = account.adapter.streamChat(request, account, upstreamModel, signal)[Symbol.asyncIterator]();
         let first: IteratorResult<ChatCompletionChunk>;
         try {

@@ -22,8 +22,10 @@ import {
   usableProxyUrls,
 } from '@omnihilbras/providers';
 import type { Database } from '@omnihilbras/state';
+import { registerAutoRoutes } from './auto-router.ts';
 import { enrichModelMeta } from './model-prices.ts';
 import { readProxyPool } from './operator-stores.ts';
+import { readVirtualModels } from './virtual-models.ts';
 
 /**
  * Routing built from what the operator saved.
@@ -274,6 +276,10 @@ export function buildRouterFromConnections(
 
     claimRoute('*', base);
   }
+
+  // Virtual models are last: their adapter resolves specialist targets through this same router,
+  // and a connection route must exist before an oh/auto route can point at one.
+  registerAutoRoutes(router, db, readVirtualModels(db));
 
   return router;
 }

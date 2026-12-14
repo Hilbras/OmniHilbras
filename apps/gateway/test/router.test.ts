@@ -6,6 +6,7 @@ import { createProviderRegistry } from '@omnihilbras/providers';
 import { closeDatabase, migrate, openDatabase } from '@omnihilbras/state';
 import { saveOperatorRecord } from '../src/operator-stores.ts';
 import { buildRouterFromConnections } from '../src/router.ts';
+import { writeJsonSetting } from '../src/v4.ts';
 
 function setup() {
   const db = openDatabase(':memory:');
@@ -148,6 +149,102 @@ describe('proxy-pool routing', () => {
       assert.equal(socks?.dispatcher, undefined);
     } finally {
       closeDatabase(socksCase.db);
+    }
+  });
+
+  it('registers an enabled router virtual model against its brain and roles', () => {
+    const { db, vault, registry } = setup();
+    try {
+      const id = 'conn_virtual';
+      createConnection(
+        db,
+        { providerId: 'openai', authType: 'api-key', label: 'work' },
+        {
+          credential: vault.seal(id, { apiKey: 'sk-test' }),
+          probe: { verifiedAt: new Date().toISOString(), models: ['gpt-4o'], latencyMs: 1 },
+        },
+        id,
+      );
+      const target = { connectionId: id, upstreamModelId: 'gpt-4o', priority: 0, enabled: true };
+      writeJsonSetting(db, 'v4.virtual-models', [
+        {
+          id: 'oh/auto',
+          name: 'Auto',
+          enabled: true,
+          strategy: 'router',
+          targets: [],
+          brain: { targets: [target], maxTokens: 256 },
+          roles: [
+            { id: 'main', label: 'Main', description: 'General.', enabled: true, targets: [target] },
+            { id: 'coder', label: 'Coder', description: 'Code.', enabled: false, targets: [target] },
+          ],
+          defaultRole: 'main',
+          digestMaxChars: 6000,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+      ]);
+      const router = buildRouterFromConnections(db, vault, registry);
+      assert.equal(router.resolve('oh/auto')?.providerId, 'auto');
+      assert.ok(router.models().includes('oh/auto'));
+
+      // Disabled or brain-less models stay out of `/v1/models` and cannot be called.
+      writeJsonSetting(db, 'v4.virtual-models', [
+        {
+          id: 'oh/auto',
+          name: 'Auto',
+          enabled: false,
+          strategy: 'router',
+          targets: [],
+          brain: { targets: [target], maxTokens: 256 },
+          roles: [{ id: 'main', label: 'Main', description: '', enabled: true, targets: [target] }],
+        },
+      ]);
+      const disabled = buildRouterFromConnections(db, vault, registry);
+      // A disabled virtual model is not registered; the global `*` fallback may still claim the id,
+      // but it must not resolve as the auto router.
+      assert.notEqual(disabled.resolve('oh/auto')?.providerId, 'auto');
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('registers a phase virtual model with hidden plan/execute aliases', () => {
+    const { db, vault, registry } = setup();
+    try {
+      const id = 'conn_phase';
+      createConnection(
+        db,
+        { providerId: 'openai', authType: 'api-key', label: 'work' },
+        {
+          credential: vault.seal(id, { apiKey: 'sk-test' }),
+          probe: { verifiedAt: new Date().toISOString(), models: ['gpt-4o'], latencyMs: 1 },
+        },
+        id,
+      );
+      const target = { connectionId: id, upstreamModelId: 'gpt-4o', priority: 0, enabled: true };
+      writeJsonSetting(db, 'v4.virtual-models', [
+        {
+          id: 'oh/planexec',
+          name: 'Plan / execute',
+          enabled: true,
+          strategy: 'phase',
+          targets: [],
+          phases: { plan: [target], execute: [target] },
+          defaultPhase: 'execute',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+      ]);
+      const router = buildRouterFromConnections(db, vault, registry);
+      assert.equal(router.resolve('oh/planexec')?.providerId, 'phase');
+      assert.equal(router.resolve('oh/planexec:plan')?.providerId, 'phase');
+      assert.equal(router.resolve('oh/planexec:execute')?.providerId, 'phase');
+      // Suffixes are public aliases, not extra model rows.
+      assert.ok(router.models().includes('oh/planexec'));
+      assert.equal(router.models().includes('oh/planexec:plan'), false);
+    } finally {
+      closeDatabase(db);
     }
   });
 

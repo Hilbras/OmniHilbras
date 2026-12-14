@@ -4,6 +4,7 @@ import { CredentialVault, createApiKey, createConnection, recordUsage } from '@o
 import { createProviderRegistry } from '@omnihilbras/providers';
 import { closeDatabase, migrate, openDatabase } from '@omnihilbras/state';
 import { createApp } from '../src/app.ts';
+import { ensureDefaultVirtualModel } from '../src/virtual-models.ts';
 
 /**
  * The v4 dashboard's contract, answered by the v5 gateway.
@@ -182,6 +183,122 @@ describe('v4 dashboard compatibility', () => {
         method: 'DELETE',
       });
       assert.equal(((await removed.json()) as { deleted: boolean }).deleted, true);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('normalizes a router virtual model and preserves its roles on rename', async () => {
+    const { db, app } = setup();
+    try {
+      const target = { connectionId: 'conn-1', upstreamModelId: 'gpt-4o', priority: 0, enabled: true };
+      const created = await app.request('http://localhost/v1/virtual-models', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          id: 'oh/auto',
+          name: 'Auto',
+          strategy: 'router',
+          enabled: true,
+          brain: { targets: [target], maxTokens: 9000 },
+          roles: [
+            { id: 'Coder', label: 'Coder', description: 'Code.', targets: [target] },
+            { id: 'bad id', label: 'Broken', description: '', targets: [target] },
+            { id: 'coder', label: 'Duplicate', description: '', targets: [target] },
+          ],
+          defaultRole: 'Coder',
+          digestMaxChars: 500,
+        }),
+      });
+      assert.equal(created.status, 201);
+      const body = (await created.json()) as {
+        model: {
+          brain: { maxTokens: number };
+          roles: Array<{ id: string; label: string }>;
+          defaultRole: string;
+          digestMaxChars: number;
+        };
+      };
+      assert.equal(body.model.brain.maxTokens, 1024);
+      assert.deepEqual(
+        body.model.roles.map((role) => role.id),
+        ['coder'],
+      );
+      assert.equal(body.model.roles[0]?.label, 'Coder');
+      assert.equal(body.model.defaultRole, 'coder');
+      assert.equal(body.model.digestMaxChars, 1000);
+
+      const renamed = await app.request('http://localhost/v1/virtual-models/oh%2Fauto', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Renamed' }),
+      });
+      const updated = (await renamed.json()) as { model: { name: string; roles: unknown[] } };
+      assert.equal(updated.model.name, 'Renamed');
+      assert.equal(updated.model.roles.length, 1);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('normalizes a phase virtual model and preserves its pair on rename', async () => {
+    const { db, app } = setup();
+    try {
+      const target = { connectionId: 'conn-1', upstreamModelId: 'gpt-4o', priority: 0, enabled: true };
+      const created = await app.request('http://localhost/v1/virtual-models', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          id: 'oh/planexec',
+          name: 'Plan / execute',
+          strategy: 'phase',
+          enabled: true,
+          phases: { plan: [target], execute: [{ ...target, upstreamModelId: 'gpt-4o-mini' }] },
+          defaultPhase: 'PLAN',
+        }),
+      });
+      assert.equal(created.status, 201);
+      const body = (await created.json()) as {
+        model: {
+          phases: { plan: unknown[]; execute: Array<{ upstreamModelId: string }> };
+          defaultPhase: string;
+        };
+      };
+      assert.equal(body.model.phases.plan.length, 1);
+      assert.equal(body.model.phases.execute[0]?.upstreamModelId, 'gpt-4o-mini');
+      assert.equal(body.model.defaultPhase, 'plan');
+
+      const renamed = await app.request('http://localhost/v1/virtual-models/oh%2Fplanexec', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Renamed' }),
+      });
+      const updated = (await renamed.json()) as {
+        model: { name: string; phases: { plan: unknown[]; execute: unknown[] } };
+      };
+      assert.equal(updated.model.name, 'Renamed');
+      assert.equal(updated.model.phases.plan.length, 1);
+      assert.equal(updated.model.phases.execute.length, 1);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('seeds oh/auto disabled and idempotently', async () => {
+    const { db, app } = setup();
+    try {
+      assert.equal(ensureDefaultVirtualModel(db), true);
+      assert.equal(ensureDefaultVirtualModel(db), false);
+      const listed = await app.request('http://localhost/v1/virtual-models');
+      const list = (await listed.json()) as {
+        data: Array<{ id: string; enabled: boolean; strategy: string }>;
+      };
+      const auto = list.data.find((model) => model.id === 'oh/auto');
+      const planExec = list.data.find((model) => model.id === 'oh/plan-exec');
+      assert.equal(auto?.enabled, false);
+      assert.equal(auto?.strategy, 'router');
+      assert.equal(planExec?.enabled, false);
+      assert.equal(planExec?.strategy, 'phase');
     } finally {
       closeDatabase(db);
     }

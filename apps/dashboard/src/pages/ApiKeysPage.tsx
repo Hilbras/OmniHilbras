@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { copyText } from '../lib/copyText';
 import {
   createGatewayApiKey,
@@ -69,6 +70,8 @@ function Modal({
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const focusables = () => [
       ...(panelRef.current?.querySelectorAll<HTMLElement>('input, select, textarea, button:not([disabled])') ?? []),
     ];
@@ -97,11 +100,12 @@ function Modal({
     panelRef.current?.querySelector<HTMLElement>('input, button')?.focus();
     return () => {
       document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
       opener?.focus();
     };
   }, [onClose]);
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
       role="presentation"
@@ -126,7 +130,8 @@ function Modal({
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

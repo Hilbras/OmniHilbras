@@ -389,11 +389,20 @@ export type GatewayVirtualModelTarget = {
   enabled: boolean;
 };
 
+export type GatewayVirtualModelRole = {
+  /** Stable id the brain answers with: `main`, `planner`, `coder`, … */
+  id: string;
+  label: string;
+  description: string;
+  enabled: boolean;
+  targets: GatewayVirtualModelTarget[];
+};
+
 export type GatewayVirtualModel = {
   id: string;
   name: string;
   enabled: boolean;
-  strategy: 'priority' | 'round-robin' | 'fastest' | 'smart' | 'fusion';
+  strategy: 'priority' | 'round-robin' | 'fastest' | 'smart' | 'fusion' | 'router' | 'phase';
   targets: GatewayVirtualModelTarget[];
   routerModel?: string;
   confidenceThreshold?: number;
@@ -402,6 +411,14 @@ export type GatewayVirtualModel = {
   quorum?: number;
   graceMs?: number;
   hardTimeoutMs?: number;
+  /** `strategy: 'router'` only. The strong model that chooses a role per turn. */
+  brain?: { targets: GatewayVirtualModelTarget[]; maxTokens: number };
+  roles?: GatewayVirtualModelRole[];
+  defaultRole?: string;
+  digestMaxChars?: number;
+  /** `strategy: 'phase'` — deterministic plan/execute targets (opusplan-style). */
+  phases?: { plan: GatewayVirtualModelTarget[]; execute: GatewayVirtualModelTarget[] };
+  defaultPhase?: 'plan' | 'execute';
   createdAt: string;
   updatedAt: string;
 };
@@ -424,6 +441,12 @@ export async function saveGatewayVirtualModel(
     quorum?: number;
     graceMs?: number;
     hardTimeoutMs?: number;
+    brain?: { targets: GatewayVirtualModelTarget[]; maxTokens: number };
+    roles?: GatewayVirtualModelRole[];
+    defaultRole?: string;
+    digestMaxChars?: number;
+    phases?: { plan: GatewayVirtualModelTarget[]; execute: GatewayVirtualModelTarget[] };
+    defaultPhase?: 'plan' | 'execute';
     targets: Array<{ connectionId: string; upstreamModelId: string; priority?: number; enabled?: boolean }>;
   },
   signal?: AbortSignal,
@@ -448,6 +471,12 @@ export async function updateGatewayVirtualModel(
     quorum?: number;
     graceMs?: number;
     hardTimeoutMs?: number;
+    brain?: { targets: GatewayVirtualModelTarget[]; maxTokens: number };
+    roles?: GatewayVirtualModelRole[];
+    defaultRole?: string;
+    digestMaxChars?: number;
+    phases?: { plan: GatewayVirtualModelTarget[]; execute: GatewayVirtualModelTarget[] };
+    defaultPhase?: 'plan' | 'execute';
     targets: Array<{ connectionId: string; upstreamModelId: string; priority?: number; enabled?: boolean }>;
   },
   signal?: AbortSignal,
@@ -1160,6 +1189,12 @@ export type GatewayVirtualModelProbe = {
   connection?: string;
   /** The upstream model that answered — not the `oh/` id that was asked for. */
   model: string;
+  /** For an oh/auto turn: the specialist role the brain chose. */
+  role?: string;
+  /** For a plan/execute virtual model: the phase that answered. */
+  phase?: 'plan' | 'execute';
+  /** For an oh/auto turn: the virtual model id that routed it. */
+  virtualModel?: string;
   /** Whether the member actually produced a turn: text, reasoning, or a tool call. */
   ok: boolean;
   latencyMs: number;
@@ -1206,6 +1241,9 @@ export async function testGatewayVirtualModel(
     provider: typeof body.provider === 'string' ? body.provider : '',
     ...(typeof body.connection === 'string' ? { connection: body.connection } : {}),
     model: typeof body.model === 'string' ? body.model : model,
+    ...(typeof body.role === 'string' ? { role: body.role } : {}),
+    ...(body.phase === 'plan' || body.phase === 'execute' ? { phase: body.phase } : {}),
+    ...(typeof body.virtual_model === 'string' ? { virtualModel: body.virtual_model } : {}),
     ok,
     latencyMs: Math.max(0, Date.now() - startedAt),
     content,
