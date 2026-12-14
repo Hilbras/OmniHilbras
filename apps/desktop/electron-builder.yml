@@ -71,6 +71,10 @@ deb:
     - --conflicts=omnihilbras-site
 win:
   executableName: omnihilbras
+  # The NSIS default ("OmniHilbras Setup 5.2.0.exe") is uploaded unchanged by our release job, while
+  # `latest.yml` names the GitHub-safe form with hyphens. Updaters followed the feed to a 404. Name the
+  # file the same way the feed does, so raw uploads and the updater agree.
+  artifactName: OmniHilbras-Setup-${version}.${ext}
   target:
     - nsis
   # Authenticode via CSC_LINK/CSC_KEY_PASSWORD; see SIGNING.md. publisherName stays unset until the
