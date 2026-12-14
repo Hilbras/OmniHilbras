@@ -4,6 +4,7 @@ import { CredentialVault, createApiKey, createConnection, recordUsage } from '@o
 import { createProviderRegistry } from '@omnihilbras/providers';
 import { closeDatabase, migrate, openDatabase } from '@omnihilbras/state';
 import { createApp } from '../src/app.ts';
+import { resetReleaseCheck } from '../src/release-check.ts';
 import { ensureDefaultVirtualModel } from '../src/virtual-models.ts';
 
 /**
@@ -471,8 +472,22 @@ describe('v4 dashboard compatibility', () => {
       const removed = await app.request('http://localhost/v1/skills/demo-skill', { method: 'DELETE' });
       assert.equal(removed.status, 200);
 
-      const update = await app.request('http://localhost/v1/system/update');
-      assert.equal(((await update.json()) as { unavailable: boolean }).unavailable, true);
+      // The release check talks to npm; stub it so the compatibility suite stays offline and
+      // deterministic. The value is what the dashboard would compare against its build version.
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ version: '9.9.9' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })) as typeof fetch;
+      resetReleaseCheck();
+      try {
+        const update = await app.request('http://localhost/v1/system/update');
+        assert.equal(((await update.json()) as { version?: string }).version, '9.9.9');
+      } finally {
+        globalThis.fetch = originalFetch;
+        resetReleaseCheck();
+      }
     } finally {
       closeDatabase(db);
     }

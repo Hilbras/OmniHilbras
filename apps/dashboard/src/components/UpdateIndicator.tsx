@@ -38,22 +38,24 @@ import { useUpdateConsent } from './UpdatePromptProvider';
 
 /** The command a build that cannot replace itself is given. Kept in one place: the card shows it, the popup
  * shows it, and the copy button copies exactly what is on screen. */
-const INSTALL_COMMAND = 'npm i -g @hilbras/omnihilbras@latest';
+const INSTALL_COMMAND = 'npm i -g @hilbras/omnihilbras@latest && omnihilbras restart';
 
 export function UpdateIndicator({ collapsed }: { collapsed: boolean }) {
-  const { state, skip, releaseUrl, canInstall, download, install } = useUpdateState();
+  const { state, skip, releaseUrl, canInstall, download, install, openStore } = useUpdateState();
   const [popupOpen, setPopupOpen] = useState(false);
+  const [primaryError, setPrimaryError] = useState<string>();
 
   if (!state) return null;
   // Only the states that are worth taking space for. `checking` is silent because a check that finds
   // nothing is the normal case, and a spinner that appears on every load is noise.
-  // Errors stay in Settings rather than becoming a permanent sidebar badge: a browser whose GitHub check
+  // Errors stay in Settings rather than becoming a permanent sidebar badge: a browser whose npm check
   // failed must not shout "new version" with no version, and a second `status` landmark breaks the page's
   // accessibility contract. The Settings reason is now the real error, not the signing paragraph.
   const interesting = state.status === 'available' || state.status === 'downloading' || state.status === 'downloaded';
   if (!interesting) return null;
 
   const version = state.version;
+  const snapUpdate = state.store === 'snap';
   // A browser has nothing to download into, so the line under the label is the command. Anything else the
   // card says is what the updater actually reported, and never an invented step.
   const showCommand = download === undefined && state.status === 'available';
@@ -62,10 +64,38 @@ export function UpdateIndicator({ collapsed }: { collapsed: boolean }) {
     state.status === 'downloading'
       ? `Downloading${percent === undefined ? '' : ` ${percent}%`}`
       : state.status === 'downloaded'
-        ? 'Downloaded — restart to install'
+        ? 'Downloaded — install when you are ready'
         : showCommand
           ? INSTALL_COMMAND
           : state.reason;
+  const primaryLabel = snapUpdate
+    ? 'Open App Center'
+    : state.status === 'downloaded'
+      ? 'Install now'
+      : state.status === 'downloading'
+        ? 'Downloading…'
+        : 'Update now';
+  const primary = () => {
+    setPrimaryError(undefined);
+    if (snapUpdate && openStore) {
+      void openStore().catch((error: unknown) =>
+        setPrimaryError(error instanceof Error ? error.message : 'App Center could not be opened.'),
+      );
+      return;
+    }
+    if (state.status === 'available' && download) {
+      // The click is the consent to download. The install question appears when the file is ready.
+      void download().catch((error: unknown) =>
+        setPrimaryError(error instanceof Error ? error.message : 'The download failed.'),
+      );
+      return;
+    }
+    if (state.status === 'downloaded' && install) {
+      void install();
+      return;
+    }
+    setPopupOpen(true);
+  };
 
   return (
     <>
@@ -83,17 +113,27 @@ export function UpdateIndicator({ collapsed }: { collapsed: boolean }) {
           {!collapsed && <span className="text-xs font-semibold text-warning">New version: v{version}</span>}
         </div>
 
-        {!collapsed && detail && <p className="muted mt-1.5 pl-4 font-mono text-[10px]">{detail}</p>}
+        {!collapsed && detail && <p className="muted mt-1.5 break-all pl-4 font-mono text-[10px]">{detail}</p>}
 
         {!collapsed && (
           <div className="mt-2 pl-4">
-            <button type="button" onClick={() => setPopupOpen(true)} className="btn-gold !px-2.5 !py-1.5 !text-[11px]">
-              Update now
+            <button
+              type="button"
+              onClick={primary}
+              disabled={state.status === 'downloading'}
+              className="btn-gold !px-2.5 !py-1.5 !text-[11px] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {primaryLabel}
             </button>
+            {primaryError && (
+              <p role="alert" className="mt-1.5 text-[10px] leading-relaxed text-danger">
+                {primaryError}
+              </p>
+            )}
           </div>
         )}
 
-        {!collapsed && state.status === 'available' && !canInstall && (
+        {!collapsed && state.status === 'available' && !canInstall && !snapUpdate && (
           <p className="muted mt-2 pl-4 text-[10px] leading-relaxed">
             {/* Why there is no install button here, said rather than implied. */}
             This build cannot replace itself. Update through the installer or the command above.
@@ -120,6 +160,7 @@ export function UpdateIndicator({ collapsed }: { collapsed: boolean }) {
           releaseUrl={releaseUrl}
           download={download}
           install={install}
+          openStore={openStore}
           onClose={() => setPopupOpen(false)}
         />
       )}
@@ -141,6 +182,7 @@ function UpdatePopup({
   releaseUrl,
   download,
   install,
+  openStore,
   onClose,
 }: {
   state: UpdateState;
@@ -148,6 +190,7 @@ function UpdatePopup({
   releaseUrl: string | undefined;
   download: (() => Promise<UpdateState | undefined>) | undefined;
   install: ((options?: { allowUnsigned?: boolean }) => Promise<'installed' | 'cancelled' | undefined>) | undefined;
+  openStore?: () => Promise<void>;
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -224,10 +267,12 @@ function UpdatePopup({
             </h2>
             <p className="muted mt-1 text-xs">
               {download || install
-                ? state.installMethod === 'deb'
-                  ? 'The app downloads and verifies the package; the system installer performs the privileged install.'
-                  : 'Install it here, or copy the command and run it in a terminal.'
-                : 'Copy the command, stop the gateway, then run it in a terminal.'}
+                ? state.store === 'snap'
+                  ? 'This snap updates through App Center. Open it to install the available revision.'
+                  : state.installMethod === 'deb'
+                    ? 'The app downloads and verifies the package; the setup app then asks for your password and installs it.'
+                    : 'Install it here, or copy the command and run it in a terminal.'
+                : 'Copy the command and run it in a terminal. It upgrades the package and restarts the launcher.'}
             </p>
           </div>
           <button
@@ -245,6 +290,20 @@ function UpdatePopup({
           <p role="alert" className="mt-3 text-[11px] leading-relaxed text-danger">
             {actionError}
           </p>
+        )}
+        {state.store === 'snap' && openStore && (
+          <button
+            type="button"
+            onClick={() => {
+              setActionError(undefined);
+              void openStore().catch((error: unknown) =>
+                setActionError(error instanceof Error ? error.message : 'App Center could not be opened.'),
+              );
+            }}
+            className="btn-gold mt-4 !px-3 !py-2 !text-xs"
+          >
+            Open App Center
+          </button>
         )}
         {state.status === 'available' && download && state.canInstall && (
           <button
@@ -276,13 +335,13 @@ function UpdatePopup({
             }}
             className="btn-gold mt-4 !px-3 !py-2 !text-xs"
           >
-            {state.installMethod === 'deb' ? 'Open system installer' : 'Install and restart'}
+            {state.installMethod === 'deb' ? 'Install now' : 'Install and restart'}
           </button>
         )}
         {state.status === 'downloaded' && state.installMethod === 'deb' && (
           <p className="muted mt-2 text-[11px] leading-relaxed">
-            App Center opens with the file this app already downloaded and verified. Click Install there — it installs
-            that local file and does not download it again — then reopen OmniHilbras.
+            App Center opens with the file this app already downloaded and verified and asks for your password. Install
+            it there — it installs that local file and does not download it again — then reopen OmniHilbras.
           </p>
         )}
 
@@ -302,8 +361,8 @@ function UpdatePopup({
         </div>
 
         <p className="muted mt-2 text-[10px] leading-relaxed">
-          Steps: copy the command, stop the gateway, paste it into a terminal, then run{' '}
-          <code className="rounded bg-bg-soft px-1">omnihilbras</code> again.
+          Copy the command and run it in a terminal. It installs the newest package and restarts the launcher; your
+          accounts, keys and settings are kept.
         </p>
 
         {stop === 'stopped' ? (

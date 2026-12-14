@@ -1,29 +1,28 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { desktopBridge, type UpdateState } from '../lib/electronBridge';
-import { runUpdateDownload, runUpdateInstall } from '../lib/updateActions';
+import { runUpdateInstall } from '../lib/updateActions';
 import { readSkippedVersion } from '../lib/updateSkip';
 import { Dialog } from '../ui/Dialog';
 import { useToast } from './Toast';
 
 /**
- * The two decisions in an update, asked in one place.
+ * The install decision, asked in one place.
  *
  * The main process already owns detection, download and install; it reports every transition on
  * `update:state`. What it cannot do is ask a person. Both the sidebar popup and Settings used to reach
  * the bridge directly, and only one of them remembered to warn about an unsigned installer. This
- * provider owns both questions: one dialog, one set of buttons, and one answer for every surface.
+ * provider owns the question: one dialog, one set of buttons, and one answer for every surface.
  *
- * The dialogs open on the `available` and `downloaded` transitions — not on a click — because that is
- * what "tell me when there is an update" means. A per-version record keeps a progress broadcast from
- * reopening them, and a decline is remembered only until the user asks again from the badge or
- * Settings; nothing is skipped by declining.
+ * The dialog opens on the `downloaded` transition — the click that started the download was already the
+ * consent to download, so a second question in front of it only made the notice a two-click dialog. A
+ * per-version record keeps a progress broadcast from reopening it, and a decline is remembered only
+ * until the user asks again from the badge or Settings; nothing is skipped by declining.
  */
 
-type PromptKind = 'download' | 'install';
+type PromptKind = 'install';
 type Pending = { kind: PromptKind; state: UpdateState; automatic: boolean; resolve: (accepted: boolean) => void };
 
 export type UpdateConsent = {
-  confirmDownload: (state: UpdateState | undefined) => Promise<boolean>;
   confirmInstall: (state: UpdateState | undefined) => Promise<boolean>;
   /** A manual button press is a fresh request, even if the automatic question was declined. */
   clearDecline: (kind: PromptKind) => void;
@@ -66,11 +65,10 @@ export function UpdatePromptProvider({ children }: { children: ReactNode }) {
       if (!accepted && current?.state.version) declined.current[current.kind] = current.state.version;
       current?.resolve(accepted);
       // An automatic question has no caller waiting to do the work: accepting it *is* the instruction to
-      // download or install. A manual button's caller runs the bridge call after this promise resolves,
-      // so running it here as well would pay for the same update twice.
+      // install. A manual button's caller runs the bridge call after this promise resolves, so running it
+      // here as well would pay for the same update twice.
       if (accepted && current?.automatic) {
-        const action = current.kind === 'download' ? runUpdateDownload() : runUpdateInstall(current.state);
-        void action.catch((error: unknown) => {
+        void runUpdateInstall(current.state).catch((error: unknown) => {
           notify(error instanceof Error ? error.message : 'The update action failed.', 'error');
         });
       }
@@ -84,7 +82,6 @@ export function UpdatePromptProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<UpdateConsent>(
     () => ({
-      confirmDownload: (state) => ask('download', state, false),
       confirmInstall: (state) => ask('install', state, false),
       clearDecline,
       promptOpen: pending !== undefined,
@@ -107,14 +104,6 @@ export function UpdatePromptProvider({ children }: { children: ReactNode }) {
       // the release page, which is the honest alternative already built into the indicator.
       if (!next.canInstall || !next.version || next.version === readSkippedVersion()) return;
       if (
-        next.status === 'available' &&
-        prompted.current.download !== next.version &&
-        declined.current.download !== next.version
-      ) {
-        prompted.current.download = next.version;
-        void ask('download', next, true);
-      }
-      if (
         next.status === 'downloaded' &&
         prompted.current.install !== next.version &&
         declined.current.install !== next.version
@@ -131,7 +120,6 @@ export function UpdatePromptProvider({ children }: { children: ReactNode }) {
     };
   }, [ask]);
 
-  const kind = pending?.kind;
   const version = pending?.state.version;
   const installMethod = pending?.state.installMethod;
   const titleId = 'update-prompt-title';
@@ -141,16 +129,14 @@ export function UpdatePromptProvider({ children }: { children: ReactNode }) {
       {children}
       <Dialog open={pending !== undefined} onClose={() => answer(false)} labelledBy={titleId} className="max-w-[440px]">
         <h2 id={titleId} className="text-sm font-semibold">
-          {kind === 'download' ? 'Update available' : 'Update downloaded'}
+          Update downloaded
         </h2>
         <p className="muted mt-2 text-xs leading-relaxed">
-          {kind === 'download'
-            ? `Version ${version ?? ''} is available. Download it now?`
-            : installMethod === 'deb'
-              ? `Version ${version ?? ''} is downloaded and its checksum matches the feed. Your system installer (App Center) opens with that file: click Install there — it installs the local file and does not download it again — then reopen OmniHilbras.`
-              : `Version ${version ?? ''} has been downloaded. Install it and restart now?`}
+          {installMethod === 'deb'
+            ? `Version ${version ?? ''} is downloaded and its checksum matches the feed. Install now opens the setup app with that verified file — it asks for your password, installs the local file and does not download it again — then reopen OmniHilbras.`
+            : `Version ${version ?? ''} has been downloaded. Install it and restart now?`}
         </p>
-        {kind === 'install' && pending?.state.signed === false && (
+        {pending?.state.signed === false && (
           <p
             role="note"
             className="mt-3 rounded-lg border border-gold/25 bg-gold-soft p-2.5 text-[11px] leading-relaxed text-gold-text"
@@ -164,14 +150,10 @@ export function UpdatePromptProvider({ children }: { children: ReactNode }) {
             onClick={() => answer(false)}
             className="rounded-md px-3 py-2 text-xs font-semibold text-muted hover:bg-bg-soft hover:text-text"
           >
-            Not now
+            Later
           </button>
           <button type="button" onClick={() => answer(true)} className="btn-gold !px-3 !py-2 !text-xs">
-            {kind === 'download'
-              ? 'Download'
-              : installMethod === 'deb'
-                ? 'Open system installer'
-                : 'Install and restart'}
+            {installMethod === 'deb' ? 'Install now' : 'Install and restart'}
           </button>
         </div>
       </Dialog>

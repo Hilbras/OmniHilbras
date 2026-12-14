@@ -50,7 +50,9 @@ export type UpdateState = {
   reason?: string;
   canInstall?: boolean;
   /** `deb` means the downloaded file is handed to the system package manager, not auto-installed. */
-  installMethod?: 'auto' | 'deb';
+  installMethod?: 'auto' | 'deb' | 'snap';
+  /** Which store owns this build's updates; `none` is a directly installed package. */
+  store?: 'none' | 'snap' | 'microsoft';
 };
 
 export type DesktopLogEvent = {
@@ -121,6 +123,8 @@ export type OmniBridge = {
     check: () => Promise<UpdateState>;
     download: () => Promise<UpdateState>;
     install: (options?: { allowUnsigned?: boolean }) => Promise<void>;
+    /** Snap builds: open App Center at the snap's page. */
+    openStore: () => Promise<'opened'>;
     openRelease: () => Promise<void>;
     onState: (callback: (state: UpdateState) => void) => () => void;
   };
@@ -183,6 +187,8 @@ type OmniDesktopBridge = {
     check: () => Promise<UpdateState>;
     download: () => Promise<UpdateState>;
     install: (options?: { allowUnsigned?: boolean }) => Promise<void>;
+    /** Snap builds: open App Center at the snap's page. */
+    openStore: () => Promise<'opened'>;
     openRelease: () => Promise<void>;
     onState: (callback: (state: UpdateState) => void) => () => void;
   };
@@ -254,6 +260,7 @@ function adaptDesktop(desktop: OmniDesktopBridge): OmniBridge {
       check: () => desktop.updates.check(),
       download: () => desktop.updates.download(),
       install: (options) => desktop.updates.install(options),
+      openStore: () => desktop.updates.openStore(),
       openRelease: () => desktop.updates.openRelease(),
       onState: (callback) => desktop.updates.onState(callback),
     },

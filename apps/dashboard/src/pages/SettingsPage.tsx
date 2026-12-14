@@ -103,7 +103,7 @@ export function SettingsContent() {
   const bridge = desktopBridge();
   // The same actions the sidebar uses, including the shared download/install questions. The local
   // `update` state below is only for display; it must not become a second way to perform an action.
-  const { check: checkUpdate, download: downloadUpdate, install: installUpdate } = useUpdateState();
+  const { check: checkUpdate, download: downloadUpdate, install: installUpdate, openStore } = useUpdateState();
   const [settings, setSettings] = useState<GatewaySettings | undefined>();
   const [preferences, setPreferences] = useState<DesktopAppSettings | undefined>();
   const [update, setUpdate] = useState<UpdateState | undefined>();
@@ -435,8 +435,8 @@ export function SettingsContent() {
           title="Updates"
           description={
             bridge
-              ? 'The app checks the release feed. Windows, signed macOS and the Linux AppImage install from here; a .deb is downloaded and verified here, then the system installer installs that local file.'
-              : 'Update checks, downloads and installs are performed by the desktop app.'
+              ? 'The app checks the release feed. Windows, signed macOS and the Linux AppImage install from here; a .deb is downloaded and verified here, then the setup app installs that local file with your password; a snap opens App Center.'
+              : 'This browser checks npm for the newest published version. Updating is done in a terminal with the command shown in the update notice.'
           }
         >
           {bridge ? (
@@ -482,24 +482,31 @@ export function SettingsContent() {
                     disabled={Boolean(saving)}
                     className="btn-gold !px-3 !py-2 !text-xs"
                   >
-                    {update.installMethod === 'deb' ? 'Open system installer' : 'Install and restart'}
+                    {update.installMethod === 'deb' ? 'Install now' : 'Install and restart'}
                   </button>
                 )}
-                {!update?.canInstall && (update?.status === 'available' || update?.status === 'error') && (
-                  <button
-                    type="button"
-                    onClick={() => void bridge?.updates.openRelease()}
-                    className="btn-ghost !px-3 !py-2 !text-xs"
-                  >
-                    Release page
+                {!update?.canInstall && update?.store === 'snap' && update.status === 'available' && (
+                  <button type="button" onClick={() => void openStore?.()} className="btn-gold !px-3 !py-2 !text-xs">
+                    Open App Center
                   </button>
                 )}
+                {!update?.canInstall &&
+                  update?.store !== 'snap' &&
+                  (update?.status === 'available' || update?.status === 'error') && (
+                    <button
+                      type="button"
+                      onClick={() => void bridge?.updates.openRelease()}
+                      className="btn-ghost !px-3 !py-2 !text-xs"
+                    >
+                      Release page
+                    </button>
+                  )}
               </div>
             </>
           ) : (
             <p className="muted py-3 text-xs leading-relaxed">
-              This browser dashboard does not contact the release feed. Open the desktop app to check, download or
-              install an update.
+              This browser checks npm through the gateway. The sidebar notice shows the copyable install command; this
+              page does not install anything.
             </p>
           )}
         </Section>

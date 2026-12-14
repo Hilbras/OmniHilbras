@@ -35,6 +35,24 @@ Settings → Updates shows the feed in use (`GitHub releases` or `custom`). The 
 selected with `OMNIHILBRAS_UPDATE_CHANNEL=beta|latest|stable` when using GitHub; a custom feed always
 uses its own `latest.yml`, because a local mirror publishes one channel.
 
+## Store-managed builds
+
+A Snap does not own its files: snapd does. The shell detects `SNAP_NAME` (and keeps state under
+`SNAP_USER_COMMON`, which survives revisions) and reports `store: "snap"` in `desktop:update-state`.
+The check then
+reads the Store's `channel-map` at
+`https://api.snapcraft.io/v2/snaps/info/<name>` (`Snap-Device-Series: 16`), selects `stable` on
+`latest` for the machine architecture (x64 → `amd64`, arm64 → `arm64`, ia32 → `i386`, arm → `armhf`)
+and compares that revision with the running version.
+
+When it is newer, the same notice appears, but the action is **Open App Center**: `snap://<name>`
+first, falling back to `snap-store --snap <name>`. There is no download and no self-install button,
+because a self-replaced snap would disagree with snapd's records on the next refresh.
+
+The browser dashboard has no installer at all. It asks the gateway (`/v1/system/update`, backed by
+the npm registry) and shows the copyable command `npm i -g @hilbras/omnihilbras@latest &&
+omnihilbras restart` rather than a button that would do nothing.
+
 ## Version and channel strategy
 
 - Internal builds may use `-rc.N`. `electron-updater` marks a prerelease install as

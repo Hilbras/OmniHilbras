@@ -36,6 +36,7 @@ import {
 } from '../operator-stores.ts';
 import { manifestProbeOptions, manifestProbeTarget } from '../probe-options.ts';
 import { readConnectionQuota } from '../quota.ts';
+import { latestPublishedRelease } from '../release-check.ts';
 import {
   analyzeTokenSaver,
   headroomHealth,
@@ -265,12 +266,7 @@ export function registerCompatRoutes(
     }),
   );
 
-  app.get('/v1/system/update', (c) =>
-    c.json({
-      unavailable: true,
-      reason: 'This gateway does not check a release feed; the desktop shell owns updates.',
-    }),
-  );
+  app.get('/v1/system/update', async (c) => c.json(await latestPublishedRelease()));
 
   /**
    * Which workspace this page is talking to. The browser dashboard (20337) and the desktop app

@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -20,6 +21,7 @@ import electronUpdater from 'electron-updater';
 import { assetPath, dashboardDir, gatewayEntry } from './paths.mjs';
 import { reclaimDesktopPort, removePidFile, writePidFile } from './port-reclaim.mjs';
 import { DESKTOP_GATEWAY_PORT, readDesktopSettings, writeDesktopSettings } from './settings.mjs';
+import { compareVersions, snapStableVersion } from './snap-update.mjs';
 import { detectStore, storeUpdateReason } from './store-mode.mjs';
 import { updateFeed } from './update-feed.mjs';
 
@@ -530,7 +532,7 @@ function publishUpdate(next) {
           canInstall: updateState.canInstall,
         }
       : {};
-  updateState = { ...trust, feed: feedSource, ...carried, ...next, trustReason: trust.reason };
+  updateState = { ...trust, feed: feedSource, store: store.kind, ...carried, ...next, trustReason: trust.reason };
   mainWindow?.webContents.send('desktop:update-state', updateState);
   return updateState;
 }
@@ -598,7 +600,64 @@ async function loadUpdater() {
   return updater;
 }
 
+/**
+ * A snap cannot replace itself, but it can tell whether the Store has a newer stable revision.
+ *
+ * The click is handed to App Center: `snap://<name>` is the URL scheme App Center registers, with a
+ * `snap-store --snap <name>` fallback for a machine where the handler is missing.
+ */
+async function checkSnapForUpdates(manual = false) {
+  publishUpdate({ status: 'checking' });
+  try {
+    const response = await fetch(`https://api.snapcraft.io/v2/snaps/info/${encodeURIComponent(store.name)}`, {
+      headers: { accept: 'application/json', 'Snap-Device-Series': '16' },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new Error(`The Snap Store answered HTTP ${response.status}.`);
+    const latest = snapStableVersion(await response.json());
+    if (!latest) throw new Error('The Snap Store did not list a stable revision for this architecture.');
+    if (compareVersions(latest, app.getVersion()) > 0) {
+      return publishUpdate({
+        status: 'available',
+        version: latest,
+        canInstall: false,
+        installMethod: 'snap',
+        reason: 'This snap updates through App Center.',
+      });
+    }
+    return publishUpdate({ status: 'current' });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    publishUpdate({ status: 'error', reason });
+    if (manual) throw error;
+    return updateState;
+  }
+}
+
+async function openUpdateStore() {
+  if (store.kind !== 'snap') {
+    throw new Error(storeUpdateReason(store) || 'This build is not managed by a store.');
+  }
+  const url = `snap://${encodeURIComponent(store.name)}`;
+  try {
+    await shell.openExternal(url);
+    return 'opened';
+  } catch {
+    // A missing URL handler in App Center/desktop-file cache: launch the same page directly.
+    await new Promise((resolve, reject) => {
+      const child = spawn('snap-store', ['--snap', store.name], { detached: true, stdio: 'ignore' });
+      child.once('error', reject);
+      child.once('spawn', () => {
+        child.unref();
+        resolve();
+      });
+    });
+    return 'opened';
+  }
+}
+
 async function checkForUpdates(manual = false) {
+  if (store.kind === 'snap') return checkSnapForUpdates(manual);
   if (store.kind !== 'none') {
     return publishUpdate({
       status: 'skipped',
@@ -720,7 +779,10 @@ function clearUpdateTimers() {
  */
 function configureUpdateChecks() {
   clearUpdateTimers();
-  if (store.kind !== 'none') {
+  // A Snap is still checked: the Store knows its stable revision, and the notice is how a person finds
+  // out that App Center has something to install. Only a store the app cannot query (Microsoft Store)
+  // stays skipped.
+  if (store.kind === 'microsoft') {
     publishUpdate({
       status: 'skipped',
       version: app.getVersion(),
@@ -729,7 +791,17 @@ function configureUpdateChecks() {
     });
     return;
   }
-  if (!app.isPackaged || !desktopSettings.checkUpdatesOnLaunch) return;
+  if (!app.isPackaged || !desktopSettings.checkUpdatesOnLaunch) {
+    if (store.kind === 'snap') {
+      publishUpdate({
+        status: 'skipped',
+        version: app.getVersion(),
+        canInstall: false,
+        reason: 'Automatic update checks are off.',
+      });
+    }
+    return;
+  }
   const first = setTimeout(() => void checkForUpdates(false), 5_000);
   const periodic = setInterval(() => void checkForUpdates(false), 6 * 60 * 60 * 1000);
   first.unref();
@@ -747,6 +819,7 @@ function setupUpdater() {
   ipcMain.handle('desktop:update-check', () => checkForUpdates(true));
   ipcMain.handle('desktop:update-download', () => downloadUpdate());
   ipcMain.handle('desktop:update-install', (_event, options) => installUpdate(options));
+  ipcMain.handle('desktop:update-open-store', () => openUpdateStore());
   ipcMain.handle('desktop:update-open-release', () => shell.openExternal(RELEASE_URL));
 }
 

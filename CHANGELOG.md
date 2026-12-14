@@ -1,5 +1,21 @@
 # Changelog
 
+## 5.2.0 — 2026-12-15
+
+One notice, three honest actions: a browser is told what npm publishes and given the command; the
+desktop downloads on click and asks before installing; a Snap is pointed at App Center.
+
+- **Web dashboard:** the gateway's `/v1/system/update` now reads the npm registry (cached, 4 s
+  timeout) instead of answering "unavailable". A browser sees `New version: vX` with the copyable
+  command `npm i -g @hilbras/omnihilbras@latest && omnihilbras restart`.
+- **`.deb` / `.exe`:** clicking **Update now** starts the download immediately — no second
+  "download?" question. When the bytes are verified, the prompt asks **Install now** or **Later**.
+  `.deb` opens the setup app with the verified local file and it asks for the sudo password; the
+  NSIS build installs and restarts.
+- **Snap:** the app now checks the Snap Store's stable revision for the machine architecture. The
+  same notice appears; **Open App Center** opens `snap://omnihilbras` (with a `snap-store --snap`
+  fallback), where snapd performs the update. No false self-update offer.
+
 ## 5.1.0 — 2026-12-14
 
 Two built-in routed models — a brain/specialist router and a deterministic plan/execute pair — plus

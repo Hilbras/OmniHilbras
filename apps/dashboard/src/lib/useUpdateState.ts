@@ -16,7 +16,7 @@ import { compareVersions } from './versionCompare.mjs';
  *   knows whether this platform can replace itself, and reports progress — so the dashboard *subscribes*
  *   to that state rather than duplicating any of it. Anything else would be a second opinion about a fact
  *   the main process already has.
- * - **A browser** has no updater. It can still find out, by asking GitHub for the newest release, and it
+ * - **A browser** has no updater. It can still find out, by asking the gateway what npm publishes, and it
  *   must then say what it *cannot* do: install. That is why the surface for a browser offers the release
  *   page and the install command, never a button that would silently do nothing.
  *
@@ -43,7 +43,7 @@ export function unsignedTrustReason(
 
 /** How the surface should read, whichever source produced it. */
 export type UpdateView = UpdateState & {
-  source: 'desktop' | 'github';
+  source: 'desktop' | 'npm';
   /** Present for a browser, which cannot install: where the person can go instead. */
   releaseUrl?: string;
 };
@@ -78,8 +78,8 @@ function previewVersion(): string | undefined {
 }
 
 async function fetchLatestRelease(): Promise<UpdateState> {
-  // Before the cache and before the request: a preview that needed the network would report GitHub's rate
-  // limit instead of the card.
+  // Before the cache and before the request: a preview that needed the network would report the registry's
+  // rate limit instead of the card.
   const preview = previewVersion();
   if (preview) {
     return compareVersions(preview, repoVersion) > 0
@@ -98,10 +98,10 @@ async function fetchLatestRelease(): Promise<UpdateState> {
 
   inFlight = (async () => {
     try {
-      // Through the gateway, not straight to GitHub: one cached request on the server beats a cross-origin call from
-      // every dashboard load that a proxy turns into a console error about nothing the user did.
+      // Through the gateway, not straight to the registry: one cached request on the server beats a cross-origin call
+      // from every dashboard load that a proxy turns into a console error about nothing the user did.
       const body = await getGatewayLatestRelease(AbortSignal.timeout(RELEASE_TIMEOUT_MS));
-      if (body.unavailable === true) throw new Error(body.reason ?? 'the update check could not reach GitHub');
+      if (body.unavailable === true) throw new Error(body.reason ?? 'the update check could not reach npm');
       const latest = body.version?.trim();
       if (!latest) throw new Error('the release has no tag');
       const state: UpdateState =
@@ -154,7 +154,7 @@ export function useUpdateState() {
     };
   }, [bridge]);
 
-  // Browser: ask GitHub, then keep asking — periodically, and when the tab comes back into view.
+  // Browser: ask the gateway (npm latest), then keep asking — periodically, and when the tab returns.
   useEffect(() => {
     if (bridge) return;
     let active = true;
@@ -197,13 +197,18 @@ export function useUpdateState() {
    */
   const download = useCallback(async () => {
     if (!bridge) return undefined;
-    // A manual button press is a fresh request even if the automatic question was declined.
-    consent.clearDecline('download');
-    if (!(await consent.confirmDownload(state))) return undefined;
+    // The click that starts the download is the consent. Asking "download now?" in front of it made the
+    // notification a two-click dialog; the install question still exists after the bytes arrive.
     const next = await runUpdateDownload();
     if (next) setState(next);
     return next;
-  }, [bridge, consent, state]);
+  }, [bridge]);
+
+  /** Snap builds: hand the update to App Center instead of pretending to install it here. */
+  const openStore = useCallback(async () => {
+    if (!bridge) return;
+    await bridge.updates.openStore();
+  }, [bridge]);
 
   const installRaw = useCallback(
     async (state: UpdateState | undefined) => {
@@ -254,12 +259,13 @@ export function useUpdateState() {
   return {
     state: visible ? state : undefined,
     raw: state,
-    source: bridge ? ('desktop' as const) : ('github' as const),
+    source: bridge ? ('desktop' as const) : ('npm' as const),
     skipped,
     skip,
     check,
     download: bridge ? download : undefined,
     install: bridge ? install : undefined,
+    openStore: bridge ? openStore : undefined,
     releaseUrl: RELEASE_PAGE,
     currentVersion: repoVersion,
     canInstall: Boolean(bridge && state?.canInstall),

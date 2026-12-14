@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('omniDesktop', {
     check: () => ipcRenderer.invoke('desktop:update-check'),
     download: () => ipcRenderer.invoke('desktop:update-download'),
     install: (options) => ipcRenderer.invoke('desktop:update-install', options),
+    openStore: () => ipcRenderer.invoke('desktop:update-open-store'),
     openRelease: () => ipcRenderer.invoke('desktop:update-open-release'),
     onState: (callback) => {
       const listener = (_event, state) => callback(state);
