@@ -1,0 +1,44 @@
+name: windows-store
+
+# Build the Microsoft Store package (AppX/MSIX). Store submissions need a Windows
+# runner because electron-builder's AppX target uses the Windows SDK's MakeAppx and
+# MakePri tools. The package is intentionally unsigned: Partner Center re-signs
+# Store MSIX/AppX packages during certification.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  appx:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - x64
+          - arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm dashboard:build
+      - run: pnpm build:cli
+      - name: Package AppX
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: pnpm --filter @omnihilbras/desktop exec electron-builder --win appx --${{ matrix.arch }} --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-appx-${{ matrix.arch }}
+          path: apps/desktop/release/*.appx
+          if-no-files-found: error
+          retention-days: 14

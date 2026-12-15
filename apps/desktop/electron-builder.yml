@@ -69,6 +69,27 @@ deb:
   fpm:
     - --replaces=omnihilbras-site
     - --conflicts=omnihilbras-site
+# Microsoft Store (MSIX/AppX). The identity values come from Partner Center →
+# OmniHilbras → Product identity; they are case-sensitive and must match exactly.
+# The Store re-signs this package, so no Authenticode certificate is needed for
+# submission. `process.windowsStore` is true in the packaged app, which makes the
+# shell report Store-managed updates and skip the GitHub/npm updater.
+appx:
+  identityName: HassanEl-Deghidy.OmniHilbras
+  publisher: CN=D9797D33-23B8-42BF-9613-F96009D67122
+  publisherDisplayName: Hassan El-Deghidy
+  applicationId: OmniHilbras
+  displayName: OmniHilbras
+  backgroundColor: '#0b0b0c'
+  languages:
+    - en-US
+  capabilities:
+    - runFullTrust
+    - internetClient
+    - privateNetworkClientServer
+  minVersion: 10.0.19041.0
+  maxVersionTested: 10.0.26100.0
+  artifactName: OmniHilbras-${version}-${arch}.${ext}
 win:
   executableName: omnihilbras
   # The NSIS default ("OmniHilbras Setup 5.2.0.exe") is uploaded unchanged by our release job, while
