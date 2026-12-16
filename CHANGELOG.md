@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.2.2 — 2026-12-17
+
+A coding-agent connection kept between turns no longer dies with `write EPIPE`.
+
+- **Inbound keep-alive:** the gateway server used Node's five-second default, so an idle client
+  socket was closed while the agent still considered it reusable; its next hydration or turn write
+  failed with `write EPIPE`. The server now keeps idle connections for **five minutes**, with
+  headers allowed 305 seconds and requests 600 seconds. The previous 65-second intent was never
+  applied in this code path.
+- Applies to the dashboard, CLI clients, ZCode and every OpenAI-compatible client using the local
+  gateway; it does not change the outbound provider pool (already 120 seconds).
+
 ## 5.2.1 — 2026-12-17
 
 A provider request no longer dies when a Cloudflare-style edge resets the TLS handshake.

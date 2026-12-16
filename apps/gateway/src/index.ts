@@ -16,6 +16,7 @@ import { createApp } from './app.ts';
 import { VERSION } from './config.ts';
 import { repriceUsageCosts } from './cost-backfill.ts';
 import { repairConnectionEndpoints } from './endpoint-repair.ts';
+import { configureInboundTimeouts, type TimeoutServer } from './http-timeouts.ts';
 import { importLegacyJson, quarantineLegacyState } from './legacy-import.ts';
 import { McpRuntime } from './mcp.ts';
 import { loadModelsDevCache, modelsDevCacheStale, refreshModelsDev } from './model-prices.ts';
@@ -158,6 +159,9 @@ const server = serve({ fetch: app.fetch, hostname, port }, (info) => {
   if (bootstrapKeyPath) console.log(`Key      ${bootstrapKeyPath} (owner, shown once)`);
   if (!requireApiKey) console.log('Auth     disabled (OMNIHILBRAS_REQUIRE_API_KEY=0)');
 });
+
+// `serve` types its result as the HTTP/1.1-or-HTTP/2 union; this server is the HTTP/1.1 one.
+configureInboundTimeouts(server as unknown as TimeoutServer);
 
 server.on('error', (error: NodeJS.ErrnoException) => {
   if (error.code === 'EADDRINUSE') {
