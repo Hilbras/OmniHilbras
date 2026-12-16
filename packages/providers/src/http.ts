@@ -89,52 +89,97 @@ function originOf(input: Parameters<typeof fetch>[0]): string | undefined {
 
 /**
  * A failure that happened before the provider could answer: the socket died while the request was
- * still being written (a stale keep-alive socket the edge closed first), the TCP connect timed out,
- * or a temporary DNS failure. None of these is a provider answer, so one fresh attempt is safe.
+ * still being written (a stale keep-alive socket the edge closed first), a TLS handshake was reset,
+ * the TCP connect timed out, or a temporary DNS failure. None of these is a provider answer, so a
+ * fresh attempt is safe.
  */
-export function isTransientTransportFailure(error: unknown): boolean {
+const TRANSIENT_MESSAGE =
+  /EPIPE|ECONNRESET|ETIMEDOUT|EAI_AGAIN|Connect Timeout|socket hang up|other side closed|Client network socket disconnected|secure TLS connection/i;
+const TRANSIENT_CODE = /^(EPIPE|ECONNRESET|ETIMEDOUT|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET)$/;
+const TLS_HANDSHAKE_MESSAGE = /secure TLS connection|Client network socket disconnected/i;
+
+function errorChain(error: unknown): unknown[] {
   const seen = new Set<unknown>();
+  const chain: unknown[] = [];
   let current: unknown = error;
   for (let depth = 0; depth < 6 && current !== undefined && current !== null; depth += 1) {
     if (seen.has(current)) break;
     seen.add(current);
+    chain.push(current);
+    if (typeof current !== 'object') break;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return chain;
+}
+
+function recordMessage(current: unknown): string | undefined {
+  if (typeof current === 'string') return current;
+  if (typeof current !== 'object' || current === null) return undefined;
+  const message = (current as { message?: unknown }).message;
+  return typeof message === 'string' ? message : undefined;
+}
+
+export function isTransientTransportFailure(error: unknown): boolean {
+  for (const current of errorChain(error)) {
     if (typeof current === 'string') {
-      return /EPIPE|ECONNRESET|ETIMEDOUT|EAI_AGAIN|Connect Timeout|socket hang up|other side closed/i.test(current);
+      if (TRANSIENT_MESSAGE.test(current)) return true;
+      continue;
     }
-    if (typeof current !== 'object') return false;
-    const record = current as { message?: unknown; code?: unknown; cause?: unknown };
-    if (
-      typeof record.code === 'string' &&
-      /^(EPIPE|ECONNRESET|ETIMEDOUT|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET)$/.test(record.code)
-    ) {
-      return true;
-    }
-    if (
-      typeof record.message === 'string' &&
-      /EPIPE|ECONNRESET|ETIMEDOUT|EAI_AGAIN|Connect Timeout|socket hang up|other side closed/i.test(record.message)
-    ) {
-      return true;
-    }
-    current = record.cause;
+    if (typeof current !== 'object' || current === null) continue;
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === 'string' && TRANSIENT_CODE.test(code)) return true;
+    const message = recordMessage(current);
+    if (message && TRANSIENT_MESSAGE.test(message)) return true;
   }
   return false;
 }
 
+/** True when a provider's edge reset the TLS handshake before any response existed. */
+export function isTlsHandshakeFailure(error: unknown): boolean {
+  return errorChain(error).some((current) => {
+    const message = recordMessage(current);
+    return message !== undefined && TLS_HANDSHAKE_MESSAGE.test(message);
+  });
+}
+
 /**
- * `fetch` with the shared dispatcher, plus one retry for a failure that produced no response.
+ * `fetch` with the shared dispatcher and retries for a failure that produced no response.
  *
- * The retry is deliberately limited to errors raised **before a response exists** (this function's
+ * Retries are deliberately limited to errors raised **before a response exists** (this function's
  * await is the header phase): a GOAWAY means the stream was not answered, so re-sending it cannot
  * bill or generate twice. A failure after headers is surfaced to the adapter as a stream error.
- * A connect timeout, a stale keep-alive socket (`write EPIPE` / ECONNRESET) and a temporary DNS
- * failure get the same one-shot treatment: the provider never answered, so the only cost of
- * retrying is one more connection attempt.
+ * A stale keep-alive socket (`write EPIPE` / ECONNRESET), a connect timeout and a temporary DNS
+ * failure get one fresh attempt; a reset TLS handshake gets two, because that edge behavior is
+ * fast, intermittent and happened before the provider saw the request.
  *
  * A caller can pass its own `dispatcher` (a proxy agent from a proxy-pool connection). Retries then
  * stay on that dispatcher: falling back to the direct pool would leak a request outside the
  * configured egress.
  */
 export type ProviderRequestInit = RequestInit & { dispatcher?: unknown };
+
+async function fetchWithTransientRetries(
+  input: Parameters<typeof fetch>[0],
+  init: ProviderRequestInit,
+  dispatcher: unknown,
+  initialError: unknown,
+): Promise<Response> {
+  const attempts = isTlsHandshakeFailure(initialError) ? 3 : 2;
+  let lastError = initialError;
+  for (let attempt = 1; attempt < attempts; attempt += 1) {
+    // A short pause lets a closing keep-alive connection settle instead of handing the retry the
+    // same dead socket; the TLS case gets a longer second pause so a rate-limited edge can recover.
+    await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 200 : 700));
+    if (init.signal?.aborted === true) throw lastError;
+    try {
+      return await fetch(input, { ...init, dispatcher } as RequestInit & { dispatcher: unknown });
+    } catch (error) {
+      lastError = error;
+      if (!isTransientTransportFailure(error)) throw error;
+    }
+  }
+  throw lastError;
+}
 
 export async function providerFetch(
   input: Parameters<typeof fetch>[0],
@@ -151,13 +196,12 @@ export async function providerFetch(
     if (init.signal?.aborted === true) throw error;
     if (provided !== undefined) {
       // A proxy route has no alternate direct path to fall back to. A closing tunnel or a dead
-      // socket gets one fresh attempt through the same proxy.
+      // socket gets fresh attempts through the same proxy.
       if (isHttp2Goaway(error)) {
         return fetch(input, { ...init, dispatcher: provided } as RequestInit & { dispatcher: unknown });
       }
       if (!isTransientTransportFailure(error)) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      return fetch(input, { ...init, dispatcher: provided } as RequestInit & { dispatcher: unknown });
+      return fetchWithTransientRetries(input, init, provided, error);
     }
     if (origin && !pinned && isHttp2Goaway(error)) {
       // Pin the origin for a cooldown so the next request does not repeat the failure, and retry this
@@ -166,9 +210,6 @@ export async function providerFetch(
       return fetch(input, { ...init, dispatcher: http1Dispatcher } as RequestInit & { dispatcher: unknown });
     }
     if (!isTransientTransportFailure(error)) throw error;
-    // A fresh socket is dialled because the failed one is gone from the pool; the short pause lets a
-    // closing keep-alive connection settle instead of handing the retry the same dead socket.
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    return fetch(input, { ...init, dispatcher } as RequestInit & { dispatcher: unknown });
+    return fetchWithTransientRetries(input, init, dispatcher, error);
   }
 }

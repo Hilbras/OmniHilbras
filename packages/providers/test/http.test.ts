@@ -198,6 +198,30 @@ describe('providerFetch transient transport retry', () => {
     }
   });
 
+  it('retries a reset TLS handshake twice', async () => {
+    const original = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      if (calls < 3) {
+        throw Object.assign(new TypeError('fetch failed'), {
+          cause: Object.assign(
+            new Error('Client network socket disconnected before secure TLS connection was established'),
+            { code: 'ECONNRESET' },
+          ),
+        });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+    try {
+      const response = await providerFetch('https://tls-reset.test/v1/chat/completions', { method: 'POST' });
+      assert.equal(response.status, 200);
+      assert.equal(calls, 3);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
   it('does not retry after the caller aborted', async () => {
     const original = globalThis.fetch;
     let calls = 0;

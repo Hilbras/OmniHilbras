@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.2.1 — 2026-12-17
+
+A provider request no longer dies when a Cloudflare-style edge resets the TLS handshake.
+
+- **TLS handshake retry:** a `Client network socket disconnected before secure TLS connection was
+  established` failure is now classified as a transient transport failure. Direct and proxied
+  provider requests get two fresh attempts (200 ms then 700 ms) before the gateway reports
+  `(0 network)`, so a TokenRouter edge reset does not end the turn.
+- The retry happens while `fetch` is still waiting for response headers, before the provider can
+  answer; it cannot duplicate a completion or a charge. Existing EPIPE, connect-timeout and DNS
+  retries keep their single attempt.
+
 ## 5.2.0 — 2026-12-15
 
 One notice, three honest actions: a browser is told what npm publishes and given the command; the
