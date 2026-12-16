@@ -52,9 +52,39 @@ fourth section must stay `0` for a Store submission.
 4. **Availability**: free, all markets, Windows 10 2004 (build 19041) or later.
 5. Submit for certification. The Store runs WACK and re-signs the package.
 
-The Store artwork lives in `apps/desktop/assets/appx/` (`StoreLogo`, `Square44x44Logo`,
+The package artwork lives in `apps/desktop/assets/appx/` (`StoreLogo`, `Square44x44Logo`,
 `Square150x150Logo`, `Wide310x150Logo`, plus `LargeTile` and `SplashScreen`). Replace those files
 if the icon changes; electron-builder falls back to generic sample tiles when they are absent.
+
+The Store **listing** assets live in `apps/desktop/assets/store/`:
+
+| File | Partner Center field | Size |
+|---|---|---|
+| `screenshot-providers-1440x900.png` | Screenshots → Desktop | 1440×900 |
+| `screenshot-models-1440x900.png` | Screenshots → Desktop | 1440×900 |
+| `screenshot-token-saver-1440x900.png` | Screenshots → Desktop | 1440×900 |
+| `poster-720x1080.png` | 9:16 Poster art | 720×1080 |
+| `box-1080x1080.png` | 1:1 Box art | 1080×1080 |
+| `tile-300x300.png` | 1:1 App tile icon | 300×300 |
+
+They are applied through a **listing update** after the first certification, so the initial
+submission is not cancelled. The screenshots were captured from the local dashboard at 1440×900;
+the poster and box art are generated from `icon.png`, so regenerate them if the icon changes.
+
+## After publication
+
+Test the Store-installed build on a clean Windows 10/11 profile or VM:
+
+- install from the Store and launch it; the dashboard opens and the bundled gateway binds
+  `127.0.0.1:20198`;
+- connect one provider and make a real model call;
+- confirm the gateway data lands under the packaged `%APPDATA%` path;
+- uninstall, reinstall and confirm the app still starts (no orphaned service or port);
+- open Settings → Updates and confirm it reports Store-managed updates, with no GitHub/npm
+  download prompt.
+
+After that, add the Microsoft Store badge/link to the download page and README using
+`https://apps.microsoft.com/detail/9P7QK6C25J9F`.
 
 ## Updates and runtime
 
