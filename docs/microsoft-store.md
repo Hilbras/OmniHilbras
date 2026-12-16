@@ -17,6 +17,11 @@ From Partner Center → **OmniHilbras → Product identity** (case-sensitive):
 `ApplicationId` is chosen by the package, not assigned by Partner Center; this build uses
 `OmniHilbras`. The values live in `apps/desktop/electron-builder.yml` under `appx`.
 
+The product is under an **Individual** Partner Center account, so the public publisher is
+**Hassan El-Deghidy**, not Hilbras. Account type cannot be changed from Individual to Company;
+publishing as Hilbras would need a new Company account (DUNS or business verification), a new
+product identity and a new submission.
+
 ## Build
 
 The AppX target uses the Windows SDK (`MakeAppx`, `MakePri`), so it only builds on Windows (or
