@@ -38,6 +38,13 @@ export interface ProbeResult {
   modelMeta?: Record<string, Record<string, unknown>>;
 }
 
+function redactSecrets(text: string): string {
+  return text
+    .replace(/\b(sk|pk|rk)-[A-Za-z0-9_-]{8,}/g, '$1-***')
+    .replace(/\b((?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1***')
+    .replace(/([?&](?:key|api_key|apikey|token)=)[^&\s"]{4,}/gi, '$1***');
+}
+
 function failureDetails(
   status: number,
   body: string,
@@ -154,6 +161,10 @@ export async function probeProvider(
     const response = await doFetch(url, { headers, signal: controller.signal });
     const latencyMs = Date.now() - started;
     const text = (await response.text()).slice(0, MAX_BODY_BYTES);
+    // The raw text feeds catalog parsing; everything returned to a caller is redacted. A relay that
+    // echoes the request's Authorization header or a Gemini URL containing `?key=` must not turn a
+    // probe result into a credential copy.
+    const safeText = redactSecrets(text);
     if (!response.ok) {
       return {
         ok: false,
@@ -161,8 +172,8 @@ export async function probeProvider(
         latencyMs,
         models: [],
         mode,
-        error: text.slice(0, 200) || response.statusText,
-        ...failureDetails(response.status, text),
+        error: safeText.slice(0, 200) || response.statusText,
+        ...failureDetails(response.status, safeText),
       };
     }
     const listed = parseModelIds(text);
@@ -187,14 +198,14 @@ export async function probeProvider(
       error: aborted
         ? `The provider did not answer within ${Math.round(timeoutMs / 1000)} s.`
         : cause instanceof Error
-          ? cause.message
+          ? redactSecrets(cause.message)
           : 'the provider did not answer',
       ...(aborted
         ? {
             providerCode: 'timeout' as const,
             hint: 'The provider did not answer in time. Retry, or check that the endpoint is reachable.',
           }
-        : failureDetails(0, cause instanceof Error ? cause.message : 'the provider did not answer')),
+        : failureDetails(0, cause instanceof Error ? redactSecrets(cause.message) : 'the provider did not answer')),
     };
   } finally {
     clearTimeout(timer);
@@ -205,6 +216,16 @@ export async function probeProvider(
 export function assertProbeUrl(value: string): void {
   const url = new URL(value);
   if (url.username || url.password) throw new Error('probe endpoint must not carry credentials');
+  // Cloud metadata is never a provider; refuse it explicitly so an https spelling cannot slip past
+  // the loopback-only http rule.
+  if (
+    url.hostname === '169.254.169.254' ||
+    url.hostname === '100.100.100.200' ||
+    url.hostname === 'metadata.google.internal' ||
+    url.hostname === '[fd00:ec2::254]'
+  ) {
+    throw new Error('probe endpoint must not be a cloud metadata address');
+  }
   const loopback = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1';
   if (url.protocol === 'https:') return;
   if (url.protocol === 'http:' && loopback) return;

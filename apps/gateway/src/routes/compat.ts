@@ -21,8 +21,10 @@ import { BUILTIN_SKILLS } from '../builtin-skills.ts';
 import type { GatewayConfig } from '../config.ts';
 import { VERSION } from '../config.ts';
 import type { AppEnv } from '../context.ts';
-import { fail, type Parsed } from '../http.ts';
+import { splitCustomProviders } from '../custom-providers.ts';
+import { fail, isViewer, type Parsed } from '../http.ts';
 import { refreshConnectionCatalog } from '../kiro-catalog.ts';
+import { openMcpSecrets } from '../mcp-secrets.ts';
 import { persistModelMeta } from '../model-meta.ts';
 import {
   exportOperatorRecords,
@@ -121,10 +123,15 @@ interface AccountHealth {
 /**
  * AES-256-GCM with a scrypt-derived key. The passphrase never leaves the request.
  *
- * New envelopes use N=2^15 and record the KDF parameters so a future default can change without
- * orphaning old backups. `openBackup` accepts the old default for envelopes that carry no params.
+ * New envelopes use N=2^17 (OWASP's current floor for r=8/p=1) and record the KDF parameters so
+ * a future default can change without orphaning old backups. `openBackup` accepts the previous
+ * N=2^15 default and clamps imported parameters: before this, a crafted envelope chose its own
+ * N/r/maxmem and could ask the importer for an unbounded allocation.
  */
-const BACKUP_KDF = { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 } as const;
+const BACKUP_KDF = { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 } as const;
+const BACKUP_KDF_MIN_N = 2 ** 14;
+const BACKUP_KDF_MAX_N = 2 ** 18;
+const BACKUP_KDF_MAX_MEM = 256 * 1024 * 1024;
 
 function sealBackup(passphrase: string, payload: Loose): Loose {
   const salt = randomBytes(16);
@@ -160,7 +167,23 @@ function openBackup(passphrase: string, backup: Loose): Loose {
     throw new Error('The backup is not an OmniHilbras AES-256-GCM envelope.');
   }
   const params = backup.kdfParams && typeof backup.kdfParams === 'object' ? (backup.kdfParams as Loose) : {};
+  if (backup.kdf !== undefined && backup.kdf !== 'scrypt') {
+    throw new Error('The backup uses an unsupported KDF.');
+  }
   const N = typeof params.N === 'number' && params.N > 1 ? params.N : undefined;
+  if (N !== undefined) {
+    const r = typeof params.r === 'number' ? params.r : 8;
+    const p = typeof params.p === 'number' ? params.p : 1;
+    const maxmem = typeof params.maxmem === 'number' ? params.maxmem : 64 * 1024 * 1024;
+    // Accept the previous default through the current one; anything outside the recorded range is
+    // a malformed or hostile envelope, not a backup this build ever wrote.
+    if (!Number.isInteger(N) || N < BACKUP_KDF_MIN_N || N > BACKUP_KDF_MAX_N) {
+      throw new Error('The backup KDF parameters are outside the supported range.');
+    }
+    if (r !== 8 || p !== 1 || !Number.isFinite(maxmem) || maxmem > BACKUP_KDF_MAX_MEM) {
+      throw new Error('The backup KDF parameters are outside the supported range.');
+    }
+  }
   const key = scryptSync(
     passphrase,
     Buffer.from(backup.salt, 'base64'),
@@ -296,6 +319,14 @@ export function registerCompatRoutes(
      * as-is with its original `checkedAt`; the Test button passes `force=1`.
      */
     const force = c.req.query('force') === '1';
+    /**
+     * A viewer key is read-only: it may read a recorded check, never start one. This route probes
+     * with the stored credential and writes probe state, so a live check is an operator action.
+     */
+    const viewer = isViewer(c);
+    if (force && viewer) {
+      return fail(c, 'FORBIDDEN', 'A viewer API key cannot force a live provider check.');
+    }
     const checkedAt = nowIso();
     const results = await Promise.all(
       accounts.map(async (connection): Promise<AccountHealth> => {
@@ -312,6 +343,19 @@ export function registerCompatRoutes(
             ...(typeof stored.latencyMs === 'number' ? { latencyMs: stored.latencyMs } : {}),
             checkedAt: stored.verifiedAt,
             message: `Credential accepted · ${stored.models?.length ?? 0} models`,
+          };
+        }
+        if (viewer) {
+          // Nothing recent is recorded and a viewer may not start a check: report the last known
+          // state instead of spending the stored credential on the caller's behalf.
+          return {
+            connectionId: connection.id,
+            label: connection.label,
+            healthy: stored?.verifiedAt !== undefined,
+            checkedAt: stored?.verifiedAt ?? new Date(0).toISOString(),
+            message: stored?.verifiedAt
+              ? 'The last recorded check is older than five minutes; an owner key can refresh it.'
+              : 'A viewer API key cannot run a live check.',
           };
         }
         try {
@@ -1061,7 +1105,25 @@ export function registerCompatRoutes(
     );
     const operatorStores = exportOperatorRecords(db, vault);
     const prompts = db.prepare('SELECT * FROM prompts').all() as unknown as Loose[];
-    const mcpServers = db.prepare('SELECT * FROM mcp_servers').all() as unknown as Loose[];
+    const mcpServers = (db.prepare('SELECT * FROM mcp_servers').all() as unknown as Loose[]).map((row) => {
+      let config: Record<string, unknown> = {};
+      try {
+        config = JSON.parse(String(row.config)) as Record<string, unknown>;
+      } catch {
+        config = {};
+      }
+      // Sealed rows would otherwise be undecryptable in the destination workspace. The backup is
+      // already encrypted under the passphrase, so its payload carries plaintext and every
+      // destination seals it with its own KEK (see mergeMcpServers).
+      const opened = openMcpSecrets(config, vault);
+      if (opened.env) config.env = opened.env;
+      if (opened.headers) config.headers = opened.headers;
+      delete config.secretsSealed;
+      delete config.secretsAad;
+      delete config.envNames;
+      delete config.headerNames;
+      return { ...row, config: JSON.stringify(config) };
+    });
     const tables = dumpMirrored(db);
     const payload = {
       version: 2,
@@ -1160,10 +1222,21 @@ export function registerCompatRoutes(
       return fail(c, 'INVALID_REQUEST', 'The backup could not be opened with that passphrase.');
     }
     let report: ReturnType<typeof mergeBackupPayload>;
+    /**
+     * A backup restores data, not trust. Imported API-key roles are downgraded to viewer and
+     * imported MCP servers arrive disabled unless the caller explicitly asks to trust the file;
+     * those rows are executable configuration (a command line, a hash whose plaintext the file's
+     * author chose).
+     */
+    const trustKeys = parsed.value.trustKeys === true;
+    const trustMcp = parsed.value.trustMcp === true;
     db.exec('BEGIN IMMEDIATE');
     try {
       // Merge, never replace. Every destination row survives; the file adds only what is missing.
-      report = mergeBackupPayload(db, vault, payload);
+      report = mergeBackupPayload(db, vault, payload, { trustKeys, trustMcp });
+      // Imported custom accounts arrive under whatever id the source workspace used; register a
+      // manifest for each derived id and split any legacy `openai-compatible` rows by endpoint.
+      splitCustomProviders(db, registry);
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
@@ -1179,6 +1252,9 @@ export function registerCompatRoutes(
       : 0;
     return c.json({
       mode: 'merge',
+      // How the trusted-file decision was applied, so the UI can explain why a restored key reads
+      // read-only and a restored MCP server shows as off.
+      safety: { importedKeysAreViewers: !trustKeys, importedMcpDisabled: !trustMcp },
       connections: report.connections.added,
       strategies: 0,
       aliases: 0,
@@ -1415,6 +1491,8 @@ export function registerCompatRoutes(
   });
 
   app.get('/v1/connections/:id/quota', async (c) => {
+    // A quota read calls the provider's meter with the stored credential: an operator action.
+    if (isViewer(c)) return fail(c, 'FORBIDDEN', 'A viewer API key cannot read a live provider quota.');
     const connection = listConnections(db).find((item) => item.id === c.req.param('id'));
     if (!connection) return fail(c, 'NOT_FOUND', 'Connection not found.');
     const manifest = registry?.get(connection.providerId);

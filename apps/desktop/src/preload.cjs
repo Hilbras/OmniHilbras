@@ -1,13 +1,23 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-function argument(prefix) {
-  const value = process.argv.find((entry) => entry.startsWith(prefix));
-  return value ? value.slice(prefix.length) : '';
+/**
+ * The token and gateway URL arrive over synchronous IPC, not command-line arguments.
+ *
+ * Renderer argv is world-readable through /proc/<pid>/cmdline, so passing the owner token there
+ * let any local user act as the dashboard owner. The main process answers only this window's own
+ * frame.
+ */
+let gatewayConfig = { token: '', gatewayUrl: '' };
+try {
+  gatewayConfig = ipcRenderer.sendSync('desktop:gateway-config') || gatewayConfig;
+} catch {
+  // The main process is not ready; the bridge still loads and the dashboard reports the gateway
+  // as unreachable instead of failing to start.
 }
 
 contextBridge.exposeInMainWorld('omniDesktop', {
-  dashboardToken: argument('--omnihilbras-token='),
-  gatewayUrl: argument('--omnihilbras-gateway='),
+  dashboardToken: gatewayConfig.token,
+  gatewayUrl: gatewayConfig.gatewayUrl,
   platform: process.platform,
   copy: (text) => ipcRenderer.invoke('desktop:copy', text),
   restartGateway: () => ipcRenderer.invoke('desktop:restart-gateway'),

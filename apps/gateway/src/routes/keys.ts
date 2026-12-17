@@ -4,7 +4,7 @@ import { createApiKey, listApiKeys, revokeApiKey } from '@omnihilbras/core';
 import type { Database } from '@omnihilbras/state';
 import { z } from 'zod';
 import type { AppEnv } from '../context.ts';
-import { fail, readJson } from '../http.ts';
+import { fail, readJson, requireOwner } from '../http.ts';
 import { requireApiKeyEnabled, v4ApiKeys } from '../v4.ts';
 
 /**
@@ -54,11 +54,15 @@ export function registerKeyRoutes(app: OpenAPIHono<AppEnv>, db: Database): void 
       object: 'list' as const,
       data: listApiKeys(db),
       keys: v4ApiKeys(db),
-      requireApiKey: requireApiKeyEnabled(db),
+      // The effective value, not the stored one: with OMNIHILBRAS_REQUIRE_API_KEY unset the gateway
+      // enforces auth even though the v4 toggle was never touched.
+      requireApiKey: c.get('authEnforced') ?? requireApiKeyEnabled(db),
     }),
   );
 
   app.post('/v1/keys', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readJson(c, apiKeyCreateRequestSchema);
     if (!parsed.ok) return parsed.response;
     const created = createApiKey(db, parsed.value);
@@ -74,6 +78,8 @@ export function registerKeyRoutes(app: OpenAPIHono<AppEnv>, db: Database): void 
    * "clear this limit".
    */
   app.patch('/v1/keys/:id', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readJson(c, limitPatchSchema);
     if (!parsed.ok) return parsed.response;
     const id = c.req.param('id');
@@ -129,6 +135,8 @@ export function registerKeyRoutes(app: OpenAPIHono<AppEnv>, db: Database): void 
   });
 
   app.delete('/v1/keys/:id', (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     if (!revokeApiKey(db, c.req.param('id'))) return fail(c, 'NOT_FOUND', 'API key not found.');
     return c.body(null, 204);
   });

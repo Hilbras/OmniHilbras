@@ -53,6 +53,43 @@ export function formatLastUsed(value: string, now = Date.now()): string {
   return new Date(at).toLocaleDateString();
 }
 
+/**
+ * The card for a provider the catalog does not know: a custom endpoint with its own derived id.
+ *
+ * Every value is a placeholder except the endpoint. The merge below overlays the measured values
+ * exactly as it does for catalog cards.
+ */
+function customProviderCard(id: string, accounts: GatewayConnection[]): ProviderRecord {
+  const first = accounts[0];
+  const endpoint = first?.endpoint ?? '';
+  let host = '';
+  try {
+    host = new URL(endpoint).host;
+  } catch {
+    host = '';
+  }
+  const name = first?.name?.trim() || (host ? `Custom · ${host}` : 'Custom endpoint');
+  return {
+    id,
+    name,
+    description: 'An OpenAI-compatible provider connected to the local gateway.',
+    category: 'Custom endpoint',
+    group: 'custom',
+    status: 'available',
+    auth: 'API key',
+    models: '—',
+    latency: '—',
+    requests: '0',
+    lastUsed: 'never',
+    health: 0,
+    color: '#9c9584',
+    initial: (name[0] ?? 'C').toUpperCase(),
+    endpoint,
+    modelList: [],
+    tools: true,
+  };
+}
+
 export function mergeGatewayConnections(
   providers: ProviderRecord[],
   connections: GatewayConnection[],
@@ -68,7 +105,20 @@ export function mergeGatewayConnections(
     connectionsByProvider.set(connection.providerId, list);
   }
   const healthByProvider = new Map(health?.providers.map((provider) => [provider.providerId, provider]));
-  return providers.map((provider) => {
+  // The gateway gives every custom endpoint its own provider id, and that id has no catalog entry.
+  // Without a synthesized card the custom accounts would be invisible on this page; the generic
+  // "Custom endpoint" card cannot stand in, because one card cannot describe two endpoints.
+  const known = new Set<string>();
+  for (const provider of providers) {
+    known.add(provider.id);
+    if (provider.catalogId) known.add(provider.catalogId);
+    if (provider.connectionProviderId) known.add(provider.connectionProviderId);
+  }
+  const synthesized = [...connectionsByProvider.keys()]
+    .filter((id) => !known.has(id))
+    .sort()
+    .map((id) => customProviderCard(id, connectionsByProvider.get(id) ?? []));
+  return [...providers, ...synthesized].map((provider) => {
     // `connectionProviderId` first: a card that genuinely shares another card's account names its
     // owner there. No card does today — Cline and ClinePass are separate accounts with their own
     // connections — but the mechanism stays because it is the difference between sharing deliberately

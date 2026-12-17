@@ -19,6 +19,11 @@ function safeEqual(a: string, b: string): boolean {
 export interface AuthOptions {
   db: Database;
   dashboardToken?: string;
+  /**
+   * Evaluated per request, so the dashboard's auth toggle can turn enforcement on without a
+   * restart. Absent means "always enforce" for callers that mount this middleware conditionally.
+   */
+  require?: () => boolean;
 }
 
 /**
@@ -28,6 +33,12 @@ export interface AuthOptions {
  */
 export function authMiddleware(options: AuthOptions) {
   return createMiddleware<AppEnv>(async (c, next) => {
+    const enforced = options.require ? options.require() : true;
+    c.set('authEnforced', enforced);
+    if (!enforced) {
+      await next();
+      return;
+    }
     const path = new URL(c.req.url).pathname;
     if (PUBLIC_PATHS.has(path)) {
       await next();

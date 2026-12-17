@@ -1,5 +1,68 @@
 # Changelog
 
+## 5.3.0 — 2026-12-18
+
+Custom endpoints are providers of their own, and the local control surfaces were hardened end to
+end after a red-team pass over the gateway, dashboard, desktop shell, updater and backups.
+
+- **One custom endpoint is one provider.** Every custom endpoint used to be stored under the
+  generic `openai-compatible` id, so two endpoints appeared as one "Custom endpoint" provider with
+  two accounts — one endpoint and one model list standing in for both. The provider id is now
+  derived from the endpoint URL (`custom-<host>[-port]-<hash>`), stable across trailing slashes and
+  case. Different endpoints become different provider cards; a second key for the same endpoint is
+  still a second account of that provider. Routing, probes, quota, health and `/v1/providers`
+  resolve the derived id through a manifest cloned from the generic wire.
+- **Existing rows are split on boot.** Connections saved under `openai-compatible` are rewritten by
+  endpoint at startup and after a backup import; the migration is idempotent, and a derived id
+  imported from another workspace gets its manifest registered. A row with no endpoint is left as
+  the generic default.
+- **The dashboard renders a card and a detail page per derived provider.** Without a synthesized
+  card the custom accounts would be invisible on the Providers page; the detail route keeps the id
+  from the path, so one endpoint's page lists only that endpoint's accounts.
+- **The dashboard proxy is same-origin only.** `dashboard:serve`, the Vite dev proxy and the legacy
+  UI proxy attached the per-launch owner token to every `/v1` request and rewrote `Origin`, so any
+  web page the user visited could export the workspace (decrypted provider credentials and OAuth
+  tokens under a passphrase of the attacker's choosing), mint an owner key, stop the gateway, or
+  run a command through an MCP stdio server. The proxies now refuse a non-loopback Host and a
+  foreign `Origin`/`Referer`/`Sec-Fetch-Site`, attach the token only to the proxied routes, and no
+  longer rewrite `Origin` for a foreign caller. JSON routes require `application/json`, and the
+  gateway refuses browser cross-site requests that carry no Origin.
+- **The role model is enforced.** `owner` is required to issue or revoke API keys and to configure
+  MCP servers (a server config is a command line). A viewer can no longer force a live provider
+  check, read a live quota, or read MCP `args`, endpoint userinfo, webhook URLs and provider error
+  bodies; those are redacted. `requireApiKey` is evaluated per request and `/v1/keys` reports the
+  effective value instead of a stored flag that nothing read.
+- **The desktop owner token left renderer argv.** It is delivered over sender-validated
+  synchronous IPC to the preload, not passed as `--omnihilbras-token=` (readable by any local user
+  through `/proc/<pid>/cmdline`). The `app://` CSP pins `connect-src` to the gateway port and the
+  blanket `access-control-allow-origin: *` is gone.
+- **The updater asks in the main process.** An unsigned artifact needs a native confirmation
+  dialog; the renderer-supplied `allowUnsigned` is ignored. A feed may only name an artifact on the
+  feed's own origin, the Linux package downloads into a private `mkdtemp` directory with an
+  exclusive 0600 create, and it is re-hashed immediately before the system installer opens it.
+- **Backups restore data, not trust.** Imported API keys arrive as `viewer` and imported MCP
+  servers arrive disabled unless the caller explicitly passes `trustKeys`/`trustMcp`; the response
+  reports both decisions. Export uses scrypt `N=2^17`; import accepts only the recorded range of
+  KDF parameters, so a crafted envelope cannot ask for an unbounded allocation.
+- **MCP `env` and `headers` are sealed** with the credential vault (a random per-record AAD, names
+  still readable); backups carry them as plaintext under the backup passphrase and the destination
+  re-seals them with its own KEK. The v4 `secrets.key`/`secrets.enc.json` files are removed after a
+  successful migration.
+- **Provider egress handles redirects itself.** At most three hops, only GET/HEAD without a body,
+  never https→http, never a cloud metadata host; credential headers are stripped on any origin
+  change, and probe bodies are redacted before they are returned or stored. The MCP HTTP client uses
+  the same path.
+- **A crashing stdio MCP server no longer kills the gateway.** A process that exits during the
+  handshake used to raise an uncaught `EPIPE` on its stdin pipe and terminate the gateway — with
+  the server still enabled, every chat restarted the crash. Pipe errors now fail the session, and
+  the row records the provider's error.
+- **Dashboard hardening:** CSP, `X-Frame-Options: DENY` and `nosniff` on the shell; a malformed
+  percent-escape answers 400 instead of terminating the server; static containment uses
+  `path.relative`.
+- New regression coverage: same-origin proxy rules, JSON-only bodies, role enforcement, viewer
+  redaction, sealed MCP secrets, backup import downgrades, the EPIPE crash, and custom endpoints as
+  separate providers.
+
 ## 5.2.4 — 2026-12-17
 
 A provider with several accounts now resolves a model test or a routed target against the account

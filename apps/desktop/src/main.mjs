@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, extname, join, resolve, sep } from 'node:path';
@@ -9,6 +9,7 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  dialog,
   ipcMain,
   Menu,
   nativeImage,
@@ -43,8 +44,18 @@ const MIME = {
   '.woff2': 'font/woff2',
   '.ico': 'image/x-icon',
 };
-const CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:*;";
+/**
+ * The renderer talks to the local gateway directly, so `connect-src` names that one origin.
+ * `gatewayPort` is defined below; this is a function because the port is resolved at startup.
+ */
+function contentSecurityPolicy() {
+  return (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
+    "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; " +
+    `connect-src 'self' http://127.0.0.1:${gatewayPort} ws://127.0.0.1:${gatewayPort}; ` +
+    "object-src 'none'; base-uri 'none'; frame-ancestors 'none';"
+  );
+}
 
 let mainWindow;
 let tray;
@@ -155,8 +166,7 @@ async function serveApp(request) {
     return new Response(data, {
       headers: {
         'content-type': MIME[extname(target).toLowerCase()] ?? 'application/octet-stream',
-        'content-security-policy': CSP,
-        'access-control-allow-origin': '*',
+        'content-security-policy': contentSecurityPolicy(),
       },
     });
   } catch {
@@ -164,8 +174,7 @@ async function serveApp(request) {
     return new Response(index, {
       headers: {
         'content-type': MIME['.html'],
-        'content-security-policy': CSP,
-        'access-control-allow-origin': '*',
+        'content-security-policy': contentSecurityPolicy(),
       },
     });
   }
@@ -326,10 +335,6 @@ function createWindow() {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
-      additionalArguments: [
-        `--omnihilbras-token=${dashboardToken}`,
-        `--omnihilbras-gateway=http://127.0.0.1:${gatewayPort}`,
-      ],
     },
   });
 
@@ -427,9 +432,10 @@ async function boot() {
     }
   }
   protocol.handle(SCHEME, serveApp);
+  // Handlers first: the preload asks for the gateway config while the window loads.
+  registerIpc();
   createWindow();
   createTray();
-  registerIpc();
   setupUpdater();
   app.on('activate', () => showWindow());
   if (!smoke && desktopSettings.autoStartGateway) {
@@ -497,6 +503,7 @@ let updater;
 let updateState = { status: 'idle' };
 let pendingDebFile;
 let pendingDebPath = '';
+let pendingDebSha = '';
 let pendingZipFile;
 let feedSource = 'github';
 let feedBaseUrl = `${RELEASE_URL}/download/`;
@@ -697,6 +704,16 @@ async function downloadDebUpdate() {
     throw new Error('The update feed did not provide a checksum for the .deb.');
   }
   const url = new URL(pendingDebFile.url, feedBaseUrl).toString();
+  /**
+   * A feed may name an artifact on any host, and the checksum comes from the same feed. Keep the
+   * package on the feed's own origin: otherwise a feed compromise (or a loopback test feed) turns
+   * into a download from an unrelated origin that the checksum cannot distinguish.
+   */
+  const feedOrigin = new URL(feedBaseUrl);
+  const artifact = new URL(url);
+  if (artifact.origin !== feedOrigin.origin) {
+    throw new Error('The update feed listed its package on a different host than the feed itself.');
+  }
   publishUpdate({ status: 'downloading', percent: 0 });
   const response = await fetch(url);
   if (!response.ok) throw new Error(`The .deb download failed with HTTP ${response.status}.`);
@@ -714,9 +731,18 @@ async function downloadDebUpdate() {
   const buffer = Buffer.concat(chunks);
   const digest = createHash('sha512').update(buffer).digest('base64');
   if (digest !== pendingDebFile.sha512) throw new Error('The downloaded .deb did not match the feed checksum.');
-  const target = join(app.getPath('temp'), `OmniHilbras-${version}-amd64.deb`);
-  writeFileSync(target, buffer);
+  /**
+   * A private temporary directory, a fresh name that cannot traverse, and an exclusive create.
+   *
+   * The old path was `temp/OmniHilbras-<feed version>-amd64.deb`: the version is feed-controlled
+   * (path separators included), and `writeFileSync` followed a pre-planted symlink.
+   */
+  const versionSegment = version.replace(/[^0-9A-Za-z.+_-]/g, '_');
+  const directory = mkdtempSync(join(app.getPath('temp'), 'omnihilbras-update-'));
+  const target = join(directory, `OmniHilbras-${versionSegment}-amd64.deb`);
+  writeFileSync(target, buffer, { mode: 0o600, flag: 'wx' });
   pendingDebPath = target;
+  pendingDebSha = pendingDebFile.sha512;
   return publishUpdate({ status: 'downloaded', canInstall: true, installMethod: 'deb' });
 }
 
@@ -736,15 +762,38 @@ async function downloadUpdate() {
   }
 }
 
-async function installUpdate(options = {}) {
+async function installUpdate() {
   if (store.kind !== 'none') throw new Error(storeUpdateReason(store));
   if (updateState.status !== 'downloaded') throw new Error('No downloaded update is ready to install.');
   const trust = updateTrust();
-  if (!trust.signed && options?.allowUnsigned !== true) {
-    throw new Error(`${trust.reason} Confirm that you want to install an unverified update.`);
+  /**
+   * Consent is a native dialog owned by the main process.
+   *
+   * This used to be a renderer-supplied `allowUnsigned` flag plus a React dialog, so any script
+   * running in the window could install a feed-supplied artifact without the person seeing a
+   * question. The renderer can start the install; only the keyboard can confirm it.
+   */
+  if (!trust.signed) {
+    if (!mainWindow || mainWindow.isDestroyed()) throw new Error('There is no window to confirm the update.');
+    const choice = await dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      buttons: ['Cancel', 'Install'],
+      defaultId: 0,
+      cancelId: 0,
+      title: 'Install unverified update?',
+      message: `Install OmniHilbras ${updateState.version ?? 'update'}?`,
+      detail: `${trust.reason}\n\nOnly continue if you trust where this update came from.`,
+    });
+    if (choice.response !== 1) throw new Error('The update was not installed.');
   }
   if (updateState.installMethod === 'deb') {
     if (!pendingDebPath) throw new Error('The downloaded .deb is no longer available.');
+    // Re-hash immediately before handing the path to the system installer: the file lives in a
+    // private temp dir, but nothing between download and install may rewrite it unnoticed.
+    const bytes = await readFile(pendingDebPath);
+    if (createHash('sha512').update(bytes).digest('base64') !== pendingDebSha) {
+      throw new Error('The downloaded package changed on disk before it could be installed.');
+    }
     publishUpdate({ status: 'installing' });
     quitting = true;
     await stopGateway().catch(() => undefined);
@@ -818,7 +867,10 @@ function setupUpdater() {
   ipcMain.handle('desktop:update-state', () => updateState);
   ipcMain.handle('desktop:update-check', () => checkForUpdates(true));
   ipcMain.handle('desktop:update-download', () => downloadUpdate());
-  ipcMain.handle('desktop:update-install', (_event, options) => installUpdate(options));
+  ipcMain.handle('desktop:update-install', (event) => {
+    requireMainWindow(event);
+    return installUpdate();
+  });
   ipcMain.handle('desktop:update-open-store', () => openUpdateStore());
   ipcMain.handle('desktop:update-open-release', () => shell.openExternal(RELEASE_URL));
 }
@@ -832,6 +884,21 @@ function requireMainWindow(event) {
 }
 
 function registerIpc() {
+  /**
+   * The per-launch dashboard token and gateway URL reach the preload over synchronous IPC.
+   *
+   * They used to be appended to the renderer's command line (`--omnihilbras-token=…`), which is
+   * world-readable through /proc/<pid>/cmdline on Linux — any local user could take over the
+   * gateway. The handler answers only the app's own main frame.
+   */
+  ipcMain.on('desktop:gateway-config', (event) => {
+    const frame = event.senderFrame;
+    const trusted =
+      fromMainWindow(event) && (frame === undefined || frame === null || frame.url.startsWith(`${SCHEME}://${HOST}/`));
+    event.returnValue = trusted
+      ? { token: dashboardToken, gatewayUrl: `http://127.0.0.1:${gatewayPort}` }
+      : { token: '', gatewayUrl: '' };
+  });
   ipcMain.handle('desktop:copy', (event, value) => {
     requireMainWindow(event);
     if (typeof value !== 'string') throw new Error('copy expects a string');

@@ -10,5 +10,7 @@ export type AppEnv = {
   Variables: {
     requestId: string;
     principal?: Principal;
+    /** Whether API-key auth was enforced for this request (reported by `/v1/keys`). */
+    authEnforced?: boolean;
   };
 };

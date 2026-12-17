@@ -1,5 +1,6 @@
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import { guardrailInputSchema, mcpServerInputSchema } from '@omnihilbras/contract';
+import type { CredentialVault } from '@omnihilbras/core';
 import {
   activatePrompt,
   createGuardrail,
@@ -16,8 +17,10 @@ import {
 import type { Database } from '@omnihilbras/state';
 import { z } from 'zod';
 import type { AppEnv } from '../context.ts';
-import { fail, readJson } from '../http.ts';
+import { fail, isViewer, readJson, requireOwner } from '../http.ts';
 import type { McpRuntime } from '../mcp.ts';
+import { openMcpSecrets, sealMcpSecrets } from '../mcp-secrets.ts';
+import { redactUrlUserinfo } from '../v4.ts';
 
 const patchSchema = z.object({ enabled: z.boolean() });
 
@@ -152,15 +155,20 @@ type McpRow = {
   created_at: string;
 };
 
-function v4McpServer(row: McpRow): Record<string, unknown> {
+function v4McpServer(row: McpRow, options: { redactSecrets?: boolean } = {}): Record<string, unknown> {
   let config: Record<string, unknown> = {};
   try {
     config = JSON.parse(row.config) as Record<string, unknown>;
   } catch {
     config = {};
   }
+  const redact = options.redactSecrets === true;
   const headers = (config.headers ?? {}) as Record<string, string>;
   const env = (config.env ?? {}) as Record<string, string>;
+  // Sealed rows keep the names as arrays; legacy rows still hold the values.
+  const headerNames = Array.isArray(config.headerNames) ? (config.headerNames as string[]) : Object.keys(headers);
+  const envNames = Array.isArray(config.envNames) ? (config.envNames as string[]) : Object.keys(env);
+  const rawArgs = Array.isArray(config.args) ? config.args : [];
   const observed = Array.isArray(config.tools_observed)
     ? (config.tools_observed as Array<{ name: string; description?: string }>)
     : undefined;
@@ -171,18 +179,19 @@ function v4McpServer(row: McpRow): Record<string, unknown> {
     transport: row.transport,
     enabled: row.enabled === 1,
     ...(typeof config.command === 'string' ? { command: config.command } : {}),
-    args: Array.isArray(config.args) ? config.args : [],
+    // A stdio argv can carry an API key (`--token=…`); a viewer gets the count, not the values.
+    ...(redact ? (rawArgs.length > 0 ? { argCount: rawArgs.length } : {}) : { args: rawArgs }),
     ...(typeof config.cwd === 'string' ? { cwd: config.cwd } : {}),
-    ...(typeof config.url === 'string' ? { url: config.url } : {}),
+    ...(typeof config.url === 'string' ? { url: redactUrlUserinfo(config.url) } : {}),
     toolPolicy: (config.tools ?? {}) as Record<string, unknown>,
     timeoutMs: typeof config.timeoutMs === 'number' ? config.timeoutMs : 30_000,
-    headerNames: Object.keys(headers),
-    envNames: Object.keys(env),
+    headerNames,
+    envNames,
     // A successful handshake is what "connected" means here; the badge lists the observed tool names.
     connected: observed !== undefined && !lastError,
     ...(observed ? { tools: observed.map((tool) => tool.name), toolCount: observed.length } : {}),
     ...(typeof config.last_tested_at === 'string' ? { lastCheckedAt: config.last_tested_at } : {}),
-    ...(lastError ? { lastError } : {}),
+    ...(lastError && !redact ? { lastError } : {}),
     createdAt: row.created_at,
     updatedAt: row.created_at,
   };
@@ -203,24 +212,35 @@ const mcpPutSchema = z.object({
   timeoutMs: z.number().int().positive().optional(),
 });
 
-export function registerMcpRoutes(app: OpenAPIHono<AppEnv>, db: Database, mcp?: McpRuntime): void {
+export function registerMcpRoutes(
+  app: OpenAPIHono<AppEnv>,
+  db: Database,
+  mcp?: McpRuntime,
+  vault?: CredentialVault,
+): void {
   app.get('/v1/mcp/servers', (c) => {
     const rows = db.prepare('SELECT * FROM mcp_servers ORDER BY name ASC').all() as unknown as McpRow[];
     return c.json({
       object: 'list' as const,
-      data: rows.map(v4McpServer),
+      data: rows.map((row) => v4McpServer(row, { redactSecrets: isViewer(c) })),
       enabled: true,
     });
   });
 
   app.post('/v1/mcp/servers', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readJson(c, mcpServerInputSchema);
     if (!parsed.ok) return parsed.response;
-    return c.json(createMcpServer(db, parsed.value), 201);
+    // `env`/`headers` are credentials; the vault seals them before the row is written.
+    const input = { ...parsed.value, config: sealMcpSecrets(parsed.value.config, vault) };
+    return c.json(createMcpServer(db, input), 201);
   });
 
   /** The v4 editor's Save: upsert by the id the operator already has. */
   app.put('/v1/mcp/servers/:id', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readJson(c, mcpPutSchema);
     if (!parsed.ok) return parsed.response;
     const id = c.req.param('id');
@@ -233,11 +253,24 @@ export function registerMcpRoutes(app: OpenAPIHono<AppEnv>, db: Database, mcp?: 
       } catch {
         config = {};
       }
+      // Editing one of env/headers must keep the other: open the sealed record, drop the envelope
+      // and merge the form's values, then seal the result again below.
+      if ((input.env !== undefined || input.headers !== undefined) && vault) {
+        const opened = openMcpSecrets(config, vault);
+        delete config.secretsSealed;
+        delete config.secretsAad;
+        delete config.envNames;
+        delete config.headerNames;
+        if (opened.env) config.env = opened.env;
+        if (opened.headers) config.headers = opened.headers;
+      }
     }
-    for (const key of ['command', 'args', 'env', 'cwd', 'url', 'tools', 'timeoutMs'] as const) {
+    for (const key of ['command', 'args', 'cwd', 'url', 'tools', 'timeoutMs'] as const) {
       if (input[key] !== undefined) config[key] = input[key];
     }
+    if (input.env !== undefined) config.env = input.env;
     if (input.headers !== undefined) config.headers = input.headers;
+    const stored = sealMcpSecrets(config, vault);
     const name = input.name ?? existing?.name ?? id;
     const transport = input.transport ?? (existing?.transport as 'stdio' | 'http' | undefined) ?? 'stdio';
     const enabled = input.enabled === undefined ? (existing?.enabled ?? 1) : input.enabled ? 1 : 0;
@@ -245,14 +278,14 @@ export function registerMcpRoutes(app: OpenAPIHono<AppEnv>, db: Database, mcp?: 
       db.prepare('UPDATE mcp_servers SET name = ?, transport = ?, config = ?, enabled = ? WHERE id = ?').run(
         name,
         transport,
-        JSON.stringify(config),
+        JSON.stringify(stored),
         enabled,
         id,
       );
     } else {
       db.prepare(
         'INSERT INTO mcp_servers (id, name, transport, config, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-      ).run(id, name, transport, JSON.stringify(config), enabled, new Date().toISOString());
+      ).run(id, name, transport, JSON.stringify(stored), enabled, new Date().toISOString());
     }
     const saved = db.prepare('SELECT * FROM mcp_servers WHERE id = ?').get(id) as unknown as McpRow;
     return c.json(v4McpServer(saved));
@@ -265,6 +298,8 @@ export function registerMcpRoutes(app: OpenAPIHono<AppEnv>, db: Database, mcp?: 
    * proves nothing. The page prints the error beside the row.
    */
   app.post('/v1/mcp/servers/:id/test', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const row = db.prepare('SELECT * FROM mcp_servers WHERE id = ?').get(c.req.param('id')) as unknown as
       | McpRow
       | undefined;
@@ -289,6 +324,8 @@ export function registerMcpRoutes(app: OpenAPIHono<AppEnv>, db: Database, mcp?: 
   });
 
   app.patch('/v1/mcp/servers/:id', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readJson(c, patchSchema);
     if (!parsed.ok) return parsed.response;
     if (!setMcpServerEnabled(db, c.req.param('id'), parsed.value.enabled)) {
@@ -298,6 +335,8 @@ export function registerMcpRoutes(app: OpenAPIHono<AppEnv>, db: Database, mcp?: 
   });
 
   app.delete('/v1/mcp/servers/:id', (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     if (!deleteMcpServer(db, c.req.param('id'))) return fail(c, 'NOT_FOUND', 'MCP server not found.');
     return c.body(null, 204);
   });
@@ -327,8 +366,13 @@ export function registerGuardrailRoutes(app: OpenAPIHono<AppEnv>, db: Database):
   });
 }
 
-export function registerResourceRoutes(app: OpenAPIHono<AppEnv>, db: Database, mcp?: McpRuntime): void {
+export function registerResourceRoutes(
+  app: OpenAPIHono<AppEnv>,
+  db: Database,
+  mcp?: McpRuntime,
+  vault?: CredentialVault,
+): void {
   registerPromptRoutes(app, db);
-  registerMcpRoutes(app, db, mcp);
+  registerMcpRoutes(app, db, mcp, vault);
   registerGuardrailRoutes(app, db);
 }

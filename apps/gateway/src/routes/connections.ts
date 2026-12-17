@@ -20,6 +20,7 @@ import { effectiveBaseUrl, listKiroModels, type ProviderRegistry, probeProvider 
 import type { Database } from '@omnihilbras/state';
 import { z } from 'zod';
 import type { AppEnv } from '../context.ts';
+import { CUSTOM_WIRE_PROVIDER, customProviderForEndpoint, isCustomProviderId } from '../custom-providers.ts';
 import { fail, readJson } from '../http.ts';
 import { refreshConnectionCatalog } from '../kiro-catalog.ts';
 import { persistModelMeta } from '../model-meta.ts';
@@ -193,19 +194,36 @@ export function registerConnectionRoutes(
     if (!manifest) return fail(c, 'NOT_SUPPORTED', 'This provider has no manifest.');
     const id = parsed.value.id ?? newId('conn');
     const existing = parsed.value.id ? getConnection(db, id) : undefined;
-    if (existing && existing.providerId !== manifest.id) {
-      return fail(c, 'CONFLICT', 'That connection belongs to a different provider.');
+    /**
+     * The endpoint decides which provider a custom account belongs to.
+     *
+     * Resolve it before the manifest: saving the "Custom endpoint" card used to store every endpoint
+     * under the generic `openai-compatible` id, so two endpoints appeared as one provider with two
+     * accounts. `customProviderForEndpoint` derives a stable id from the URL and registers its
+     * manifest; an ordinary provider is unchanged.
+     */
+    const endpoint = effectiveBaseUrl(
+      manifest.baseUrl,
+      parsed.value.endpoint ??
+        (typeof existing?.endpoint === 'string' && existing.endpoint ? existing.endpoint : undefined),
+    );
+    const providerManifest =
+      (manifest.id === CUSTOM_WIRE_PROVIDER ? customProviderForEndpoint(registry, endpoint) : undefined) ?? manifest;
+    if (existing && existing.providerId !== providerManifest.id) {
+      // An endpoint edit can move a custom account between derived providers; that is the point of
+      // the split. An explicit id from a different real provider is still a conflict.
+      const ownedByCustom = existing.providerId === CUSTOM_WIRE_PROVIDER || isCustomProviderId(existing.providerId);
+      if (!ownedByCustom && existing.providerId !== providerId) {
+        return fail(c, 'CONFLICT', 'That connection belongs to a different provider.');
+      }
+      db.prepare('UPDATE connections SET provider_id = ? WHERE id = ?').run(providerManifest.id, id);
     }
     // Edit keeps the catalog, health and other opaque fields this route does not understand; the
     // save only replaces the endpoint, policy and credential it was given. Rebuilding `data` from
     // scratch on a create is fine; on an edit it would throw away the account's model list.
     const data: Record<string, unknown> = {
       ...(existing ? (readConnectionData(db, id) ?? {}) : {}),
-      endpoint: effectiveBaseUrl(
-        manifest.baseUrl,
-        parsed.value.endpoint ??
-          (typeof existing?.endpoint === 'string' && existing.endpoint ? existing.endpoint : undefined),
-      ),
+      endpoint,
       ...(parsed.value.proxyPool ? { proxyPool: parsed.value.proxyPool } : {}),
       ...(parsed.value.modelPolicy ? { modelPolicy: parsed.value.modelPolicy } : {}),
     };
@@ -222,7 +240,11 @@ export function registerConnectionRoutes(
           id,
           {
             label: parsed.value.name ?? existing.label,
-            authType: key ? 'api-key' : parsed.value.credential === 'none' ? manifest.authType : existing.authType,
+            authType: key
+              ? 'api-key'
+              : parsed.value.credential === 'none'
+                ? providerManifest.authType
+                : existing.authType,
             priority: parsed.value.priority ?? existing.priority,
           },
           data,
@@ -230,9 +252,9 @@ export function registerConnectionRoutes(
       : createConnection(
           db,
           {
-            providerId: manifest.id,
-            label: parsed.value.name ?? manifest.name,
-            authType: key ? 'api-key' : manifest.authType,
+            providerId: providerManifest.id,
+            label: parsed.value.name ?? providerManifest.name,
+            authType: key ? 'api-key' : providerManifest.authType,
             ...(parsed.value.priority === undefined ? {} : { priority: parsed.value.priority }),
           },
           data,
@@ -244,12 +266,12 @@ export function registerConnectionRoutes(
         // with the URL the operator typed, and probing localhost:8000 would fail a working account.
         // A v4-imported origin is repaired against the manifest's API prefix first.
         const baseUrl = effectiveBaseUrl(
-          manifest.baseUrl,
+          providerManifest.baseUrl,
           typeof data.endpoint === 'string' && data.endpoint ? data.endpoint : undefined,
         );
         const probe = await probeProvider(
-          manifestProbeTarget(manifest, { baseUrl, apiKey: key }),
-          manifestProbeOptions(manifest),
+          manifestProbeTarget(providerManifest, { baseUrl, apiKey: key }),
+          manifestProbeOptions(providerManifest),
         );
         storeProbeOutcome(db, id, probe);
       } catch {

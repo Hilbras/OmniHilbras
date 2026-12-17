@@ -19,7 +19,7 @@ import {
 import type { Database } from '@omnihilbras/state';
 import { z } from 'zod';
 import type { AppEnv } from '../context.ts';
-import { fail, readJson } from '../http.ts';
+import { fail, isViewer, readJson } from '../http.ts';
 
 const enableSchema = z.object({ enabled: z.boolean() });
 const batchPatchSchema = z.object({
@@ -32,7 +32,27 @@ export function registerPipelineRoutes(
   db: Database,
   vault: CredentialVault | undefined,
 ): void {
-  app.get('/v1/webhooks', (c) => c.json({ object: 'list' as const, data: listWebhooks(db) }));
+  app.get('/v1/webhooks', (c) => {
+    const data = listWebhooks(db);
+    if (!isViewer(c)) return c.json({ object: 'list' as const, data });
+    /**
+     * A webhook URL is a secret: Slack/Discord paths and query strings authenticate the poster.
+     * A viewer gets the origin so it can tell destinations apart, not a URL it could post to.
+     */
+    return c.json({
+      object: 'list' as const,
+      data: data.map((webhook) => ({
+        ...webhook,
+        url: (() => {
+          try {
+            return new URL(webhook.url).origin;
+          } catch {
+            return '(redacted)';
+          }
+        })(),
+      })),
+    });
+  });
 
   app.post('/v1/webhooks', async (c) => {
     const parsed = await readJson(c, webhookInputSchema);

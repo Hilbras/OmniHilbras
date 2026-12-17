@@ -185,6 +185,88 @@ export async function providerFetch(
   input: Parameters<typeof fetch>[0],
   init: ProviderRequestInit = {},
 ): Promise<Response> {
+  /**
+   * Redirects are handled here, not by fetch.
+   *
+   * A provider edge that answers 3xx makes fetch follow it with the original headers. `authorization`
+   * and cookies are stripped cross-origin by the fetch spec, but `x-api-key` is not, so a redirect to
+   * another host could hand that provider's credential to whoever controls it. The default also
+   * reaches loopback or the cloud metadata service if the Location points there.
+   *
+   * Rules: follow at most three hops, only for GET/HEAD with no body (a stream cannot be replayed),
+   * never https→http, never to a metadata host, and strip credential headers on any origin change.
+   * A redirect that does not qualify is returned to the caller as-is, which the adapters surface as
+   * an error instead of silently following it.
+   */
+  let current: Parameters<typeof fetch>[0] = input;
+  const first = urlOf(input);
+  if (first && isMetadataHost(first.hostname)) {
+    throw new Error('That address is not a provider endpoint.');
+  }
+  let currentInit: ProviderRequestInit = init.redirect === undefined ? { ...init, redirect: 'manual' } : init;
+  let response = await providerFetchOnce(current, currentInit);
+  for (let hop = 0; hop < 3; hop += 1) {
+    if (!REDIRECT_STATUS.has(response.status)) return response;
+    const location = response.headers.get('location');
+    const method = (currentInit.method ?? 'GET').toUpperCase();
+    if (!location || (method !== 'GET' && method !== 'HEAD') || currentInit.body !== undefined) return response;
+    let from: URL;
+    let to: URL;
+    try {
+      from = new URL(
+        typeof current === 'string' ? current : current instanceof URL ? current.toString() : String(current.url),
+      );
+      to = new URL(location, from);
+    } catch {
+      return response;
+    }
+    if (to.protocol !== 'http:' && to.protocol !== 'https:') return response;
+    if (from.protocol === 'https:' && to.protocol !== 'https:') return response;
+    if (isMetadataHost(to.hostname)) return response;
+    await response.body?.cancel().catch(() => undefined);
+    const sameOrigin = to.origin === from.origin;
+    const headers = new Headers(currentInit.headers);
+    if (!sameOrigin) {
+      for (const name of CREDENTIAL_HEADERS) headers.delete(name);
+    }
+    current = to.toString();
+    currentInit = { ...currentInit, headers, redirect: 'manual' };
+    response = await providerFetchOnce(current, currentInit);
+  }
+  return response;
+}
+
+const CREDENTIAL_HEADERS = ['authorization', 'x-api-key', 'x-goog-api-key', 'cookie', 'proxy-authorization'];
+const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
+
+function urlOf(input: Parameters<typeof fetch>[0]): URL | undefined {
+  try {
+    if (input instanceof URL) return input;
+    if (typeof input === 'string') return new URL(input);
+    if (typeof input === 'object' && input !== null && 'url' in input) return new URL(String(input.url));
+  } catch {
+    // A relative URL has no absolute form here.
+  }
+  return undefined;
+}
+
+/** Addresses that are never a provider: cloud metadata endpoints (the SSRF crown jewels). */
+function isMetadataHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return (
+    host === '169.254.169.254' ||
+    host === '100.100.100.200' ||
+    host === 'metadata.google.internal' ||
+    host === 'metadata' ||
+    host === '[fd00:ec2::254]' ||
+    host === 'fd00:ec2::254'
+  );
+}
+
+async function providerFetchOnce(
+  input: Parameters<typeof fetch>[0],
+  init: ProviderRequestInit = {},
+): Promise<Response> {
   const origin = originOf(input);
   const now = Date.now();
   const provided = init.dispatcher;

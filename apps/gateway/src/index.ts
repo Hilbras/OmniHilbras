@@ -15,6 +15,7 @@ import { closeDatabase, migrate, openDatabase } from '@omnihilbras/state';
 import { createApp } from './app.ts';
 import { VERSION } from './config.ts';
 import { repriceUsageCosts } from './cost-backfill.ts';
+import { splitCustomProviders } from './custom-providers.ts';
 import { repairConnectionEndpoints } from './endpoint-repair.ts';
 import { configureInboundTimeouts, type TimeoutServer } from './http-timeouts.ts';
 import { importLegacyJson, quarantineLegacyState } from './legacy-import.ts';
@@ -126,6 +127,17 @@ try {
   console.error(`Migration  legacy import failed: ${error instanceof Error ? error.message : String(error)}`);
 }
 const bootstrapKeyPath = bootstrapOwnerKey(dir, db);
+/**
+ * One custom endpoint is one provider.
+ *
+ * Rows saved before this ran under the generic `openai-compatible` id; splitting them by endpoint
+ * keeps the operator's two endpoints as two providers instead of two accounts of one. Idempotent,
+ * so it runs on every boot (a backup imported elsewhere brings derived ids without a manifest).
+ */
+const splitCustom = splitCustomProviders(db, registry);
+if (splitCustom > 0) {
+  console.log(`Providers  ${splitCustom} custom connection${splitCustom === 1 ? '' : 's'} split by endpoint`);
+}
 const dashboardToken = process.env.OMNIHILBRAS_DASHBOARD_TOKEN ?? randomBytes(32).toString('base64url');
 const requireApiKey = process.env.OMNIHILBRAS_REQUIRE_API_KEY !== '0';
 // Runs on every boot because it is idempotent: only rows still carrying a v4 site origin change.
@@ -139,7 +151,7 @@ const router = buildRouter(registry);
 // With an explicit OMNIHILBRAS_PROVIDER_URL, createApp does not build a connection router and does
 // not reprice; the default path reprices inside createApp's initial build, so only this path pays here.
 if (router) repriceUsageCosts(db);
-const mcp = new McpRuntime(db);
+const mcp = new McpRuntime(db, vault);
 bootMark('router');
 const port = Number(process.env.OMNIHILBRAS_PORT ?? 20138);
 const hostname = process.env.OMNIHILBRAS_HOST ?? '127.0.0.1';

@@ -13,7 +13,12 @@ import { ProviderDetailContent } from './ProviderDetailPage';
 export function ProviderRoute() {
   const { providerId } = useParams();
   const location = useLocation();
-  const provider = getProviderById(providerId) ?? fallbackProvider;
+  /**
+   * A custom endpoint's provider id is derived by the gateway and has no catalog entry. Falling
+   * back to the shared `custom` record would make the page read every custom account, because the
+   * page filters connections by `provider.catalogId ?? provider.id`. Keep the id from the path.
+   */
+  const provider = getProviderById(providerId) ?? { ...fallbackProvider, id: providerId ?? fallbackProvider.id };
   // One component serves both paths, so the header and tab strip cannot drift between the two tabs.
   // The tab is read from the pathname rather than passed in, so a reload lands on the same tab.
   const tab = location.pathname.endsWith('/usage') ? 'usage' : 'overview';

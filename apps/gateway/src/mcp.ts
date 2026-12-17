@@ -7,8 +7,11 @@ import type {
   ChatCompletionResponse,
   ToolCall,
 } from '@omnihilbras/contract';
+import type { CredentialVault } from '@omnihilbras/core';
 import type { ProviderAdapter, ProviderTarget } from '@omnihilbras/providers';
+import { providerFetch } from '@omnihilbras/providers';
 import type { Database } from '@omnihilbras/state';
+import { openMcpSecrets } from './mcp-secrets.ts';
 
 /**
  * Outbound MCP tools.
@@ -82,7 +85,7 @@ class McpError extends Error {
   }
 }
 
-function parseConfig(row: McpRow): McpSpec {
+function parseConfig(row: McpRow, vault?: CredentialVault): McpSpec {
   let config: Record<string, unknown> = {};
   try {
     config = JSON.parse(row.config) as Record<string, unknown>;
@@ -99,16 +102,20 @@ function parseConfig(row: McpRow): McpSpec {
     }
     return Object.keys(out).length ? out : undefined;
   };
+  // Sealed rows carry no `env`/`headers`; legacy rows still do. Both open into the same spec.
+  const sealed = openMcpSecrets(config, vault);
+  const env = sealed.env ?? stringRecord(config.env);
+  const headers = sealed.headers ?? stringRecord(config.headers);
   return {
     id: row.id,
     name: row.name,
     transport: row.transport === 'http' ? 'http' : 'stdio',
     ...(typeof config.command === 'string' ? { command: config.command } : {}),
     args: stringArray(config.args),
-    ...(stringRecord(config.env) ? { env: stringRecord(config.env) } : {}),
+    ...(env ? { env } : {}),
     ...(typeof config.cwd === 'string' ? { cwd: config.cwd } : {}),
     ...(typeof config.url === 'string' ? { url: config.url } : {}),
-    ...(stringRecord(config.headers) ? { headers: stringRecord(config.headers) } : {}),
+    ...(headers ? { headers } : {}),
     timeoutMs:
       typeof config.timeoutMs === 'number' && Number.isFinite(config.timeoutMs) && config.timeoutMs > 0
         ? Math.min(Math.floor(config.timeoutMs), 120_000)
@@ -187,11 +194,22 @@ class StdioSession implements Session {
     });
     this.child = child;
     child.on('error', (error) => this.fail(new McpError(`MCP process error: ${error.message}`)));
+    /**
+     * A server that exits during the handshake leaves this pipe closed, and the next JSON-RPC write
+     * raises EPIPE as an 'error' event on the socket. Without a listener that event is uncaught and
+     * takes down the gateway — one broken MCP command could stop every provider. Fail the session
+     * instead; the caller turns it into the row's "last error".
+     */
+    child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+      this.fail(new McpError(`MCP stdin ${error.code ?? 'error'}: the server stopped.`));
+    });
     child.stdout.on('data', (chunk: Buffer) => this.ingest(chunk.toString('utf8')));
+    child.stdout.on('error', () => this.fail(new McpError('The MCP server stdout closed.')));
     child.stderr.on('data', (chunk: Buffer) => {
       const line = chunk.toString('utf8').trim();
       if (line) console.warn(`[mcp:${this.spec.id}] ${line}`);
     });
+    child.stderr.on('error', () => undefined);
     child.on('exit', (code, signal) => {
       if (!this.closed) this.fail(new McpError(`MCP server exited (${signal ?? code ?? 'unknown'}).`));
     });
@@ -232,8 +250,15 @@ class StdioSession implements Session {
   }
 
   private send(message: Record<string, unknown>): void {
-    if (!this.child?.stdin.writable) throw new McpError('The MCP server is not running.');
-    this.child.stdin.write(`${JSON.stringify(message)}\n`);
+    if (this.closed) throw new McpError('The MCP server is not running.');
+    const stdin = this.child?.stdin;
+    if (!stdin || stdin.destroyed || !stdin.writable) throw new McpError('The MCP server is not running.');
+    try {
+      stdin.write(`${JSON.stringify(message)}\n`);
+    } catch (error) {
+      this.fail(new McpError('The MCP server stopped before it could accept a request.'));
+      throw error instanceof Error ? error : new McpError(String(error));
+    }
   }
 
   private request(method: string, params: Record<string, unknown>): Promise<JsonRpcResponse> {
@@ -330,7 +355,9 @@ class HttpSession implements Session {
   ): Promise<{ body: JsonRpcResponse | undefined; sessionId?: string }> {
     const headers = safeHeaders(this.spec.headers);
     if (this.sessionId) headers['mcp-session-id'] = this.sessionId;
-    const response = await fetch(httpUrl(this.spec.url), {
+    // providerFetch refuses metadata targets, caps redirects and strips credentials on an origin
+    // change; the MCP URL and its headers are operator configuration, not a trusted destination.
+    const response = await providerFetch(httpUrl(this.spec.url), {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
@@ -463,20 +490,22 @@ interface Entry {
 
 export class McpRuntime {
   private readonly db: Database;
+  private readonly vault?: CredentialVault;
   private readonly entries = new Map<string, Entry>();
   private readonly failures = new Map<string, { message: string; at: number }>();
   private byName = new Map<string, McpToolDef>();
   private closed = false;
 
-  constructor(db: Database) {
+  constructor(db: Database, vault?: CredentialVault) {
     this.db = db;
+    this.vault = vault;
   }
 
   private rows(): McpSpec[] {
     const rows = this.db
       .prepare('SELECT * FROM mcp_servers WHERE enabled = 1 ORDER BY name ASC')
       .all() as unknown as McpRow[];
-    return rows.map(parseConfig);
+    return rows.map((row) => parseConfig(row, this.vault));
   }
 
   private async session(spec: McpSpec, force = false): Promise<Entry> {

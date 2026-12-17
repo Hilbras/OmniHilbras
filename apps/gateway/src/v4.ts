@@ -27,6 +27,24 @@ export function isKeylessManifest(manifest: { authType?: string } | undefined): 
   return manifest?.authType === 'local' || manifest?.authType === 'none';
 }
 
+/**
+ * Serializers return an endpoint without `user:pass@`.
+ *
+ * A custom provider may be saved as `https://user:pass@host`; that userinfo is a credential and
+ * must not be readable by a viewer-role key (or printed in a log). Routing keeps the stored value.
+ */
+export function redactUrlUserinfo(value: string): string {
+  try {
+    const url = new URL(value);
+    if (!url.username && !url.password) return value;
+    url.username = '';
+    url.password = '';
+    return url.toString();
+  } catch {
+    return value;
+  }
+}
+
 type Loose = Record<string, unknown>;
 
 export function readJsonSetting<T>(db: Database, key: string, fallback: T): T {
@@ -110,7 +128,7 @@ export function v4Connection(
     id: connection.id,
     providerId: connection.providerId,
     name: connection.label,
-    endpoint: typeof data.endpoint === 'string' ? data.endpoint : '',
+    endpoint: typeof data.endpoint === 'string' ? redactUrlUserinfo(data.endpoint) : '',
     priority: connection.priority,
     proxyPool: typeof data.proxyPool === 'string' ? data.proxyPool : '',
     quotaTier: typeof data.quotaTier === 'string' ? data.quotaTier : 'paid',

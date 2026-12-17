@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { type CredentialVault, listConnections, newId, nowIso } from '@omnihilbras/core';
 import type { Database } from '@omnihilbras/state';
+import { sealMcpSecrets } from './mcp-secrets.ts';
 import { mergeOperatorRecords, OPERATOR_SETTING_KEYS, type OperatorMergeCounts } from './operator-stores.ts';
 
 /**
@@ -286,8 +287,9 @@ function mergeConnections(db: Database, vault: CredentialVault | undefined, rawC
   return result;
 }
 
-function mergeApiKeys(db: Database, raw: unknown[]): MergeStat {
+function mergeApiKeys(db: Database, raw: unknown[], options: { trustKeys?: boolean } = {}): MergeStat {
   const result = stat();
+  const trust = options.trustKeys === true;
   const rows = db.prepare('SELECT id, key_hash FROM api_keys').all() as unknown as Array<{
     id: string;
     key_hash: string;
@@ -315,7 +317,13 @@ function mergeApiKeys(db: Database, raw: unknown[]): MergeStat {
         text(key.name) || 'restored key',
         hash,
         text(key.prefix),
-        text(key.role) || 'operator',
+        /**
+         * A backup is a file from somewhere else, so its key roles are not trusted by default: a
+         * crafted row (`role:"owner"`, `key_hash: sha256(chosen)`) would otherwise mint a permanent
+         * owner credential the user never issued. The import asks for `trustKeys: true` to restore
+         * roles verbatim.
+         */
+        trust ? text(key.role) || 'operator' : 'viewer',
         key.allowlist === undefined || key.allowlist === null ? null : String(key.allowlist),
         Number(key.enabled ?? 1),
         key.limits === undefined || key.limits === null ? null : String(key.limits),
@@ -404,8 +412,14 @@ function mergePrompts(db: Database, raw: unknown[]): MergeStat {
   return result;
 }
 
-function mergeMcpServers(db: Database, raw: unknown[]): MergeStat {
+function mergeMcpServers(
+  db: Database,
+  raw: unknown[],
+  options: { trustMcp?: boolean } = {},
+  vault?: CredentialVault,
+): MergeStat {
   const result = stat();
+  const trust = options.trustMcp === true;
   const rows = db.prepare('SELECT id, name FROM mcp_servers').all() as unknown as Array<{ id: string; name: string }>;
   const ids = new Set(rows.map((row) => row.id));
   const names = new Set(rows.map((row) => row.name));
@@ -421,14 +435,33 @@ function mergeMcpServers(db: Database, raw: unknown[]): MergeStat {
       continue;
     }
     try {
+      const parsedConfig = (() => {
+        if (typeof server.config === 'string') {
+          try {
+            return JSON.parse(server.config) as Record<string, unknown>;
+          } catch {
+            return {};
+          }
+        }
+        return server.config && typeof server.config === 'object' && !Array.isArray(server.config)
+          ? (server.config as Record<string, unknown>)
+          : {};
+      })();
+      // A backup carries plaintext env/headers so it stays portable; the destination seals them
+      // with its own KEK before the row exists, exactly like a row created through the API.
+      const stored = sealMcpSecrets(parsedConfig, vault);
       db.prepare(
         'INSERT INTO mcp_servers (id, name, transport, config, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?)',
       ).run(
         id,
         name,
         text(server.transport) || 'stdio',
-        typeof server.config === 'string' ? server.config : JSON.stringify(server.config ?? {}),
-        Number(server.enabled ?? 1),
+        JSON.stringify(stored),
+        /**
+         * An imported MCP server is a command line, and an enabled one runs on the next chat. It
+         * arrives disabled; `trustMcp: true` restores the file's own enabled flag.
+         */
+        trust ? Number(server.enabled ?? 1) : 0,
         text(server.created_at) || nowIso(),
       );
       ids.add(id);
@@ -696,13 +729,14 @@ export function mergeBackupPayload(
   db: Database,
   vault: CredentialVault | undefined,
   payload: Loose,
+  options: { trustKeys?: boolean; trustMcp?: boolean } = {},
 ): BackupMergeReport {
   const connections = mergeConnections(db, vault, Array.isArray(payload.connections) ? payload.connections : []);
-  const apiKeys = mergeApiKeys(db, Array.isArray(payload.keys) ? payload.keys : []);
+  const apiKeys = mergeApiKeys(db, Array.isArray(payload.keys) ? payload.keys : [], options);
   const settings = mergeSettings(db, Array.isArray(payload.settings) ? payload.settings : []);
   const operatorRecords = mergeOperatorRecords(db, vault, payload.operatorStores);
   const prompts = mergePrompts(db, Array.isArray(payload.prompts) ? payload.prompts : []);
-  const mcpServers = mergeMcpServers(db, Array.isArray(payload.mcpServers) ? payload.mcpServers : []);
+  const mcpServers = mergeMcpServers(db, Array.isArray(payload.mcpServers) ? payload.mcpServers : [], options, vault);
   const tables: Record<string, MergeStat> = {};
   mergeMirroredTables(db, isRecord(payload.tables) ? payload.tables : {}, tables);
 

@@ -12,7 +12,7 @@
  * usage rows.
  */
 import { createDecipheriv, scryptSync } from 'node:crypto';
-import { existsSync, readFileSync, renameSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { CredentialVault } from '@omnihilbras/core';
@@ -362,6 +362,19 @@ export function importLegacyJson({
   } catch (error) {
     db.exec('ROLLBACK');
     throw new Error(`legacy v4 import failed: ${String(error)}`);
+  }
+
+  /**
+   * The v4 secret stores are spent: every imported credential is sealed in the v5 database under
+   * the current KEK. Leaving `secrets.key` next to `secrets.enc.json` kept the old provider tokens
+   * decryptable forever, and copying the data dir copied both halves.
+   */
+  for (const name of ['secrets.key', 'secrets.enc.json', 'secrets.enc']) {
+    try {
+      rmSync(join(dir, name), { force: true });
+    } catch {
+      // A read-only directory leaves the files; the import itself succeeded.
+    }
   }
 
   return { connections: importedConnections, keys: importedKeys, usage: importedUsage };

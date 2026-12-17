@@ -25,6 +25,7 @@ import { registerResourceRoutes } from './routes/resources.ts';
 import { registerResponseRoutes } from './routes/responses.ts';
 import { registerUsageRoutes } from './routes/usage.ts';
 import { tokenSaverMetrics } from './token-saver.ts';
+import { requireApiKeyEnabled } from './v4.ts';
 
 const STARTED_AT = Date.now();
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -210,8 +211,39 @@ export function createApp(overrides: Partial<GatewayConfig> = {}, dependencies: 
     await next();
   });
 
-  if (dependencies.requireApiKey === true && dependencies.db) {
-    app.use('*', authMiddleware({ db: dependencies.db, dashboardToken: dependencies.dashboardToken }));
+  /**
+   * Refuse browser cross-site requests that carry no Origin.
+   *
+   * Mutations from a foreign Origin are already refused by the allowlist below. This closes the
+   * remaining browser shape — a cross-site GET (`<img>`, `<script>`, navigation) that reaches a
+   * read route with side effects, such as a forced provider probe, without an Origin header.
+   * Non-browser clients do not send `Sec-Fetch-Site`, so API and CLI traffic is unaffected.
+   */
+  app.use('*', async (c, next) => {
+    const site = c.req.header('sec-fetch-site');
+    if ((site === 'cross-site' || site === 'same-site') && c.req.header('origin') === undefined) {
+      return c.json(errorEnvelope('FORBIDDEN', 'Cross-site requests are not accepted.'), 403);
+    }
+    await next();
+  });
+
+  /**
+   * The middleware is mounted whenever there is a database: whether it enforces is decided per
+   * request, so the dashboard's auth switch can take effect without a restart. The dependency flag
+   * stays the launch default and a test can turn enforcement off; the stored setting can only add
+   * enforcement, never silently remove it (a UI toggle must not open a gateway that was started
+   * locked).
+   */
+  if (dependencies.db) {
+    const database = dependencies.db;
+    app.use(
+      '*',
+      authMiddleware({
+        db: database,
+        dashboardToken: dependencies.dashboardToken,
+        require: () => dependencies.requireApiKey === true || requireApiKeyEnabled(database),
+      }),
+    );
   }
 
   app.openapi(healthRoute, (c) => {
@@ -333,7 +365,7 @@ export function createApp(overrides: Partial<GatewayConfig> = {}, dependencies: 
   );
 
   if (dependencies.db) {
-    const mcp = dependencies.mcp ?? new McpRuntime(dependencies.db);
+    const mcp = dependencies.mcp ?? new McpRuntime(dependencies.db, dependencies.vault);
     registerKeyRoutes(app, dependencies.db);
     registerConnectionRoutes(app, dependencies.db, dependencies.vault, dependencies.registry, rebuildRouter);
     registerUsageRoutes(app, dependencies.db);
@@ -341,7 +373,7 @@ export function createApp(overrides: Partial<GatewayConfig> = {}, dependencies: 
     registerMessageRoutes(app, dependencies.db, router, mcp);
     registerResponseRoutes(app, dependencies.db, router, mcp);
     registerProviderRoutes(app, dependencies.registry);
-    registerResourceRoutes(app, dependencies.db, mcp);
+    registerResourceRoutes(app, dependencies.db, mcp, dependencies.vault);
     registerPipelineRoutes(app, dependencies.db, dependencies.vault);
     registerManagementRoutes(app, dependencies.db, dependencies.registry, config);
     registerOAuthRoutes(
