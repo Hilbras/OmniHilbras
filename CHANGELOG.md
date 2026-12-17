@@ -1,5 +1,22 @@
 # Changelog
 
+## 5.2.4 — 2026-12-17
+
+A provider with several accounts now resolves a model test or a routed target against the account
+that was named, even when another provider publishes the same bare model id.
+
+- **Account-targeted routing:** the dashboard sends the account (`x-omnihilbras-connection`) and the
+  bare catalog model id. If another provider had already claimed that bare id, filtering the bare
+  route list by connection returned nothing, and the gateway answered `404 The provider "…" has no
+  route for model …`. The router now falls back to that account's own `provider/model` route, so a
+  second account is testable and a virtual-model target that names it resolves.
+- Applies to **Test** on a provider's model row, to `oh/auto` specialist targets and to combo
+  targets that name a specific account. Routing across several accounts of one provider was already
+  round-robin; the target simply could not find its route when the bare id belonged to another
+  provider.
+- Regression tests cover a named account, a named provider with two accounts, and an account whose
+  own provider owns the bare id.
+
 ## 5.2.3 — 2026-12-17
 
 One portable backup now moves a workspace between the web dashboard, the Windows app, the .deb and

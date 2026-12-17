@@ -162,6 +162,42 @@ describe('chat completions', () => {
     }
   });
 
+  it('finds an account route filed under provider/model when another provider owns the bare id', async () => {
+    const naming: ProviderAdapter = {
+      ...adapter,
+      async chat(request, target) {
+        const response = await adapter.chat(request, target, request.model);
+        return {
+          ...response,
+          choices: [{ index: 0, message: { role: 'assistant', content: target.providerId }, finish_reason: 'stop' }],
+        };
+      },
+    };
+    const { db, app, key, router } = setup(naming);
+    try {
+      // `shared` is claimed by `other`; the account route for `fake` lives only under its qualified
+      // id. This is the shape buildRouterFromConnections produces when two providers publish one id.
+      router.set('shared', { providerId: 'other', baseUrl: 'http://other.invalid', connectionId: 'conn-b' });
+      router.set('other/shared', { providerId: 'other', baseUrl: 'http://other.invalid', connectionId: 'conn-b' });
+      router.set('fake/shared', { providerId: 'fake', baseUrl: 'http://fake.invalid', connectionId: 'conn-a' });
+      const response = await app.request('http://localhost/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          ...auth(key.secret),
+          'content-type': 'application/json',
+          'x-omnihilbras-provider': 'fake',
+          'x-omnihilbras-connection': 'conn-a',
+        },
+        body: JSON.stringify({ model: 'shared', messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      assert.equal(response.status, 200, await response.clone().text());
+      const json = (await response.json()) as { choices: Array<{ message: { content: string } }> };
+      assert.equal(json.choices[0]?.message.content, 'fake');
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
   it('refuses a model with no route', async () => {
     const { db, app, key } = setup();
     try {

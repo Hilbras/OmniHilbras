@@ -16,15 +16,22 @@ export class MapModelRouter implements ModelRouter {
   private readonly cursors = new Map<string, number>();
   /** Per-connection cooldown after a retryable provider failure. */
   private readonly unavailable = new Map<string, number>();
+  /** Which provider owns a connection id, for resolving a bare model against an account. */
+  private readonly connectionProviders = new Map<string, string>();
   private readonly adapter: ProviderAdapter;
 
   constructor(adapter: ProviderAdapter = createOpenAICompatibleAdapter()) {
     this.adapter = adapter;
   }
 
+  private remember(route: RouteDefinition): void {
+    if (route.connectionId) this.connectionProviders.set(route.connectionId, route.providerId);
+  }
+
   /** Replace the routes for a model (a single account). */
   set(model: string, route: RouteDefinition): this {
     this.routes.set(model, [route]);
+    this.remember(route);
     return this;
   }
 
@@ -33,6 +40,7 @@ export class MapModelRouter implements ModelRouter {
     const list = this.routes.get(model) ?? [];
     if (route.connectionId && list.some((item) => item.connectionId === route.connectionId)) return this;
     this.routes.set(model, [...list, route]);
+    this.remember(route);
     return this;
   }
 
@@ -48,10 +56,14 @@ export class MapModelRouter implements ModelRouter {
     this.aliases.clear();
     this.cursors.clear();
     this.unavailable.clear();
+    this.connectionProviders.clear();
     for (const [name, routes] of other.routes) this.routes.set(name, routes);
     for (const [name, target] of other.aliases) this.aliases.set(name, target);
     for (const [name, cursor] of other.cursors) this.cursors.set(name, cursor);
     for (const [id, until] of other.unavailable) this.unavailable.set(id, until);
+    for (const [connectionId, providerId] of other.connectionProviders) {
+      this.connectionProviders.set(connectionId, providerId);
+    }
     return this;
   }
 
@@ -68,6 +80,22 @@ export class MapModelRouter implements ModelRouter {
     const canonical = this.aliases.get(model) ?? model;
     const exact = pick(this.routes.get(canonical));
     if (exact.length) return this.toTarget(canonical, exact, exact[0]?.upstreamModel ?? canonical);
+
+    /**
+     * A test or a virtual-model target names a **connection** and the bare model id. Several
+     * providers publish the same bare id, so the bare route list may belong to a different provider
+     * and filtering it by connection yields nothing. Try that account's own `provider/model` route
+     * before falling through to the wildcard: the connection has a valid route for this model, it is
+     * simply filed under the provider-qualified id.
+     */
+    const provider =
+      options?.providerId ?? (options?.connectionId ? this.connectionProviders.get(options.connectionId) : undefined);
+    if (provider) {
+      const qualified = pick(this.routes.get(`${provider}/${canonical}`));
+      if (qualified.length) {
+        return this.toTarget(canonical, qualified, qualified[0]?.upstreamModel ?? canonical);
+      }
+    }
 
     const slash = canonical.indexOf('/');
     if (slash > 0) {

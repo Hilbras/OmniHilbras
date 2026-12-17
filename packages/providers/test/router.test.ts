@@ -97,3 +97,40 @@ describe('single-account retry', () => {
     assert.equal(second.count, 1);
   });
 });
+
+describe('account-targeted resolution', () => {
+  /**
+   * `shared` is claimed by another provider, which is what the dashboard sends when it tests a
+   * second account: provider + connection + the bare catalog id. The account still has a valid
+   * `provider/shared` route, so narrowing must use that instead of answering "no route".
+   */
+  function sharedModelRouter() {
+    const router = new MapModelRouter();
+    router.set('shared', { providerId: 'other', connectionId: 'other-1', baseUrl: 'https://other.test' });
+    router.add('other/shared', { providerId: 'other', connectionId: 'other-1', baseUrl: 'https://other.test' });
+    router.set('acme/shared', { providerId: 'acme', connectionId: 'acme-1', baseUrl: 'https://acme.test' });
+    router.add('acme/shared', { providerId: 'acme', connectionId: 'acme-2', baseUrl: 'https://acme.test' });
+    return router;
+  }
+
+  it('resolves a bare model for a named account through its provider-qualified route', () => {
+    const target = sharedModelRouter().resolve('shared', { providerId: 'acme', connectionId: 'acme-2' });
+    assert.ok(target);
+    assert.equal(target.providerId, 'acme');
+    assert.equal(target.connectionId, 'acme-2');
+    assert.equal(target.model, 'shared');
+  });
+
+  it('rotates across the named provider accounts when only the provider is given', () => {
+    const router = sharedModelRouter();
+    const first = router.resolve('shared', { providerId: 'acme' });
+    const second = router.resolve('shared', { providerId: 'acme' });
+    assert.deepEqual(new Set([first?.connectionId, second?.connectionId]), new Set(['acme-1', 'acme-2']));
+  });
+
+  it('still uses the bare route when the named connection owns it', () => {
+    const target = sharedModelRouter().resolve('shared', { connectionId: 'other-1' });
+    assert.equal(target?.providerId, 'other');
+    assert.equal(target?.connectionId, 'other-1');
+  });
+});
