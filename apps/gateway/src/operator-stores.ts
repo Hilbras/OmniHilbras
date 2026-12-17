@@ -212,7 +212,7 @@ function normalizeProxyPool(input: Loose, existing: Loose | undefined): Loose {
     proxies,
     strategy: text(input.strategy, existingText(existing, 'strategy') ?? 'round-robin'),
     enabled: flag(input.enabled, flag(existing?.enabled, true)),
-    createdAt: existingText(existing, 'createdAt') ?? now,
+    createdAt: existingText(existing, 'createdAt') ?? existingText(input, 'createdAt') ?? now,
     updatedAt: now,
   };
 }
@@ -229,7 +229,7 @@ function normalizeTunnel(input: Loose, existing: Loose | undefined): Loose {
     publicUrl:
       typeof input.publicUrl === 'string' ? input.publicUrl.trim() : (existingText(existing, 'publicUrl') ?? ''),
     enabled: flag(input.enabled, flag(existing?.enabled, false)),
-    createdAt: existingText(existing, 'createdAt') ?? now,
+    createdAt: existingText(existing, 'createdAt') ?? existingText(input, 'createdAt') ?? now,
     updatedAt: now,
   };
 }
@@ -250,7 +250,7 @@ function normalizeMitm(input: Loose, existing: Loose | undefined): Loose {
     port,
     enabled: flag(input.enabled, flag(existing?.enabled, false)),
     certPath: typeof input.certPath === 'string' ? input.certPath.trim() : (existingText(existing, 'certPath') ?? ''),
-    createdAt: existingText(existing, 'createdAt') ?? now,
+    createdAt: existingText(existing, 'createdAt') ?? existingText(input, 'createdAt') ?? now,
     updatedAt: now,
   };
 }
@@ -409,4 +409,69 @@ export function replaceOperatorRecords(db: Database, vault: CredentialVault | un
     applied += records.length;
   }
   return applied;
+}
+
+export interface OperatorMergeCounts {
+  added: number;
+  skipped: number;
+  collections: Record<OperatorCollection, { added: number; skipped: number }>;
+}
+
+/**
+ * Add records from a backup without touching the destination's own.
+ *
+ * The identifier is the merge key. A record the destination already has under that id is kept
+ * exactly as it is, including its credentials and timestamps; a new id is added beside it. This is
+ * the operator-store half of the portable backup merge, which must never remove local records.
+ */
+export function mergeOperatorRecords(
+  db: Database,
+  vault: CredentialVault | undefined,
+  snapshot: unknown,
+): OperatorMergeCounts {
+  const result: OperatorMergeCounts = {
+    added: 0,
+    skipped: 0,
+    collections: {
+      proxyPools: { added: 0, skipped: 0 },
+      tunnels: { added: 0, skipped: 0 },
+      mitm: { added: 0, skipped: 0 },
+    },
+  };
+  if (!isRecord(snapshot)) return result;
+  for (const collection of OPERATOR_COLLECTIONS) {
+    const raw = snapshot[collection];
+    if (!Array.isArray(raw)) continue;
+    const existing = openedRecords(db, vault, collection);
+    const known = new Set(existing.map((record) => String(record.id ?? '')));
+    const additions: Loose[] = [];
+    for (const candidate of raw) {
+      if (!isRecord(candidate)) {
+        result.skipped += 1;
+        result.collections[collection].skipped += 1;
+        continue;
+      }
+      let record: Loose;
+      try {
+        record = normalize(collection, candidate, undefined);
+      } catch {
+        // A malformed record from an older file is skipped; the rest of the file still merges.
+        result.skipped += 1;
+        result.collections[collection].skipped += 1;
+        continue;
+      }
+      const id = String(record.id);
+      if (known.has(id)) {
+        result.skipped += 1;
+        result.collections[collection].skipped += 1;
+        continue;
+      }
+      known.add(id);
+      additions.push(record);
+      result.added += 1;
+      result.collections[collection].added += 1;
+    }
+    if (additions.length > 0) persist(db, vault, collection, [...existing, ...additions]);
+  }
+  return result;
 }

@@ -16,6 +16,7 @@ import { effectiveBaseUrl, listKiroModels, type ProviderRegistry, probeProvider 
 import type { Database } from '@omnihilbras/state';
 import type { Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
+import { mergeBackupPayload } from '../backup-merge.ts';
 import { BUILTIN_SKILLS } from '../builtin-skills.ts';
 import type { GatewayConfig } from '../config.ts';
 import { VERSION } from '../config.ts';
@@ -31,7 +32,6 @@ import {
   type OperatorCollection,
   OperatorStoreError,
   removeOperatorRecord,
-  replaceOperatorRecords,
   saveOperatorRecord,
 } from '../operator-stores.ts';
 import { manifestProbeOptions, manifestProbeTarget } from '../probe-options.ts';
@@ -203,37 +203,6 @@ function mirroredCounts(tables: Loose): Record<string, number> {
   for (const table of MIRRORED_TABLES) {
     const rows = (tables as Record<string, unknown>)[table];
     counts[table] = Array.isArray(rows) ? rows.length : 0;
-  }
-  return counts;
-}
-
-function restoreMirrored(db: Database, tables: Loose): Record<string, number> {
-  const counts: Record<string, number> = {};
-  for (const table of MIRRORED_TABLES) {
-    const rows = Array.isArray(tables[table]) ? (tables[table] as Loose[]) : [];
-    const columns = (db.prepare(`PRAGMA table_info(${table})`).all() as unknown as Array<{ name: string }>).map(
-      (column) => column.name,
-    );
-    db.exec(`DELETE FROM ${table}`);
-    if (rows.length > 0) {
-      const statement = db.prepare(
-        `INSERT OR REPLACE INTO ${table} (${columns.map((column) => `"${column}"`).join(', ')}) VALUES (${columns
-          .map(() => '?')
-          .join(', ')})`,
-      );
-      for (const row of rows) {
-        statement.run(
-          ...columns.map((column) => {
-            const value = row[column];
-            if (value === undefined || value === null) return null;
-            if (typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint') return value;
-            if (typeof value === 'boolean') return value ? 1 : 0;
-            return JSON.stringify(value);
-          }),
-        );
-      }
-    }
-    counts[table] = rows.length;
   }
   return counts;
 }
@@ -1084,7 +1053,7 @@ export function registerCompatRoutes(
     });
     const keys = db
       .prepare(
-        'SELECT id, name, key_hash, prefix, role, enabled, limits, created_at, revoked_at, budget_micro_usd FROM api_keys',
+        'SELECT id, name, key_hash, prefix, role, allowlist, enabled, limits, created_at, updated_at, revoked_at, budget_micro_usd FROM api_keys',
       )
       .all() as unknown as Loose[];
     const settings = (db.prepare('SELECT key, value, updated_at FROM settings').all() as unknown as Loose[]).filter(
@@ -1190,136 +1159,66 @@ export function registerCompatRoutes(
     } catch {
       return fail(c, 'INVALID_REQUEST', 'The backup could not be opened with that passphrase.');
     }
-    const connections = Array.isArray(payload.connections)
-      ? (payload.connections as Array<{ record?: Loose; credential?: Loose }>)
-      : [];
-    const keys = Array.isArray(payload.keys) ? (payload.keys as Loose[]) : [];
-    const settings = Array.isArray(payload.settings) ? (payload.settings as Loose[]) : [];
-    const prompts = Array.isArray(payload.prompts) ? (payload.prompts as Loose[]) : [];
-    const mcpServers = Array.isArray(payload.mcpServers) ? (payload.mcpServers as Loose[]) : [];
-    let applied = 0;
-    let operatorRecords = 0;
-    let restored: Record<string, number> = {};
+    let report: ReturnType<typeof mergeBackupPayload>;
     db.exec('BEGIN IMMEDIATE');
     try {
-      db.exec('DELETE FROM connections');
-      for (const item of connections) {
-        const record = item.record ?? {};
-        const id = String(record.id ?? newId('conn'));
-        const data: Loose = { ...record };
-        delete data.id;
-        delete data.providerId;
-        delete data.label;
-        delete data.authType;
-        delete data.priority;
-        delete data.enabled;
-        delete data.createdAt;
-        delete data.updatedAt;
-        delete data.account;
-        if (item.credential && vault) data.credential = vault.seal(id, item.credential);
-        db.prepare(
-          'INSERT INTO connections (id, provider_id, label, auth_type, account, priority, enabled, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ).run(
-          id,
-          String(record.providerId ?? 'openai'),
-          String(record.label ?? record.providerId ?? 'openai'),
-          String(record.authType ?? 'api-key'),
-          typeof record.account === 'string' ? record.account : null,
-          Number(record.priority ?? 0),
-          record.enabled === false ? 0 : 1,
-          JSON.stringify(data),
-          String(record.createdAt ?? nowIso()),
-          String(record.updatedAt ?? nowIso()),
-        );
-        applied += 1;
-      }
-      db.exec('DELETE FROM api_keys');
-      for (const key of keys) {
-        db.prepare(
-          'INSERT INTO api_keys (id, name, key_hash, prefix, role, enabled, limits, created_at, updated_at, revoked_at, budget_micro_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ).run(
-          String(key.id),
-          String(key.name ?? 'restored key'),
-          String(key.key_hash ?? ''),
-          String(key.prefix ?? ''),
-          String(key.role ?? 'operator'),
-          Number(key.enabled ?? 1),
-          typeof key.limits === 'string' ? key.limits : null,
-          String(key.created_at ?? nowIso()),
-          typeof key.updated_at === 'string' ? key.updated_at : null,
-          typeof key.revoked_at === 'string' ? key.revoked_at : null,
-          typeof key.budget_micro_usd === 'number' ? key.budget_micro_usd : null,
-        );
-        applied += 1;
-      }
-      // Full restore: drop settings this backup did not carry, but leave the separately imported
-      // operator-store records alone.
-      const operatorPlaceholders = OPERATOR_SETTING_KEYS.map(() => '?').join(', ');
-      db.prepare(`DELETE FROM settings WHERE key NOT IN (${operatorPlaceholders})`).run(...OPERATOR_SETTING_KEYS);
-      for (const setting of settings) {
-        db.prepare('INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)').run(
-          String(setting.key),
-          String(setting.value),
-          String(setting.updated_at ?? nowIso()),
-        );
-      }
-      if (payload.operatorStores !== undefined) {
-        operatorRecords = replaceOperatorRecords(db, vault, payload.operatorStores);
-        applied += operatorRecords;
-      }
-      db.exec('DELETE FROM prompts');
-      for (const prompt of prompts) {
-        db.prepare('INSERT INTO prompts (id, name, body, version, active, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(
-          String(prompt.id),
-          String(prompt.name),
-          String(prompt.body),
-          Number(prompt.version ?? 1),
-          Number(prompt.active ?? 0),
-          String(prompt.updated_at ?? nowIso()),
-        );
-      }
-      db.exec('DELETE FROM mcp_servers');
-      for (const server of mcpServers) {
-        db.prepare(
-          'INSERT INTO mcp_servers (id, name, transport, config, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-        ).run(
-          String(server.id),
-          String(server.name),
-          String(server.transport ?? 'stdio'),
-          String(server.config ?? '{}'),
-          Number(server.enabled ?? 1),
-          String(server.created_at ?? nowIso()),
-        );
-      }
-      restored =
-        payload.tables && typeof payload.tables === 'object' ? restoreMirrored(db, payload.tables as Loose) : {};
+      // Merge, never replace. Every destination row survives; the file adds only what is missing.
+      report = mergeBackupPayload(db, vault, payload);
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
       throw error;
     }
     onChanged?.();
+    const tableSections = Object.fromEntries(
+      Object.entries(report.tables).map(([table, counts]) => [table, counts.added]),
+    );
+    const carried = Array.isArray(payload.connections) ? payload.connections.length : 0;
+    const credentials = Array.isArray(payload.connections)
+      ? payload.connections.filter((entry) => (entry as { credential?: unknown })?.credential != null).length
+      : 0;
     return c.json({
-      connections: connections.length,
+      mode: 'merge',
+      connections: report.connections.added,
       strategies: 0,
       aliases: 0,
-      apiKeys: keys.length,
+      apiKeys: report.apiKeys.added,
       removed: 0,
       source: payload.source ?? null,
       sections: {
-        connections: connections.length,
-        // Provider keys and tokens travel inside `connections`; report how many restored accounts
-        // carry one, separately from accounts that authenticate by endpoint alone.
-        credentials: connections.filter((row) => row.credential != null).length,
-        apiKeys: keys.length,
-        settings: settings.length,
-        operatorRecords,
-        prompts: prompts.length,
-        mcpServers: mcpServers.length,
-        ...restored,
+        // What this import actually added, section by section. The counts are additions, not the
+        // file's total: an account the destination already had is reported as skipped below.
+        connections: report.connections.added,
+        credentials,
+        apiKeys: report.apiKeys.added,
+        settings: report.settings.added,
+        operatorRecords: report.operatorRecords.added,
+        prompts: report.prompts.added,
+        mcpServers: report.mcpServers.added,
+        ...tableSections,
       },
+      carried: {
+        connections: carried,
+        credentials,
+        apiKeys: report.apiKeys.added + report.apiKeys.skipped,
+        settings: report.settings.added + report.settings.skipped,
+        operatorRecords: report.operatorRecords.added + report.operatorRecords.skipped,
+        prompts: report.prompts.added + report.prompts.skipped,
+        mcpServers: report.mcpServers.added + report.mcpServers.skipped,
+      },
+      merged: {
+        connections: report.connections,
+        apiKeys: report.apiKeys,
+        settings: report.settings,
+        operatorRecords: report.operatorRecords,
+        prompts: report.prompts,
+        mcpServers: report.mcpServers,
+        tables: report.tables,
+      },
+      applied: report.applied,
+      skipped: report.skipped,
+      updated: report.updated,
       notCarried: vault ? [] : ['connection credentials'],
-      applied,
     });
   });
 

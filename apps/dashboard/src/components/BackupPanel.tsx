@@ -111,18 +111,29 @@ export function BackupPanel() {
     setMessage('');
     try {
       const result = await importGatewayBackup(passphrase, file.envelope);
-      // Named per section rather than summarised: a restore that silently skipped a store is the failure
-      // this whole file exists to make visible, and "imported" alone is what hid it before.
-      const carried = Object.keys(result.sections ?? {})
-        .map((name) => `${name} ${result.sections[name]}`)
+      // Named per section rather than summarised: a merge that silently skipped a store is the
+      // failure this whole file exists to make visible, and "imported" alone is what hid it before.
+      const carried = Object.entries(result.sections ?? {})
+        .filter(([, count]) => count > 0)
+        .map(([name, count]) => `${name} +${count}`)
         .join(', ');
+      const refreshed =
+        result.updated > 0
+          ? ` ${result.updated} matching account${result.updated === 1 ? '' : 's'} had missing details filled in.`
+          : '';
+      const kept =
+        result.skipped > 0
+          ? ` ${result.skipped} record${result.skipped === 1 ? '' : 's'} were already here and kept unchanged.`
+          : '';
       const untouched =
         (result.notCarried ?? []).length > 0
           ? ` The file carried no ${result.notCarried.join(', ')}, so those stores were left as they were.`
           : '';
-      const from = result.source?.dataDir ? ` It was exported from ${result.source.dataDir}.` : '';
+      const from = result.source?.dataDir ? ` Imported from ${result.source.dataDir}.` : '';
       setMessage(
-        `Imported ${result.connections} connections and ${result.apiKeys} API keys. Sections replaced: ${carried}.${untouched}${from} Reloading.`,
+        carried
+          ? `Merged ${result.applied} new record${result.applied === 1 ? '' : 's'} into this workspace (${carried}).${refreshed}${kept}${untouched}${from} Reloading.`
+          : `Nothing new to add: every record in this file is already in this workspace.${refreshed}${kept}${untouched}${from} Reloading.`,
       );
       setFile(undefined);
       setConfirmed(false);
@@ -139,7 +150,7 @@ export function BackupPanel() {
     <section className="card p-5" aria-labelledby="backup-title">
       <h2 id="backup-title" className="flex items-center gap-2 text-sm font-semibold">
         <FileKey2 className="h-4 w-4 text-gold-text" aria-hidden="true" />
-        Encrypted backup
+        Encrypted portable backup
       </h2>
       {workspace && (
         <p className="mt-1 font-mono text-[10px] text-muted">
@@ -150,17 +161,22 @@ export function BackupPanel() {
         Exports the whole workspace: connections and their credentials (API keys, OAuth sign-ins and keyless providers
         such as Ollama), the API-key store, every gateway setting (the token saver, skills, virtual models, budgets,
         guardrails, webhooks and the API-key requirement), prompts, MCP server definitions, usage and spend history,
-        batches, cache rows, and the sealed operator stores — proxy pools, tunnels and MITM profiles. The file is
-        AES-256-GCM with a scrypt-derived key (N=32768) and a passphrase of at least 12 characters; the passphrase is
-        not stored anywhere. API keys travel as their stored hashes, so they keep working after import but cannot be
-        shown again. The preview counts both connections (account rows) and credentials (rows carrying an API key or
-        sign-in), so a provider account's secret is visibly part of the file rather than implied.
+        batches, cache rows, and the sealed operator stores — proxy pools, tunnels and MITM profiles. The same
+        <span className="font-mono"> .json </span>
+        file opens in the web dashboard, the Windows app, the .deb and the snap. It is AES-256-GCM with a scrypt-derived
+        key (N=32768) and a passphrase of at least 12 characters; the passphrase is not stored anywhere. API keys travel
+        as their stored hashes, so they keep working after import but cannot be shown again. The preview counts both
+        connections (account rows) and credentials (rows carrying an API key or sign-in), so a provider account's secret
+        is visibly part of the file rather than implied.
       </p>
       <p className="muted mt-2 text-xs leading-relaxed">
         Not in the file: the master key and this installation's dashboard token. Credentials travel decrypted inside the
         envelope and are re-wrapped under the destination's own master key, so a backup never carries the key that opens
-        the machine it came from. Import replaces the workspace tables it carries; a store the file does not carry is
-        left as it is. The token saver's in-memory cache is not part of the file.
+        the machine it came from. Import <strong className="text-text">merges</strong>: it adds records this workspace
+        does not already have and never deletes or replaces an existing connection, API key, setting, prompt, MCP server
+        or history row. Accounts are matched by provider and account identity (or endpoint and credential), API keys by
+        their hash, prompts by name and version, MCP servers by name. A store the file does not carry is left as it is.
+        The token saver's in-memory cache is not part of the file.
       </p>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <label className="block text-xs font-medium">
@@ -200,10 +216,10 @@ export function BackupPanel() {
       <hr className="my-5 border-line" />
       <p className="text-xs font-semibold">Import</p>
       <p className="muted mt-1 text-[11px] leading-relaxed">
-        Import replaces every section the file carries — connections, credentials, gateway API keys, settings and the
-        rest — with what the file holds. There is no merge and no undo. A section the file does not carry is left
-        exactly as it is: silence in the file is not an instruction to delete. If any part of the file is unreadable,
-        nothing is written at all and your gateway keeps what it has.
+        Import merges this file into the workspace. Existing connections, credentials, API keys, settings, prompts, MCP
+        servers, operator records and history stay exactly as they are; the file only adds what is missing. Importing
+        the same file twice changes nothing the second time. A section the file does not carry is left as it is, and if
+        the file cannot be decrypted nothing is written at all.
       </p>
       <div className="mt-3 flex flex-col gap-3">
         <input
@@ -289,7 +305,7 @@ export function BackupPanel() {
             onChange={(event) => setConfirmed(event.target.checked)}
             className="mt-0.5"
           />
-          I understand this replaces the current connections, API keys and settings.
+          I understand this adds the file's records to this workspace and keeps everything already here.
         </label>
         <button
           type="button"
@@ -298,7 +314,7 @@ export function BackupPanel() {
           className="btn-ghost self-start !px-3 !py-2 !text-xs disabled:opacity-40"
         >
           <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-          {busy === 'import' ? 'Importing' : 'Import and replace'}
+          {busy === 'import' ? 'Merging' : 'Import and merge'}
         </button>
       </div>
       {message && (

@@ -5,6 +5,7 @@ from behavior — not imported.
 
 - Plan and phase log: [PLAN.md](./PLAN.md)
 - Provider coverage: [docs/provider-matrix.md](./docs/provider-matrix.md)
+- Portable backup (one file, merge import): [apps/docs/src/content/docs/backup.md](./apps/docs/src/content/docs/backup.md)
 - Token saver: [docs/token-saver.md](./docs/token-saver.md)
 - Auto router (`oh/auto`): [docs/oh-auto.md](./docs/oh-auto.md)
 - Plan / execute switch (`oh/plan-exec`): [docs/plan-execute.md](./docs/plan-execute.md)
@@ -12,7 +13,7 @@ from behavior — not imported.
 
 ## Status
 
-Current: **5.2.2** (2026-12-17). Desktop installers are built under `apps/desktop/release`;
+Current: **5.2.3** (2026-12-17). Desktop installers are built under `apps/desktop/release`;
 signing is pending the items listed in [CHANGELOG.md](./CHANGELOG.md).
 
 | Phase | State |

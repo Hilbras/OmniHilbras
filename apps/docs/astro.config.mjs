@@ -18,6 +18,7 @@ export default defineConfig({
       description: 'Operator documentation for the OmniHilbras gateway, providers and token saver.',
       sidebar: [
         { label: 'Start', items: ['index', 'quickstart', 'operators'] },
+        { label: 'Operating', items: ['backup'] },
         { label: 'Prompting', items: ['token-saver', 'token-saver-plan'] },
       ],
     }),

@@ -1,5 +1,28 @@
 # Changelog
 
+## 5.2.3 — 2026-12-17
+
+One portable backup now moves a workspace between the web dashboard, the Windows app, the .deb and
+the snap — and import merges instead of wiping the destination.
+
+- **Merge import:** the importer no longer runs `DELETE` on connections, API keys, settings,
+  prompts, MCP servers or history tables. Every destination row survives. Rows the file carries are
+  added only when this workspace does not already have them, identified by provider + account (or
+  endpoint + credential), key hash, setting key, prompt name + version, MCP server name, operator
+  record id, usage request id and each history table's own natural key. Importing the same file
+  twice is a no-op the second time.
+- **Missing detail is filled, not overwritten:** a matching account with no credential receives the
+  file's credential, sealed under the destination's own master key; its local endpoint, label,
+  enabled flag and other fields stay as they are.
+- **API-key allowlists now travel.** The export previously omitted `allowlist` and `updated_at`;
+  both are carried and merged with the key.
+- **One file, four builds:** the backup page states that the same `.json` works in the browser,
+  Windows, Debian and snap. The result line reports how many rows were added, kept and refreshed per
+  section instead of claiming sections were replaced.
+- **Operator stores merge by id:** proxy pools, tunnels and MITM profiles no longer replace the
+  destination's collections. The column is documented at
+  [docs/backup](https://omnihilbras.hilbras.com/docs/backup).
+
 ## 5.2.2 — 2026-12-17
 
 A coding-agent connection kept between turns no longer dies with `write EPIPE`.
