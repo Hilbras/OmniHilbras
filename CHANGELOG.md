@@ -1,5 +1,24 @@
 # Changelog
 
+## 5.3.1 — 2026-12-18
+
+A provider stream that the edge closes before its first chunk no longer ends the agent turn with
+`The provider stream failed. (0 network): terminated: other side closed`.
+
+- **Retry before the first chunk.** A reused HTTP/2 session can accept a streamed request and then
+  answer `GOAWAY` (or reset the stream) before any event arrives. The pre-header retry cannot see
+  that — headers already arrived — so the adapter surfaced status `0` and the turn failed. The
+  streaming path now replays the request once over the HTTP/1.1 pool when nothing has been emitted
+  to the client yet. Once a chunk has been sent the error envelope is still the only honest answer.
+- **Pin the origin after a mid-stream close.** Any transport failure while reading a stream now
+  pins that origin to HTTP/1.1 for the five-minute cooldown, so the next agent turn does not reuse
+  the session that just died. This is the same pin the pre-header `GOAWAY` path already used.
+- **Both lanes:** the shared OpenAI-compatible executor serves `/v1/chat/completions` and the
+  translated `/v1/messages` lane, so an Anthropic-wire client gets the same retry. A JSON body read
+  that fails mid-response is classified as a transport failure too.
+- Regression test reproduces the exact close (status line sent, socket destroyed, no event) and
+  asserts one replay and a delivered completion.
+
 ## 5.3.0 — 2026-12-18
 
 Custom endpoints are providers of their own, and the local control surfaces were hardened end to

@@ -239,6 +239,26 @@ export async function providerFetch(
 const CREDENTIAL_HEADERS = ['authorization', 'x-api-key', 'x-goog-api-key', 'cookie', 'proxy-authorization'];
 const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
 
+/**
+ * Pin an origin to HTTP/1.1 for the cooldown window.
+ *
+ * A stale HTTP/2 session can accept a request and then answer GOAWAY mid-stream; no pre-header
+ * retry can see that, and the client gets a terminated stream. Pinning means the next turn for this
+ * origin does not reuse the session that just died.
+ */
+export function pinProviderOriginToHttp1(input: Parameters<typeof fetch>[0]): void {
+  const origin = originOf(input);
+  if (origin) http1Until.set(origin, Date.now() + cooldownMs());
+}
+
+/** One request over the HTTP/1.1 pool, for retrying a stream that produced no client output. */
+export function providerFetchOverHttp1(
+  input: Parameters<typeof fetch>[0],
+  init: ProviderRequestInit = {},
+): Promise<Response> {
+  return providerFetch(input, { ...init, dispatcher: http1Dispatcher });
+}
+
 function urlOf(input: Parameters<typeof fetch>[0]): URL | undefined {
   try {
     if (input instanceof URL) return input;
