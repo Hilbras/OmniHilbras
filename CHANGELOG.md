@@ -1,5 +1,26 @@
 # Changelog
 
+## 5.3.2 — 2026-12-19
+
+A provider edge that stops answering no longer fails the turn while the other addresses behind the
+same hostname are healthy.
+
+- **DNS answers rotate per connection attempt.** `api.tokenrouter.com` publishes three A records;
+  one of them currently blackholes (`Connect Timeout Error … 54.209.113.133:443, timeout: 15000ms`)
+  while another answers in ~160 ms and a third stalls only on the HTTP/2 handshake. The OS resolver
+  returns them in a stable order, so every fresh socket — including the transient retry — started
+  from the same dead edge. The provider dispatchers now use a lookup that starts each new socket on
+  the next address; Happy Eyeballs still walks the rest of the list.
+- **Connect timeouts get a third attempt and switch to HTTP/1.1.** A connect timeout moves that
+  request to the HTTP/1.1 pool and pins the origin there for the five-minute cooldown, which also
+  avoids an edge that stalls on the H2 handshake. `autoSelectFamilyAttemptTimeout` drops from 500 ms
+  to 250 ms so a blackholed address is abandoned sooner.
+- **Measured on this host while 54.209.113.133 was unreachable:** six consecutive requests through
+  `providerFetch` all succeeded (401 from the unauthenticated `/models`, which is a completed
+  connection): the first recovered in 4.7 s via a retry, the rest answered in 155–200 ms.
+- Direct clients did not show the failure because their stack picked a working address first; the
+  gateway had cached nothing, but the resolver order made the dead edge win every retry.
+
 ## 5.3.1 — 2026-12-18
 
 A provider stream that the edge closes before its first chunk no longer ends the agent turn with

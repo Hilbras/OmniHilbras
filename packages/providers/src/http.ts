@@ -1,4 +1,40 @@
+import { lookup as dnsLookup } from 'node:dns';
+import type { LookupFunction } from 'node:net';
 import { Agent } from 'undici';
+
+/**
+ * DNS answers are rotated per connection attempt.
+ *
+ * A provider edge behind one hostname can publish several addresses and one of them can blackhole
+ * (`Connect Timeout Error (attempted addresses: 54.209.113.133:443, timeout: 15000ms)`), while the
+ * others answer in 160 ms. The OS resolver returns them in a stable order, so every fresh socket —
+ * including the transient retry — started from the same dead edge. This lookup hands Node the list
+ * starting at the next address, so a retry naturally tries another one. `autoSelectFamily` then
+ * still falls through the rest of the list.
+ */
+const lookupCursor = new Map<string, number>();
+
+const rotatingLookup: LookupFunction = (hostname, options, callback) => {
+  dnsLookup(hostname, { ...options, all: true }, (error, addresses) => {
+    if (error) {
+      callback(error, '', 0);
+      return;
+    }
+    const list = addresses as Array<{ address: string; family: number }>;
+    if (list.length === 0) {
+      callback(Object.assign(new Error(`No address found for ${hostname}`), { code: 'ENOTFOUND' }), '', 0);
+      return;
+    }
+    const cursor = (lookupCursor.get(hostname) ?? 0) % list.length;
+    lookupCursor.set(hostname, cursor + 1);
+    const rotated = list.length > 1 ? [...list.slice(cursor), ...list.slice(0, cursor)] : list;
+    if (options.all) {
+      callback(null, rotated);
+      return;
+    }
+    callback(null, rotated[0]?.address ?? '', rotated[0]?.family);
+  });
+};
 
 /**
  * One keep-alive pool for every provider request.
@@ -26,7 +62,12 @@ export const providerDispatcher = new Agent({
   // succeeds — measured Groq at 7 s on HTTP/1.1, which a 5 s connect budget turned into 'fetch failed'.
   // Happy Eyeballs stays explicit: an edge with several A records must try the next address when one
   // blackholes, instead of spending the whole 15 s on it and reporting a connect timeout.
-  connect: { timeout: 15_000, autoSelectFamily: true, autoSelectFamilyAttemptTimeout: 500 },
+  connect: {
+    timeout: 15_000,
+    autoSelectFamily: true,
+    autoSelectFamilyAttemptTimeout: 250,
+    lookup: rotatingLookup,
+  },
 });
 
 /**
@@ -45,7 +86,12 @@ const http1Dispatcher = new Agent({
   keepAliveTimeout: 120_000,
   keepAliveMaxTimeout: 600_000,
   connections: 32,
-  connect: { timeout: 15_000, autoSelectFamily: true, autoSelectFamilyAttemptTimeout: 500 },
+  connect: {
+    timeout: 15_000,
+    autoSelectFamily: true,
+    autoSelectFamilyAttemptTimeout: 250,
+    lookup: rotatingLookup,
+  },
 });
 
 /** How long an origin stays on HTTP/1.1 after a GOAWAY. */
@@ -97,6 +143,7 @@ const TRANSIENT_MESSAGE =
   /EPIPE|ECONNRESET|ETIMEDOUT|EAI_AGAIN|Connect Timeout|socket hang up|other side closed|Client network socket disconnected|secure TLS connection/i;
 const TRANSIENT_CODE = /^(EPIPE|ECONNRESET|ETIMEDOUT|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET)$/;
 const TLS_HANDSHAKE_MESSAGE = /secure TLS connection|Client network socket disconnected/i;
+const CONNECT_TIMEOUT_MESSAGE = /Connect Timeout|UND_ERR_CONNECT_TIMEOUT/i;
 
 function errorChain(error: unknown): unknown[] {
   const seen = new Set<unknown>();
@@ -134,6 +181,18 @@ export function isTransientTransportFailure(error: unknown): boolean {
   return false;
 }
 
+/** True when the TCP/TLS connect itself timed out (usually one dead address of several). */
+export function isConnectTimeout(error: unknown): boolean {
+  return errorChain(error).some((current) => {
+    if (typeof current === 'string') return CONNECT_TIMEOUT_MESSAGE.test(current);
+    if (typeof current !== 'object' || current === null) return false;
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === 'string' && CONNECT_TIMEOUT_MESSAGE.test(code)) return true;
+    const message = recordMessage(current);
+    return message !== undefined && CONNECT_TIMEOUT_MESSAGE.test(message);
+  });
+}
+
 /** True when a provider's edge reset the TLS handshake before any response existed. */
 export function isTlsHandshakeFailure(error: unknown): boolean {
   return errorChain(error).some((current) => {
@@ -164,7 +223,9 @@ async function fetchWithTransientRetries(
   dispatcher: unknown,
   initialError: unknown,
 ): Promise<Response> {
-  const attempts = isTlsHandshakeFailure(initialError) ? 3 : 2;
+  // A connect timeout gets a third attempt: the rotating lookup starts the next socket on a
+  // different address, so the retry is not condemned to the edge that just blackholed.
+  const attempts = isTlsHandshakeFailure(initialError) || isConnectTimeout(initialError) ? 3 : 2;
   let lastError = initialError;
   for (let attempt = 1; attempt < attempts; attempt += 1) {
     // A short pause lets a closing keep-alive connection settle instead of handing the retry the
@@ -310,6 +371,15 @@ async function providerFetchOnce(
       // one over HTTP/1.1. Keep-alive on that pool means only the first retry pays a handshake.
       http1Until.set(origin, now + cooldownMs());
       return fetch(input, { ...init, dispatcher: http1Dispatcher } as RequestInit & { dispatcher: unknown });
+    }
+    if (origin && !pinned && isConnectTimeout(error)) {
+      /**
+       * A dead A record (or an edge that stalls on the HTTP/2 handshake) produced a connect timeout.
+       * Move this request to the HTTP/1.1 pool and pin the origin for the cooldown; each retry opens
+       * a fresh socket and the rotating lookup starts it on the next DNS answer.
+       */
+      http1Until.set(origin, now + cooldownMs());
+      return fetchWithTransientRetries(input, init, http1Dispatcher, error);
     }
     if (!isTransientTransportFailure(error)) throw error;
     return fetchWithTransientRetries(input, init, dispatcher, error);
