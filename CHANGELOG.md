@@ -1,5 +1,53 @@
 # Changelog
 
+## 5.3.3 — 2026-12-20
+
+Provider request quirks that were reported as cryptic `400 bad_request` errors are now sent as the
+provider expects, and a provider sweep across every saved connection turned up two more code faults.
+
+- **OpenCode Go / Zen send `x-opencode-session`.** Both lanes answer `400 MissingSessionID — Request
+  is missing x-opencode-session and cannot be routed efficiently` without it. A fresh session id
+  is now attached per request (Go `ses_<32 hex>`; Zen the official timestamp-encoded
+  `ses_<12 hex><14 base62>` shape the free-tier gate decodes). A request now reaches the real
+  subscription/balance check instead of failing the routing gate.
+- **CodeBuddy (China + Global) send the channel-verification headers.** Upstream answered
+  `400 {"code":11128,"msg":"request illegal"}` ("failed channel verification, possibly because it
+  was not sent from an official client"). Requests now carry the plugin's `X-Request-ID` /
+  `X-Conversation-ID` / `X-Conversation-Request-ID` / `X-Conversation-Message-ID` pair, a leading
+  system prompt (default `You are CodeBuddy Code.`), user text as typed content blocks, and
+  third-party agent-identity strings in the system prompt are neutralised the way the provider's WAF
+  expects. Non-streaming asks go straight to the streaming turn and are assembled back, because the
+  lane refuses `stream: false` (11101).
+- **ZCode's empty business envelope is a clear provider error, not an internal crash.** Its old
+  endpoint answers `200 {"code":0,"msg":"","logid":…}` with no message; the Anthropic-wire adapter
+  dereferenced `content.filter` and the gateway returned a 500. It now returns
+  `502 provider returned an empty envelope (code 0)` on both the single-body and stream paths.
+  (ZCode's 4.0 signed protocol is still the open item; the app or a Z.ai key via `glm` works.)
+- **A pass-through provider resolves its own models again.** Asking for `deepseek` by name (or
+  `deepseek-v4-pro` in the provider's Test) answered "no route for model" when another provider had
+  claimed the bare id first, because a pass-through provider publishes only a `deepseek/*` wildcard.
+  The router now checks the titled provider's own wildcard before giving up.
+- **The invented `paid tier` label is gone.** Every connection without a stored tier was rendered as
+  `· paid tier`; the field is now omitted unless the record actually states one (all 47 were showing
+  it, including NVIDIA's free developer NIM).
+- **A probe that returns OK with an empty catalogue no longer wipes the saved model list.**
+  NVIDIA's `/models` can answer an empty body while chat still works; writing `models: []` made every
+  saved model unreachable until the next read.
+- **Error classification follows the provider's own words:** a 403 saying `Authorization failed` /
+  `invalid access key` is an auth failure (not "credential valid but not allowed"), and a 404 saying
+  `Function '…': Not found for account` or `model not supported` is an unknown model (not "check the
+  base URL").
+- **Playground copy** now says a real request "may count" against a provider's usage allowance
+  rather than "Providers that meter credits will spend them".
+- **Long reasoning streams are no longer cut at 300 s.** Undici's default body/headers timeout
+  ended four deepseek reasoning turns mid-stream (`stream failed: terminated: Body Timeout Error`
+  at 351–595 s). The provider pools (HTTP/2, HTTP/1.1 and proxy) now allow 10 minutes of idle
+  read before giving up. A mid-stream edge close after the first token — `stream failed:
+  terminated: other side closed` — is still surfaced to the client as an error; replaying after
+  bytes were emitted could bill or duplicate the same generation.
+- Regression coverage: quirks (OpenCode session ids, CodeBuddy headers/body), the empty Anthropic
+  envelope, the provider-wildcard resolution, and the auth/model-not-found classification.
+
 ## 5.3.2 — 2026-12-19
 
 A provider edge that stops answering no longer fails the turn while the other addresses behind the

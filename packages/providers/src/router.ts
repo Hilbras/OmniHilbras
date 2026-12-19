@@ -95,6 +95,23 @@ export class MapModelRouter implements ModelRouter {
       if (qualified.length) {
         return this.toTarget(canonical, qualified, qualified[0]?.upstreamModel ?? canonical);
       }
+      /**
+       * A pass-through provider (`acceptsAnyModel`) publishes a `provider/*` wildcard rather than
+       * one route per model id. Its models can be claimed bare by another provider first (a relay
+       * listing the same id), so `provider/model` is empty too and the request failed with
+       * "no route for model" even though the provider serves it. Resolve inside its own wildcard.
+       */
+      const ownWildcard = this.routes.get(`${provider}/*`) ?? [];
+      const own = ownWildcard.filter(
+        (route) =>
+          (!options?.providerId || route.providerId === options.providerId) &&
+          (!options?.connectionId || route.connectionId === options.connectionId),
+      );
+      if (own.length) {
+        // A client-qualified id (`deepseek/deepseek-v4-pro`) keeps the provider prefix off the wire.
+        const upstream = canonical.startsWith(`${provider}/`) ? canonical.slice(provider.length + 1) : canonical;
+        return this.toTarget(canonical, own, upstream);
+      }
     }
 
     const slash = canonical.indexOf('/');

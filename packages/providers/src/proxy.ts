@@ -56,6 +56,10 @@ export function proxyDispatcherFor(url: string): ProxyResolution {
       keepAliveTimeout: 120_000,
       keepAliveMaxTimeout: 600_000,
       connections: 8,
+      // Same reasoning as the direct pool: a slow reasoning stream can run several minutes, and
+      // undici's 300 s default body timeout would cut it mid-stream.
+      headersTimeout: 10 * 60_000,
+      bodyTimeout: 10 * 60_000,
       // Tunnelling keeps a plain-HTTP provider request on the same CONNECT path as HTTPS, so a
       // proxy that only allows CONNECT behaves identically for both.
       proxyTunnel: true,

@@ -58,6 +58,15 @@ export const providerDispatcher = new Agent({
   keepAliveTimeout: PROVIDER_KEEP_ALIVE_MS,
   keepAliveMaxTimeout: 600_000,
   connections: 32,
+  /**
+   * Reasoning streams can run for several minutes with sparse output. Undici's default 300 s
+   * body/headers timeout cut four legitimate deepseek reasoning turns (`stream failed: terminated:
+   * Body Timeout Error` at 351–595 s in the ledger). A streaming request has no fixed duration;
+   * the 10-minute idle read timeout is long enough to cover a slow thinking turn while still
+   * releasing a genuinely dead socket.
+   */
+  headersTimeout: 10 * 60_000,
+  bodyTimeout: 10 * 60_000,
   // 15 s, not 5: TLS + ALPN against a distant edge can exceed 5 s even when the request later
   // succeeds — measured Groq at 7 s on HTTP/1.1, which a 5 s connect budget turned into 'fetch failed'.
   // Happy Eyeballs stays explicit: an edge with several A records must try the next address when one
@@ -86,6 +95,8 @@ const http1Dispatcher = new Agent({
   keepAliveTimeout: 120_000,
   keepAliveMaxTimeout: 600_000,
   connections: 32,
+  headersTimeout: 10 * 60_000,
+  bodyTimeout: 10 * 60_000,
   connect: {
     timeout: 15_000,
     autoSelectFamily: true,

@@ -27,6 +27,24 @@ function endpoint(baseUrl: string): string {
   return `${baseUrl.replace(/\/+$/, '')}/messages`;
 }
 
+/** A provider's JSON envelope with `code`/`msg` and nothing Anthropic-shaped is a business error. */
+function anthropicEnvelopeError(body: unknown): string | undefined {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined;
+  const record = body as Record<string, unknown>;
+  if (Array.isArray(record.content)) return undefined;
+  if (record.type === 'error' && record.error && typeof record.error === 'object') {
+    const error = record.error as Record<string, unknown>;
+    return typeof error.message === 'string' ? error.message : JSON.stringify(record.error);
+  }
+  // ZCode's non-4.0 endpoint answers `{"code":0,"msg":"","logid":…}` — a success envelope with no
+  // message at all, which used to reach fromAnthropicResponse and throw a TypeError.
+  if (record.code !== undefined || record.logid !== undefined || record.msg !== undefined) {
+    const msg = typeof record.msg === 'string' && record.msg.trim();
+    return msg || `provider returned an empty envelope (code ${String(record.code ?? 'unknown')})`;
+  }
+  return undefined;
+}
+
 function headers(target: ProviderTarget): Record<string, string> {
   const oauth = target.credential?.accessToken;
   return {
@@ -198,7 +216,12 @@ export function createAnthropicAdapter(id = 'anthropic'): ProviderAdapter {
       if (!response.ok) {
         throw new ProviderRequestError(target.providerId, response.status, await response.text().catch(() => ''));
       }
-      const json = (await response.json()) as AnthropicMessageResponse;
+      const raw: unknown = await response.json();
+      const envelope = anthropicEnvelopeError(raw);
+      if (envelope !== undefined) {
+        throw new ProviderRequestError(target.providerId, 502, envelope);
+      }
+      const json = raw as AnthropicMessageResponse;
       return { ...fromAnthropicResponse(json), model: request.model };
     },
 
@@ -213,6 +236,22 @@ export function createAnthropicAdapter(id = 'anthropic'): ProviderAdapter {
       });
       if (!response.ok) {
         throw new ProviderRequestError(target.providerId, response.status, await response.text().catch(() => ''));
+      }
+      const contentType = response.headers.get('content-type') ?? '';
+      if (contentType.includes('application/json')) {
+        // A provider (ZCode's old endpoint) answers a business envelope instead of an SSE stream.
+        let raw: unknown;
+        try {
+          raw = await response.json();
+        } catch {
+          throw new ProviderRequestError(target.providerId, 502, 'provider returned a malformed JSON body');
+        }
+        const envelope = anthropicEnvelopeError(raw);
+        throw new ProviderRequestError(
+          target.providerId,
+          502,
+          envelope ?? 'provider returned JSON instead of a stream',
+        );
       }
       if (!response.body) throw new ProviderRequestError(target.providerId, 502, 'provider returned an empty stream');
       yield* parseStream(response.body, request.model);

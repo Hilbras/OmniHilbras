@@ -134,3 +134,17 @@ describe('account-targeted resolution', () => {
     assert.equal(target?.connectionId, 'other-1');
   });
 });
+
+describe('a resolved provider that accepts any model', () => {
+  it('finds its own wildcard route even when another provider claimed the bare id first', () => {
+    const router = new MapModelRouter();
+    router.set('shared-id', { providerId: 'first-claimer', baseUrl: 'https://first.example' });
+    router.set('deepseek/*', { providerId: 'deepseek', baseUrl: 'https://api.deepseek.com/v1' });
+    const target = router.resolve('shared-id', { providerId: 'deepseek' });
+    assert.equal(target?.providerId, 'deepseek');
+    assert.equal(target?.upstreamModel, 'shared-id');
+    const qualified = router.resolve('deepseek/shared-id', { providerId: 'deepseek' });
+    assert.equal(qualified?.providerId, 'deepseek');
+    assert.equal(qualified?.upstreamModel, 'shared-id');
+  });
+});

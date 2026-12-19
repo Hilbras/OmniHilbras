@@ -221,12 +221,32 @@ export function classifyProviderError(status: number, body?: string, headers?: H
   if (status === 403) {
     const kind = classify(text, parsed.type);
     if (kind === 'quota') return finish('quota', true, headerRetry ?? parsed.retryAfterMs ?? 60_000);
+    // "Authorization failed" / "invalid api key" / "invalid access token" without the usual
+    // "authentication" spelling: a 403 that says the credential was refused is an auth failure,
+    // not a permission one. The current hint told the user the credential was valid.
+    if (
+      /authorization failed|invalid api key|invalid_api_key|incorrect api key|invalid access token|invalid token|api key appears to be invalid/i.test(
+        text,
+      )
+    ) {
+      return finish('auth', false);
+    }
     return finish('permission', false);
   }
   if (status === 404) {
     const kind = classify(text, parsed.type);
     if (kind === 'model_not_found') return finish('model_not_found', false);
     if (kind === 'not_found') return finish('not_found', false);
+    // NVIDIA and similar gateways answer an unavailable model with a function/account sentence,
+    // or a bare "model not supported". Both name the model, not the endpoint; the old default hint
+    // told the user to check the base URL.
+    if (
+      /function .*not found|model not (?:found|supported)|unknown model|not found for account|is not available|not found for this account/i.test(
+        text,
+      )
+    ) {
+      return finish('model_not_found', false);
+    }
     // Many gateways return a bare 404 for an unknown model id.
     return finish(/model/i.test(text) ? 'model_not_found' : 'not_found', false);
   }

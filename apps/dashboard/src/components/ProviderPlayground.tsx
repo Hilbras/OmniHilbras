@@ -331,7 +331,7 @@ export function ProviderPlayground({
         </div>
         <p className="muted mt-2 flex items-center gap-1.5 text-[10px]">
           {streaming && <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden="true" />}A real request. Providers
-          that meter credits will spend them.
+          with a usage allowance may count it.
         </p>
       </div>
     </section>

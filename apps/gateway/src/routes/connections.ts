@@ -86,9 +86,27 @@ function storeProbeOutcome(
   },
 ): void {
   if (probe.ok) {
+    /**
+     * A successful completion probe whose catalog read came back empty must not erase the saved
+     * list. NVIDIA's `/models` occasionally answers an empty body while the chat completion still
+     * works; writing `models: []` then made every saved model unreachable ("no route for model")
+     * until the next successful catalog read. An empty result keeps the previous list instead.
+     */
+    const stored = db.prepare('SELECT data FROM connections WHERE id = ?').get(connectionId) as
+      | { data: string }
+      | undefined;
+    let previous: string[] = [];
+    try {
+      const data = stored ? (JSON.parse(stored.data) as Record<string, unknown>) : {};
+      const p = (data.probe as { models?: unknown } | undefined)?.models;
+      if (Array.isArray(p)) previous = p.filter((id): id is string => typeof id === 'string');
+    } catch {
+      previous = [];
+    }
+    const models = probe.models.length > 0 ? probe.models : previous;
     setConnectionProbe(db, connectionId, {
       verifiedAt: new Date().toISOString(),
-      models: probe.models,
+      models,
       latencyMs: probe.latencyMs,
     });
   } else if (probe.models.length > 0) {

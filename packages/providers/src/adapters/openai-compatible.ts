@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatCompletionChunk, ChatCompletionRequest, ChatCompletionResponse, Usage } from '@omnihilbras/contract';
 import { pinProviderOriginToHttp1, providerFetch, providerFetchOverHttp1 } from '../http.ts';
+import { adaptProviderRequestBody, isStreamOnlyProvider, providerRequestHeaders } from '../quirks.ts';
 import { sanitizeChatTools } from '../tool-schema.ts';
 import type { ProviderAdapter, ProviderTarget } from '../types.ts';
 
@@ -38,6 +39,8 @@ function headers(target: ProviderTarget, stream: boolean): Record<string, string
     'content-type': 'application/json',
     accept: stream ? 'text/event-stream' : 'application/json',
     ...(token ? { authorization: `Bearer ${token}` } : {}),
+    // Request-scoped channel/session ids some providers require (fresh per request).
+    ...providerRequestHeaders(target.providerId),
     ...target.headers,
   };
 }
@@ -222,13 +225,12 @@ async function request(
   let refreshed = false;
   while (true) {
     let response: Response;
+    const body = adaptProviderRequestBody(target.providerId, requestBody, upstreamModel, stream);
     const options = {
       method: 'POST',
       headers: headers(target, stream),
       body: JSON.stringify({
-        ...requestBody,
-        model: upstreamModel,
-        stream,
+        ...body,
         // Schema constraints some upstream validators cannot compile (lone surrogate ranges).
         ...(Array.isArray(requestBody.tools) && requestBody.tools.length > 0
           ? { tools: sanitizeChatTools(requestBody.tools) }
@@ -301,6 +303,11 @@ export function createOpenAICompatibleAdapter(id = 'openai-compatible'): Provide
     id,
 
     async chat(requestBody, target, upstreamModel, signal) {
+      // CodeBuddy (CN + Global) only implements streaming turns; asking for a single body first
+      // would just spend a round-trip on its 11101 refusal.
+      if (isStreamOnlyProvider(target.providerId)) {
+        return collectChatStream(adapter.streamChat(requestBody, target, upstreamModel, signal));
+      }
       try {
         return await chatOnce(requestBody, target, upstreamModel, signal);
       } catch (error) {

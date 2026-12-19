@@ -131,7 +131,10 @@ export function v4Connection(
     endpoint: typeof data.endpoint === 'string' ? redactUrlUserinfo(data.endpoint) : '',
     priority: connection.priority,
     proxyPool: typeof data.proxyPool === 'string' ? data.proxyPool : '',
-    quotaTier: typeof data.quotaTier === 'string' ? data.quotaTier : 'paid',
+    // Only what the record actually states. This used to default to 'paid', which put a "· paid
+    // tier" label on every connection — including free ones like NVIDIA's developer NIM — and
+    // nothing ever set a tier for them. Omit it when absent; the card renders only a real value.
+    ...(typeof data.quotaTier === 'string' && data.quotaTier ? { quotaTier: data.quotaTier } : {}),
     enabled: connection.enabled,
     hasCredential: account,
     ...(typeof data.account === 'string' && data.account ? { email: data.account } : {}),
