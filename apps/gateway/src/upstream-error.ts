@@ -27,7 +27,7 @@ export function providerFailure(
     ...(classification.detail ? { providerDetail: classification.detail } : {}),
     providerMessage: providerErrorMessage(error.status, error.body),
     hint: classification.hint,
-    ...(classification.retryAfterMs === undefined ? {} : { retryAfterMs: classification.retryAfterMs }),
+    ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
   });
 }
 
@@ -57,6 +57,7 @@ export function providerFailureMeta(
     errorMessage: providerErrorMessage(error.status, error.body),
     ...(classification.detail ? { providerDetail: classification.detail } : {}),
     status: error.status,
+    ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
     ...(options.internal ? { internal: true } : {}),
   };
 }

@@ -74,6 +74,147 @@ describe('single-account retry', () => {
     assert.equal(calls.count, 1);
   });
 
+  it('retries one 429 for a single account only when it has a bounded Retry-After', async () => {
+    const calls = { count: 0 };
+    const fail = () => {
+      const error = new ProviderRequestError('acme', 429, 'slow down', new Headers({ 'retry-after-ms': '1' }));
+      throw error;
+    };
+    const retrying: ProviderAdapter = {
+      id: 'retrying',
+      async chat() {
+        calls.count += 1;
+        if (calls.count === 1) fail();
+        return { id: 'c', object: 'chat.completion', model: 'm', choices: [] } as never;
+      },
+      async *streamChat() {
+        calls.count += 1;
+        if (calls.count === 1) fail();
+        yield oneChunk();
+      },
+    };
+    const router = new MapModelRouter();
+    router.set('m', { providerId: 'acme', baseUrl: 'https://acme.test', adapter: retrying });
+    const target = router.resolve('m');
+    assert.ok(target);
+    await target.adapter.chat({} as never, target, 'm');
+    assert.equal(calls.count, 2);
+  });
+
+  it('does not retry a 429 with only the local default Retry-After hint', async () => {
+    const calls = { count: 0 };
+    const limited: ProviderAdapter = {
+      id: 'limited',
+      async chat() {
+        calls.count += 1;
+        throw new ProviderRequestError('acme', 429, 'slow down');
+      },
+      streamChat() {
+        calls.count += 1;
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next: async () => {
+                throw new ProviderRequestError('acme', 429, 'slow down');
+              },
+            };
+          },
+        };
+      },
+    };
+    const router = new MapModelRouter();
+    router.set('m', { providerId: 'acme', baseUrl: 'https://acme.test', adapter: limited });
+    const target = router.resolve('m');
+    assert.ok(target);
+    await assert.rejects(() => target.adapter.chat({} as never, target, 'm'));
+    assert.equal(calls.count, 1);
+  });
+
+  it('does not retry a 429 with no safe Retry-After delay', async () => {
+    const calls = { count: 0 };
+    const limited: ProviderAdapter = {
+      id: 'limited',
+      async chat() {
+        calls.count += 1;
+        throw new ProviderRequestError('acme', 429, 'slow down');
+      },
+      streamChat() {
+        calls.count += 1;
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next: async () => {
+                throw new ProviderRequestError('acme', 429, 'slow down');
+              },
+            };
+          },
+        };
+      },
+    };
+    const router = new MapModelRouter();
+    router.set('m', { providerId: 'acme', baseUrl: 'https://acme.test', adapter: limited });
+    const target = router.resolve('m');
+    assert.ok(target);
+    await assert.rejects(() => target.adapter.chat({} as never, target, 'm'));
+    assert.equal(calls.count, 1);
+  });
+
+  it('does not retry a stream 429 after any chunk is visible', async () => {
+    const calls = { count: 0 };
+    const partial: ProviderAdapter = {
+      id: 'partial',
+      async chat() {
+        throw new ProviderRequestError('acme', 429, 'slow down');
+      },
+      async *streamChat() {
+        calls.count += 1;
+        yield oneChunk();
+        const error = new ProviderRequestError('acme', 429, 'slow down', new Headers({ 'retry-after-ms': '1' }));
+        throw error;
+      },
+    };
+    const router = new MapModelRouter();
+    router.set('m', { providerId: 'acme', baseUrl: 'https://acme.test', adapter: partial });
+    const target = router.resolve('m');
+    assert.ok(target);
+    const chunks: unknown[] = [];
+    await assert.rejects(async () => {
+      for await (const chunk of target.adapter.streamChat({} as never, target, 'm')) chunks.push(chunk);
+    });
+    assert.equal(chunks.length, 1);
+    assert.equal(calls.count, 1);
+  });
+
+  it('does not retry a 429 whose Retry-After exceeds the bounded wait', async () => {
+    const calls = { count: 0 };
+    const limited: ProviderAdapter = {
+      id: 'limited',
+      async chat() {
+        calls.count += 1;
+        const error = new ProviderRequestError('acme', 429, 'slow down', new Headers({ 'retry-after-ms': '60000' }));
+        throw error;
+      },
+      streamChat() {
+        calls.count += 1;
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next: async () => {
+                throw new ProviderRequestError('acme', 429, 'slow down', new Headers({ 'retry-after-ms': '60000' }));
+              },
+            };
+          },
+        };
+      },
+    };
+    const router = new MapModelRouter();
+    router.set('m', { providerId: 'acme', baseUrl: 'https://acme.test', adapter: limited });
+    const target = router.resolve('m');
+    assert.ok(target);
+    await assert.rejects(() => target.adapter.chat({} as never, target, 'm'));
+    assert.equal(calls.count, 1);
+  });
+
   it('does not retry the same account when another account exists', async () => {
     const first = { count: 0 };
     const second = { count: 0 };

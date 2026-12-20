@@ -94,6 +94,33 @@ describe('provider request quirks', () => {
     }
   });
 
+  it('keeps the upstream Retry-After header on provider errors', async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(429, { 'content-type': 'application/json', 'retry-after': '2' });
+      response.end('{"error":{"message":"Too many requests"}}');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+    try {
+      const adapter = createOpenAICompatibleAdapter('tokenrouter');
+      const target = { providerId: 'tokenrouter', baseUrl, apiKey: 'k' } as ProviderTarget;
+      const request = {
+        model: 'deepseek/deepseek-v4.1-flash-1214-free',
+        messages: [{ role: 'user', content: 'hi' }],
+      } as ChatCompletionRequest;
+      await assert.rejects(
+        () => adapter.chat(request, target, request.model),
+        (error: unknown) =>
+          error instanceof ProviderRequestError &&
+          error.status === 429 &&
+          error.retryAfterMs === 2000 &&
+          error.retryAfterExplicit,
+      );
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it('classifies NVIDIA-style 403/404 sentences by what they mean', () => {
     assert.equal(classifyProviderError(403, 'Authorization failed').code, 'auth');
     assert.equal(classifyProviderError(403, '{}', undefined).code, 'permission');

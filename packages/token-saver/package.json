@@ -1,6 +1,6 @@
 {
   "name": "@omnihilbras/token-saver",
-  "version": "5.3.4",
+  "version": "5.3.5",
   "private": true,
   "type": "module",
   "exports": {

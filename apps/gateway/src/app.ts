@@ -174,6 +174,9 @@ export function createApp(overrides: Partial<GatewayConfig> = {}, dependencies: 
     const requestId = c.req.header('x-request-id') ?? randomUUID();
     c.header('x-request-id', requestId);
     c.set('requestId', requestId);
+    // External correlation ids are not guaranteed unique. Keep a separate internal id for the
+    // usage table (request_id is unique and intentionally first-row-wins for idempotent writes).
+    c.set('internalRequestId', randomUUID());
     await next();
   });
 

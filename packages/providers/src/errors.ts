@@ -15,6 +15,8 @@ export interface ProviderErrorClassification {
   hint: string;
   retryable: boolean;
   retryAfterMs?: number;
+  /** True when retryAfterMs came from the provider, not a local fallback default. */
+  retryAfterExplicit?: boolean;
   /** The provider's own machine code, when the body exposes one. */
   detail?: string;
   /** The provider's own human message, when the body exposes one. */
@@ -111,9 +113,14 @@ function retryAfterFromHeaders(headers: Headers | undefined): number | undefined
   if (!headers) return undefined;
   const millis = numeric(headers.get('retry-after-ms'));
   if (millis !== undefined && millis >= 0) return Math.round(millis);
-  const seconds = numeric(headers.get('retry-after'));
+  const retryAfter = headers.get('retry-after')?.trim();
+  if (!retryAfter) return undefined;
+  const seconds = numeric(retryAfter);
   if (seconds !== undefined && seconds >= 0) return Math.round(seconds * 1000);
-  return undefined;
+  // RFC 9110 permits either delta-seconds or an HTTP-date. Ignore malformed values, but keep a
+  // past date as zero so callers know the server's requested delay has already elapsed.
+  const timestamp = Date.parse(retryAfter);
+  return Number.isFinite(timestamp) ? Math.max(0, timestamp - Date.now()) : undefined;
 }
 
 const HINTS: Record<ProviderErrorCode, string> = {
@@ -206,6 +213,9 @@ export function classifyProviderError(status: number, body?: string, headers?: H
     ...(parsed.detail ? { detail: parsed.detail } : {}),
     ...(parsed.message ? { message: parsed.message } : {}),
     ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+    ...(retryAfterMs !== undefined && (headerRetry !== undefined || parsed.retryAfterMs !== undefined)
+      ? { retryAfterExplicit: true }
+      : {}),
   });
 
   // fetch-level failures (no HTTP response) are reported by adapters as status 0.

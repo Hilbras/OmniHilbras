@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatCompletionChunk, ChatCompletionRequest, ChatCompletionResponse, Usage } from '@omnihilbras/contract';
+import { classifyProviderError } from '../errors.ts';
 import { pinProviderOriginToHttp1, providerFetch, providerFetchOverHttp1 } from '../http.ts';
 import { adaptProviderRequestBody, isStreamOnlyProvider, providerRequestHeaders } from '../quirks.ts';
 import { sanitizeChatTools } from '../tool-schema.ts';
@@ -10,14 +11,19 @@ export class ProviderRequestError extends Error {
   readonly status: number;
   readonly body: string;
   readonly retryable: boolean;
+  readonly retryAfterMs?: number;
+  readonly retryAfterExplicit: boolean;
 
-  constructor(providerId: string, status: number, body: string) {
+  constructor(providerId: string, status: number, body: string, headers?: Headers) {
     super(`provider ${providerId} responded ${status}`);
     this.name = 'ProviderRequestError';
     this.providerId = providerId;
     this.status = status;
     this.body = body.slice(0, 500);
-    this.retryable = status === 408 || status === 429 || status >= 500;
+    const classification = classifyProviderError(status, body, headers);
+    this.retryable = classification.retryable || status === 408 || status === 429 || status >= 500;
+    this.retryAfterMs = classification.retryAfterMs;
+    this.retryAfterExplicit = classification.retryAfterExplicit === true;
   }
 }
 
@@ -261,7 +267,7 @@ async function request(
     }
     if (!response.ok) {
       const body = await response.text().catch(() => '');
-      throw new ProviderRequestError(target.providerId, response.status, body);
+      throw new ProviderRequestError(target.providerId, response.status, body, response.headers);
     }
     return response;
   }

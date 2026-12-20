@@ -22,10 +22,15 @@ test('a quota body wins over the status code', () => {
   assert.equal(forbidden.code, 'quota');
 });
 
-test('rate limits use the Retry-After header, then the body, then a default', () => {
+test('rate limits parse delta-seconds and HTTP-date Retry-After headers', () => {
   const header = classifyProviderError(429, 'rate', new Headers({ 'retry-after': '7' }));
   assert.equal(header.code, 'rate_limit');
   assert.equal(header.retryAfterMs, 7000);
+
+  const date = new Date(Date.now() + 7000).toUTCString();
+  const dated = classifyProviderError(429, 'rate', new Headers({ 'retry-after': date }));
+  assert.equal(dated.code, 'rate_limit');
+  assert.ok(dated.retryAfterMs !== undefined && dated.retryAfterMs >= 5000 && dated.retryAfterMs <= 7000);
 
   const body = classifyProviderError(429, '{"error":{"message":"slow down","retry_after":3}}');
   assert.equal(body.retryAfterMs, 3000);
@@ -33,6 +38,13 @@ test('rate limits use the Retry-After header, then the body, then a default', ()
   const fallback = classifyProviderError(429, 'rate');
   assert.equal(fallback.code, 'rate_limit');
   assert.equal(fallback.retryAfterMs, 5000);
+});
+
+test('a malformed or past HTTP-date Retry-After is ignored', () => {
+  const malformed = classifyProviderError(429, 'rate', new Headers({ 'retry-after': 'not-a-date' }));
+  assert.equal(malformed.retryAfterMs, 5000);
+  const past = classifyProviderError(429, 'rate', new Headers({ 'retry-after': 'Sun, 06 Nov 1994 08:49:37 GMT' }));
+  assert.equal(past.retryAfterMs, 0);
 });
 
 test('recognizes context overflow and content policy rejections on a 400', () => {

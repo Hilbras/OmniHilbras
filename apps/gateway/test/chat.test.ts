@@ -58,6 +58,34 @@ const failing: ProviderAdapter = {
   },
 };
 
+const rateLimitedWithRetryAfter: ProviderAdapter = {
+  id: 'rate-limited',
+  async chat() {
+    throw new ProviderRequestError(
+      'fake',
+      429,
+      '{"error":{"message":"Too many requests"}}',
+      new Headers({ 'retry-after': '2' }),
+    );
+  },
+  streamChat() {
+    return {
+      [Symbol.asyncIterator]() {
+        return {
+          next: async () => {
+            throw new ProviderRequestError(
+              'fake',
+              429,
+              '{"error":{"message":"Too many requests"}}',
+              new Headers({ 'retry-after': '2' }),
+            );
+          },
+        };
+      },
+    };
+  },
+};
+
 function setup(selected: ProviderAdapter = adapter, budgetMicroUsd?: number) {
   const db = openDatabase(':memory:');
   migrate(db);
@@ -232,6 +260,36 @@ describe('chat completions', () => {
     }
   });
 
+  it('keeps caller correlation ids but records each inbound turn under a unique usage id', async () => {
+    const { db, app, key } = setup();
+    const correlationId = 'agent-reused-correlation-id';
+    try {
+      const send = () =>
+        app.request('http://localhost/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            ...auth(key.secret),
+            'content-type': 'application/json',
+            'x-request-id': correlationId,
+          },
+          body: body(false),
+        });
+      const first = await send();
+      const second = await send();
+      assert.equal(first.status, 200);
+      assert.equal(second.status, 200);
+      assert.equal(first.headers.get('x-request-id'), correlationId);
+      assert.equal(second.headers.get('x-request-id'), correlationId);
+      const usage = listUsage(db, { limit: 10 });
+      assert.equal(usage.length, 2);
+      assert.notEqual(usage[0]?.requestId, usage[1]?.requestId);
+      assert.equal((usage[0]?.meta as { correlationId?: string } | undefined)?.correlationId, correlationId);
+      assert.equal((usage[1]?.meta as { correlationId?: string } | undefined)?.correlationId, correlationId);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
   it('maps a provider failure to 502 and records the upstream status', async () => {
     const { db, app, key } = setup(failing);
     try {
@@ -260,6 +318,34 @@ describe('chat completions', () => {
       assert.equal(json.error.retryAfterMs, 5000);
       assert.match(json.error.hint ?? '', /throttl/i);
       assert.equal(listUsage(db, { limit: 10 })[0]?.status, 429);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('keeps explicit Retry-After visible in JSON and SSE provider error envelopes', async () => {
+    const { db, app, key } = setup(rateLimitedWithRetryAfter);
+    try {
+      const jsonResponse = await app.request('http://localhost/v1/chat/completions', {
+        method: 'POST',
+        headers: { ...auth(key.secret), 'content-type': 'application/json' },
+        body: body(false),
+      });
+      assert.equal(jsonResponse.status, 502);
+      const json = (await jsonResponse.json()) as { error: { status?: number; retryAfterMs?: number } };
+      assert.equal(json.error.status, 429);
+      assert.equal(json.error.retryAfterMs, 2000);
+
+      const streamResponse = await app.request('http://localhost/v1/chat/completions', {
+        method: 'POST',
+        headers: { ...auth(key.secret), 'content-type': 'application/json' },
+        body: body(true),
+      });
+      assert.equal(streamResponse.status, 200);
+      const streamText = await streamResponse.text();
+      assert.match(streamText, /"status":429/);
+      assert.match(streamText, /"retryAfterMs":2000/);
+      assert.match(streamText, /data: \[DONE\]/);
     } finally {
       closeDatabase(db);
     }

@@ -58,12 +58,13 @@ export function registerResponseRoutes(
     }
 
     const requestId = c.get('requestId');
+    const internalRequestId = c.get('internalRequestId');
     const startedAt = Date.now();
     const signal = c.req.raw.signal;
     const saverConfig = resolveTokenSaverConfig(db);
     const saverTelemetry = newCompressionTelemetry();
     const conversationId = conversationIdFrom(c.req.header('x-omnihilbras-conversation-id'));
-    target.requestId = requestId;
+    target.requestId = internalRequestId;
     target.endpoint = ENDPOINT;
     if (apiKeyId) target.apiKeyId = apiKeyId;
     if (conversationId) target.conversationId = conversationId;
@@ -74,7 +75,7 @@ export function registerResponseRoutes(
       {
         enabled: saverConfig.enabled && c.req.header('x-omnihilbras-token-saver')?.toLowerCase() !== 'off',
         config: saverConfig,
-        requestId,
+        requestId: internalRequestId,
         providerId: target.providerId,
         model: body.model,
         ...(conversationId ? { conversationId } : {}),
@@ -88,7 +89,7 @@ export function registerResponseRoutes(
       const priced = usage ? usageCostFor(target, body.model, usage) : undefined;
       const cost = priced?.cost;
       recordUsage(db, {
-        requestId,
+        requestId: internalRequestId,
         at: new Date().toISOString(),
         providerId: target.providerId,
         model: body.model,
@@ -117,7 +118,7 @@ export function registerResponseRoutes(
         ...(status >= 200 && status < 400 && Object.keys(saverTelemetry.savers).length > 0
           ? { compression: { ...saverTelemetry } }
           : {}),
-        ...(meta ? { meta } : {}),
+        meta: { ...(meta ?? {}), correlationId: requestId },
       });
     };
 

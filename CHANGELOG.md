@@ -1,5 +1,26 @@
 # Changelog
 
+## 5.3.5 — 2026-12-21
+
+A TokenRouter 429 now carries the provider's retry timing end to end, and repeated caller trace IDs no
+longer overwrite one another's usage rows.
+
+- **Honor `Retry-After` HTTP-dates as well as seconds.** The shared classifier now handles the
+  standard HTTP-date syntax and exposes whether the delay came from the provider or from a local
+  fallback. The adapter retains the header/body retry delay on `ProviderRequestError`, and all three
+  gateway error envelopes and usage metadata preserve it.
+- **Retry only when safe and explicitly requested.** A single-account request can retry a 429 once
+  only before output, and only for an upstream-supplied wait of at most 2 seconds. A missing delay,
+  fallback hint, or long quota reset is returned immediately. Streams never retry after a visible
+  chunk; multi-account requests keep their existing account failover.
+- **Separate correlation from ledger identity.** The caller's `x-request-id` is still echoed to the
+  response and error envelope, but every accepted chat, Messages, and Responses request uses a fresh
+  internal UUID for usage persistence and adapter attribution. Reusing an external TraceID can no
+  longer make SQLite's first-row-wins usage insert hide a later turn; the caller correlation is kept
+  in usage metadata for search.
+- Regression tests cover HTTP-date parsing, explicit bounded 429 retry, no retry after streamed output,
+  retry timing in JSON/SSE errors, and two turns reusing one correlation ID.
+
 ## 5.3.4 — 2026-12-20
 
 The desktop/snap app now sends the provider selection with a request, so testing a model on one

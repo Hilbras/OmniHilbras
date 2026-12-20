@@ -1,4 +1,4 @@
-export const VERSION = '5.3.4';
+export const VERSION = '5.3.5';
 
 export interface GatewayConfig {
   version: string;

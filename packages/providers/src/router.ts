@@ -209,6 +209,19 @@ function transientServerFailure(error: unknown): boolean {
 }
 
 /**
+ * A same-account 429 retry is only safe before output and only when the upstream explicitly tells
+ * us to wait. Keep the delay short and bounded: a long rate-limit reset belongs to the provider and
+ * should be surfaced to the client, not hold its request open.
+ */
+const MAX_SINGLE_ACCOUNT_RATE_LIMIT_RETRY_MS = 2_000;
+
+function safeRateLimitRetryDelay(error: unknown): number | undefined {
+  if (!(error instanceof ProviderRequestError) || error.status !== 429 || !error.retryAfterExplicit) return undefined;
+  const delay = error.retryAfterMs;
+  return delay !== undefined && delay >= 0 && delay <= MAX_SINGLE_ACCOUNT_RATE_LIMIT_RETRY_MS ? delay : undefined;
+}
+
+/**
  * Try the accounts in order, starting at `start`. A stream is only allowed to fail over before its
  * first chunk: once bytes reached the client, switching accounts would corrupt the turn.
  */
@@ -249,11 +262,19 @@ function rotatingAdapter(
       // With one account there is no failover left; a 5xx is usually the edge, so wait briefly and
       // ask once more. Multi-account routes already tried every account, and a second full pass
       // would multiply billing for a provider that is genuinely down.
-      if (order.length === 1 && transientServerFailure(lastError) && signal?.aborted !== true) {
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        const account = order[0]!;
-        carry(routeTarget, account);
-        return account.adapter.chat(request, account, upstreamModel, signal);
+      if (order.length === 1 && signal?.aborted !== true) {
+        const retryDelay = safeRateLimitRetryDelay(lastError);
+        const account = order[0];
+        if (retryDelay !== undefined && account) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelay));
+          carry(routeTarget, account);
+          return account.adapter.chat(request, account, upstreamModel, signal);
+        }
+        if (transientServerFailure(lastError) && account) {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          carry(routeTarget, account);
+          return account.adapter.chat(request, account, upstreamModel, signal);
+        }
       }
       throw lastError ?? new Error('Every account for this provider failed.');
     },
@@ -283,11 +304,19 @@ function rotatingAdapter(
       }
       // Same single-account grace as `chat`: no chunk reached the caller, so an edge 5xx is safe to
       // retry once. Once the retry yields, any later failure propagates — there is no third attempt.
-      if (order.length === 1 && transientServerFailure(lastError) && signal?.aborted !== true) {
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        const account = order[0]!;
-        yield* account.adapter.streamChat(request, account, upstreamModel, signal);
-        return;
+      if (order.length === 1 && signal?.aborted !== true) {
+        const retryDelay = safeRateLimitRetryDelay(lastError);
+        const account = order[0];
+        if (retryDelay !== undefined && account) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelay));
+          yield* account.adapter.streamChat(request, account, upstreamModel, signal);
+          return;
+        }
+        if (transientServerFailure(lastError) && account) {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          yield* account.adapter.streamChat(request, account, upstreamModel, signal);
+          return;
+        }
       }
       throw lastError ?? new Error('Every account for this provider failed.');
     },

@@ -1,6 +1,6 @@
 {
   "name": "omnihilbras",
-  "version": "5.3.4",
+  "version": "5.3.5",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.14.0",
