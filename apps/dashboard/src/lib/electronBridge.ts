@@ -137,8 +137,15 @@ export type OmniBridge = {
     onLog: (callback: (entry: DesktopServerLog) => void) => () => void;
   };
   gateway: {
-    request: (path: string, init?: { method?: string; body?: string }) => Promise<GatewayResponse>;
-    streamChat: (path: string, init: { body: string }, handlers: StreamHandlers) => () => void;
+    request: (
+      path: string,
+      init?: { method?: string; body?: string; headers?: Record<string, string> },
+    ) => Promise<GatewayResponse>;
+    streamChat: (
+      path: string,
+      init: { body: string; headers?: Record<string, string> },
+      handlers: StreamHandlers,
+    ) => () => void;
     onLog: (callback: (event: DesktopLogEvent) => void) => () => void;
     onLogState: (callback: (state: { connected: boolean; reason?: string }) => void) => () => void;
   };
@@ -213,6 +220,24 @@ if (omniDesktop) {
   if (omniDesktop.dashboardToken) scope.__OMNIHILBRAS_GATEWAY_TOKEN__ = omniDesktop.dashboardToken;
 }
 
+/**
+ * Request headers the desktop bridge passes on to the gateway.
+ *
+ * Only the gateway's own namespaced headers are forwarded (provider/connection selection, phase,
+ * token-saver opt-out); auth and content-type stay owned by the bridge. The dashboard token is
+ * re-applied from the preload, so a caller header can never override it.
+ */
+function forwardableHeaders(headers: Record<string, string> | undefined, _token?: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!headers) return out;
+  for (const [key, value] of Object.entries(headers)) {
+    const lowered = key.toLowerCase();
+    if (lowered === 'x-omnihilbras-dashboard-token') continue;
+    if (lowered.startsWith('x-omnihilbras-')) out[key] = value;
+  }
+  return out;
+}
+
 function v4Server(snapshot: OmniDesktopServer): DesktopServerSnapshot {
   return {
     state: snapshot.state,
@@ -284,6 +309,11 @@ function adaptDesktop(desktop: OmniDesktopBridge): OmniBridge {
             headers: {
               accept: 'application/json',
               ...(init?.method && init.method !== 'GET' ? { 'content-type': 'application/json' } : {}),
+              // Caller headers carry the provider/connection selection and request shape
+              // (`x-omnihilbras-provider`, `x-omnihilbras-connection`). Dropping them made the
+              // desktop app route by the bare model id to whichever provider claimed it first —
+              // e.g. NVIDIA's Test button spent Kilo Code's account and surfaced its "Add credits".
+              ...forwardableHeaders(init?.headers, desktop.dashboardToken),
               'x-omnihilbras-dashboard-token': desktop.dashboardToken,
             },
             ...(init?.body === undefined ? {} : { body: init.body }),
@@ -307,6 +337,7 @@ function adaptDesktop(desktop: OmniDesktopBridge): OmniBridge {
             headers: {
               accept: 'text/event-stream',
               'content-type': 'application/json',
+              ...forwardableHeaders(init.headers, desktop.dashboardToken),
               'x-omnihilbras-dashboard-token': desktop.dashboardToken,
             },
             body: init.body,

@@ -1,5 +1,24 @@
 # Changelog
 
+## 5.3.4 — 2026-12-20
+
+The desktop/snap app now sends the provider selection with a request, so testing a model on one
+provider's page no longer spends a different provider's account.
+
+- **The desktop bridge forwarded the body and token but dropped every caller header.** The web
+  dashboard sends `x-omnihilbras-provider` (and `x-omnihilbras-connection` for an account row) so
+  the gateway routes to the provider the page names. In the Electron app the bridge's
+  `gateway.request`/`gateway.streamChat` carried only `{ method, body }`, so the gateway fell back
+  to the bare model id — routed to whichever provider claimed it first. Testing `qwen/qwen4-35b-a3b`
+  on NVIDIA's page therefore ran against Kilo Code's account and surfaced Kilo Code's `402 Add
+  credits to continue…` while the web version worked. The bridge now forwards the gateway's own
+  `x-omnihilbras-*` request headers (never auth: the dashboard token is re-applied from the
+  preload), and the stream path sends the provider header too.
+- **Verified live on 5.3.3:** the same model with `x-omnihilbras-provider: nvidia` answers 200 from
+  NVIDIA; without the header it answers Kilo Code's 402. That is the exact difference between the
+  web and snap app.
+- Regression covered by the dashboard build; no gateway change.
+
 ## 5.3.3 — 2026-12-20
 
 Provider request quirks that were reported as cryptic `400 bad_request` errors are now sent as the

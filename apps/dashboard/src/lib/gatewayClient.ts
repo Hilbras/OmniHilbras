@@ -294,6 +294,25 @@ function gatewayAuthHeaders(): Record<string, string> {
   return token ? { authorization: `Bearer ${token}` } : {};
 }
 
+/** Flatten a `HeadersInit` (plain object, tuple array or Headers) to a record for the desktop bridge. */
+function headersToRecord(headers: HeadersInit): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (headers instanceof Headers) {
+    headers.forEach((value, key) => {
+      out[key] = value;
+    });
+    return out;
+  }
+  if (Array.isArray(headers)) {
+    for (const [key, value] of headers) out[key] = value;
+    return out;
+  }
+  for (const [key, value] of Object.entries(headers)) {
+    if (typeof value === 'string') out[key] = value;
+  }
+  return out;
+}
+
 function normalizeGatewayBaseUrl(value: string) {
   try {
     const url = new URL(value);
@@ -956,6 +975,7 @@ async function streamGatewayChatViaBridge(
   const cancel = bridge.gateway.streamChat(
     '/v1/chat/completions',
     {
+      headers: { 'x-omnihilbras-provider': request.providerId },
       body: JSON.stringify({
         model: request.model,
         messages: request.messages,
@@ -2557,6 +2577,11 @@ export async function requestJson<T>(path: string, init: RequestInit = {}) {
     const result = await bridge.gateway.request(path, {
       ...(init.method ? { method: String(init.method) } : {}),
       ...(requestBody === undefined ? {} : { body: requestBody }),
+      // Forward the gateway's namespaced selection headers (`x-omnihilbras-provider`,
+      // `x-omnihilbras-connection`, phase, …). The desktop bridge used to drop every caller
+      // header, so a test from the app routed by the bare model id to whichever provider claimed
+      // it first instead of the provider the page named.
+      ...(init.headers === undefined ? {} : { headers: headersToRecord(init.headers) }),
     });
     noteGatewayReachability(result.status !== 0);
     let body:
