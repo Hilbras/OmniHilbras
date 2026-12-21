@@ -21,3 +21,4 @@ apps/docs/src/content/docs/providers.md
 
 # Local Lighthouse run output
 .lighthouseci/
+.vercel/
