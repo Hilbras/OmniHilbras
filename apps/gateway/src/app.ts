@@ -199,7 +199,13 @@ export function createApp(overrides: Partial<GatewayConfig> = {}, dependencies: 
       c.header('access-control-allow-origin', origin);
       c.header('vary', 'Origin');
       c.header('access-control-allow-methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-      c.header('access-control-allow-headers', 'authorization,content-type,x-omnihilbras-dashboard-token,x-request-id');
+      // The desktop bridge runs on app://omnihilbras and cross-origin fetches the gateway, so a
+      // custom request header needs an explicit allow entry or Chromium blocks the request at
+      // preflight. Model Test and Playground send these selection/routing headers.
+      c.header(
+        'access-control-allow-headers',
+        'authorization,content-type,x-request-id,x-omnihilbras-dashboard-token,x-omnihilbras-provider,x-omnihilbras-connection,x-omnihilbras-phase,x-omnihilbras-conversation-id,x-omnihilbras-token-saver',
+      );
       c.header('access-control-max-age', '600');
     }
     if (c.req.method === 'OPTIONS') {

@@ -139,7 +139,7 @@ export type OmniBridge = {
   gateway: {
     request: (
       path: string,
-      init?: { method?: string; body?: string; headers?: Record<string, string> },
+      init?: { method?: string; body?: string; headers?: Record<string, string>; signal?: AbortSignal },
     ) => Promise<GatewayResponse>;
     streamChat: (
       path: string,
@@ -306,6 +306,10 @@ function adaptDesktop(desktop: OmniDesktopBridge): OmniBridge {
           const response = await fetch(`${desktop.gatewayUrl}${path}`, {
             method: init?.method ?? 'GET',
             cache: 'no-store',
+            // The model Test aborts its request after 30 s. Dropping the caller's signal made that
+            // timeout a no-op in the desktop app, leaving the row stuck on "testing" and every
+            // other Test button disabled. Propagate it so a slow provider is actually cancelled.
+            ...(init?.signal ? { signal: init.signal } : {}),
             headers: {
               accept: 'application/json',
               ...(init?.method && init.method !== 'GET' ? { 'content-type': 'application/json' } : {}),
@@ -320,6 +324,7 @@ function adaptDesktop(desktop: OmniDesktopBridge): OmniBridge {
           });
           return { ok: response.ok, status: response.status, text: await response.text() };
         } catch (error) {
+          if (error instanceof DOMException && error.name === 'AbortError') throw error;
           return {
             ok: false,
             status: 0,

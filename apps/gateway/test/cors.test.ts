@@ -16,6 +16,33 @@ describe('CORS for the desktop origin', () => {
     assert.match(response.headers.get('access-control-allow-headers') ?? '', /x-omnihilbras-dashboard-token/);
   });
 
+  it('allows the provider and connection selection headers on a desktop preflight', async () => {
+    const response = await app.request('http://localhost/v1/chat/completions', {
+      method: 'OPTIONS',
+      headers: {
+        origin: 'app://omnihilbras',
+        'access-control-request-method': 'POST',
+        'access-control-request-headers':
+          'content-type,x-omnihilbras-dashboard-token,x-omnihilbras-provider,x-omnihilbras-connection,x-omnihilbras-phase,x-omnihilbras-conversation-id,x-omnihilbras-token-saver',
+      },
+    });
+    assert.equal(response.status, 204);
+    const allowed = (response.headers.get('access-control-allow-headers') ?? '')
+      .split(',')
+      .map((name) => name.trim().toLowerCase());
+    for (const header of [
+      'content-type',
+      'x-omnihilbras-dashboard-token',
+      'x-omnihilbras-provider',
+      'x-omnihilbras-connection',
+      'x-omnihilbras-phase',
+      'x-omnihilbras-conversation-id',
+      'x-omnihilbras-token-saver',
+    ]) {
+      assert.ok(allowed.includes(header), `preflight must allow ${header}`);
+    }
+  });
+
   it('rejects a preflight from an unknown origin', async () => {
     const response = await app.request('http://localhost/v1/keys', {
       method: 'OPTIONS',

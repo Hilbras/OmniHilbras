@@ -1,5 +1,25 @@
 # Changelog
 
+## 5.3.6 — 2026-12-21
+
+Model tests in the desktop app work again, and the Snap Store listing carries the app icon.
+
+- **CORS preflight now allows the provider selection headers.** 5.3.4 made the desktop bridge send
+  `x-omnihilbras-provider` and `x-omnihilbras-connection` (so a test spends the provider the page
+  names). The gateway's `access-control-allow-headers` still listed only the dashboard token, so
+  Chromium blocked every cross-origin request from `app://omnihilbras` at preflight: in the app,
+  every model Test failed and the Playground could not send a turn, while the web dashboard (which
+  proxies same-origin) kept working. The allow-list now includes the provider, connection, phase,
+  conversation-id and token-saver headers. Regression: `apps/gateway/test/cors.test.ts`.
+- **The desktop bridge honours the caller's AbortSignal.** The model Test aborts after 30 s; the
+  bridge's request path dropped the signal, so a slow provider left the row on "testing" and every
+  other Test button disabled. The signal now reaches fetch and an abort is rethrown so the test can
+  report its timeout.
+- **Snap Store listing icon.** The snap package always contained `meta/gui/icon.png`, but the store
+  listing metadata never had it uploaded and the page served the "missing icon" placeholder. Uploaded
+  the listing metadata from the 5.3.5 snap; the store page now shows the real icon.
+- Tests: gateway suite 164 passing, including a new preflight test for the selection headers.
+
 ## 5.3.5 — 2026-12-21
 
 A TokenRouter 429 now carries the provider's retry timing end to end, and repeated caller trace IDs no

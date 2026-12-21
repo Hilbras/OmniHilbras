@@ -2582,6 +2582,9 @@ export async function requestJson<T>(path: string, init: RequestInit = {}) {
       // header, so a test from the app routed by the bare model id to whichever provider claimed
       // it first instead of the provider the page named.
       ...(init.headers === undefined ? {} : { headers: headersToRecord(init.headers) }),
+      // Propagate the abort signal so callers like the 30 s model Test timeout can cancel a slow
+      // request in the desktop app instead of leaving the UI waiting forever.
+      ...(init.signal ? { signal: init.signal } : {}),
     });
     noteGatewayReachability(result.status !== 0);
     let body:
