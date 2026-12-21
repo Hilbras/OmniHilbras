@@ -1,5 +1,36 @@
 ---
 import Base from '../layouts/Base.astro';
+import site from '../../package.json';
+
+const version = site.version;
+const releases = 'https://github.com/Hilbras/OmniHilbras/releases';
+const asset = (name: string) => `${releases}/download/v${version}/${name}`;
+
+const downloads = [
+  {
+    name: 'Windows',
+    detail: 'Windows 10/11 · x64',
+    action: 'Download for Windows',
+    href: asset(`OmniHilbras-Setup-${version}.exe`),
+    note: 'NSIS installer. Not code-signed yet, so SmartScreen may ask you to confirm.',
+  },
+  {
+    name: 'Linux',
+    detail: 'AppImage or Debian · amd64',
+    action: 'Download AppImage',
+    href: asset(`omnihilbras-${version}-x86_64.AppImage`),
+    secondary: { label: 'Or download the .deb', href: asset(`omnihilbras-${version}-amd64.deb`) },
+    note: 'The AppImage updates itself from Settings. The .deb asks for administrator permission.',
+  },
+  {
+    name: 'macOS',
+    detail: 'Apple silicon',
+    action: 'Download for macOS',
+    href: asset(`OmniHilbras-${version}-arm64.dmg`),
+    secondary: { label: 'Or download the zip', href: asset(`OmniHilbras-${version}-arm64-mac.zip`) },
+    note: 'Built on macOS CI as an unsigned arm64 build.',
+  },
+];
 ---
 <Base
   title="Download OmniHilbras — CLI and desktop"
@@ -7,9 +38,44 @@ import Base from '../layouts/Base.astro';
 >
   <section class="hero">
     <div class="container">
-      <span class="eyebrow">Download</span>
+      <span class="eyebrow">Download · v{version}</span>
       <h1>Run it locally.</h1>
       <p class="lead">The CLI is the smallest install. The desktop app bundles the same gateway and dashboard in a native shell.</p>
+    </div>
+  </section>
+  <section class="section">
+    <div class="container">
+      <h2>Desktop app</h2>
+      <div class="grid grid-3" style="margin-top: 24px">
+        {
+          downloads.map((item) => (
+            <article class="card">
+              <h3>{item.name}</h3>
+              <p class="muted">{item.detail}</p>
+              <p style="margin-top: 16px">
+                <a class="btn btn-gold" href={item.href}>
+                  {item.action}
+                </a>
+              </p>
+              {item.secondary && (
+                <p style="margin-top: 8px">
+                  <a class="muted" href={item.secondary.href}>
+                    {item.secondary.label}
+                  </a>
+                </p>
+              )}
+              <p class="muted" style="margin-top: 12px">
+                {item.note}
+              </p>
+            </article>
+          ))
+        }
+      </div>
+      <p class="muted" style="margin-top: 16px">
+        <a href={releases}>All releases and older versions</a> · <a href="https://snapcraft.io/omnihilbras">
+          Install from the Snap Store
+        </a>
+      </p>
     </div>
   </section>
   <section class="section">
@@ -22,8 +88,11 @@ omnihilbras start</pre>
       </article>
       <article class="card">
         <h2>Desktop</h2>
-        <p class="muted">Linux deb/AppImage, Windows NSIS and macOS dmg/zip builds ship with the gateway embedded and the dashboard loaded over a local app:// protocol.</p>
-        <a class="btn btn-ghost" href="https://github.com/Hilbras/OmniHilbras/releases">GitHub releases</a>
+        <p class="muted">
+          Linux deb/AppImage, Windows NSIS and macOS dmg/zip builds ship with the gateway embedded and the dashboard loaded
+          over a local app:// protocol.
+        </p>
+        <a class="btn btn-ghost" href={releases}>GitHub releases</a>
       </article>
     </div>
   </section>
