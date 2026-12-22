@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-22",
+  "providerId": "coarena",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 10,
+    "sample": [
+      "deepseek-v4-1-flash-1017",
+      "glm-5-3-free",
+      "gpt-6-1-sol",
+      "gpt-6-1-terra",
+      "gpt-6-2-astra"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 177,
+    "modelCount": 10
+  },
+  "completion": {
+    "model": "deepseek-v4-1-flash-1017",
+    "status": 200,
+    "latencyMs": 694,
+    "ok": true,
+    "answeredWith": "content",
+    "attempted": [
+      "deepseek-v4-1-flash-1017"
+    ]
+  },
+  "verified": true
+}

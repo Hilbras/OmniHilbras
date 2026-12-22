@@ -62,6 +62,23 @@ export function providerFailureMeta(
   };
 }
 
+/**
+ * A sentence for a throw that is not a `ProviderRequestError`.
+ *
+ * These come from inside the provider path — a credential refresh the provider rejected, a body the
+ * adapter could not parse — so the client should read the cause, not "the gateway encountered an
+ * unexpected error". Never include a stack or a credential.
+ */
+export function describeError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const cause = error instanceof Error ? (error.cause as { message?: unknown } | undefined)?.message : undefined;
+  const text = typeof cause === 'string' && cause && !message.includes(cause) ? `${message}: ${cause}` : message;
+  return text
+    .replace(/\b((?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1***')
+    .replace(/\b(sk|pk|rk|nvapi|thk|apx)[-_][A-Za-z0-9_-]{8,}/gi, '$1-***')
+    .slice(0, 300);
+}
+
 export function internalFailureMeta(error: unknown, status: number): Record<string, unknown> {
   return {
     errorCode: 'stream_error',

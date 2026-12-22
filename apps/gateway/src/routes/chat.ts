@@ -26,7 +26,13 @@ import {
   resolveTokenSaverConfig,
   wrapAdapter,
 } from '../token-saver.ts';
-import { cancelledMeta, internalFailureMeta, providerFailure, providerFailureMeta } from '../upstream-error.ts';
+import {
+  cancelledMeta,
+  describeError,
+  internalFailureMeta,
+  providerFailure,
+  providerFailureMeta,
+} from '../upstream-error.ts';
 import { readVirtualModels } from '../virtual-models.ts';
 
 const ENDPOINT = '/v1/chat/completions';
@@ -298,7 +304,22 @@ export function registerChatRoutes(
             502,
           );
         }
-        return fail(c, 'INTERNAL_ERROR', 'The provider request failed.');
+        /**
+         * A non-provider throw here is still this provider's problem — a credential refresh that
+         * rejected, a response shape the adapter could not read — so the client gets the cause
+         * instead of a bare "unexpected error". The provider id and the message are what let a
+         * person tell "re-sign-in" from "the gateway is broken".
+         */
+        return c.json(
+          errorEnvelope('PROVIDER_ERROR', `The provider request failed. ${describeError(error)}`, {
+            requestId,
+            provider: target.providerId,
+            status: 502,
+            providerCode: 'unknown',
+            retryable: true,
+          }),
+          502,
+        );
       }
     }
 

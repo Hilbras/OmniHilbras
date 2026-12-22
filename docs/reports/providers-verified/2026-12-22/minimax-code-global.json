@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-22",
+  "providerId": "minimax-code-global",
+  "connectionLabel": "MiniMax Code (Global)",
+  "credentialType": "oauth",
+  "catalog": {
+    "count": 4,
+    "sample": [
+      "MiniMax-M3.1-Flash-Preview",
+      "MiniMax-M3",
+      "MiniMax-M2.7",
+      "MiniMax-M2.7-highspeed"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 0,
+    "modelCount": 4
+  },
+  "completion": {
+    "model": "MiniMax-M3.1-Flash-Preview",
+    "status": 502,
+    "latencyMs": 662,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "auth",
+      "provider": "minimax-code-global",
+      "message": "invalid access token"
+    },
+    "attempted": [
+      "MiniMax-M3.1-Flash-Preview"
+    ]
+  },
+  "verified": false
+}

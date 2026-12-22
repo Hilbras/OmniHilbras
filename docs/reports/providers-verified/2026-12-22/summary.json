@@ -1,0 +1,252 @@
+{
+  "date": "2026-12-22",
+  "gatewayUrl": "http://127.0.0.1:20198",
+  "checked": 43,
+  "verified": 15,
+  "failed": 28,
+  "providers": {
+    "openai": {
+      "verified": false,
+      "models": 0,
+      "latencyMs": 321,
+      "skipped": "the connection lists no chat-capable model"
+    },
+    "kilocode": {
+      "verified": true,
+      "models": 481,
+      "latencyMs": 1196
+    },
+    "kiro": {
+      "verified": false,
+      "models": 0,
+      "latencyMs": 622,
+      "completionError": "permission"
+    },
+    "nous": {
+      "verified": false,
+      "models": 429,
+      "latencyMs": 3353,
+      "completionError": "auth"
+    },
+    "codex": {
+      "verified": false,
+      "models": 5,
+      "latencyMs": 1150,
+      "completionError": "quota"
+    },
+    "cline": {
+      "verified": false,
+      "models": 379,
+      "latencyMs": 215,
+      "completionError": "quota"
+    },
+    "clinepass": {
+      "verified": false,
+      "models": 9,
+      "latencyMs": 195,
+      "completionError": "permission"
+    },
+    "kimi-code": {
+      "verified": false,
+      "models": 7,
+      "latencyMs": 553,
+      "completionError": "auth"
+    },
+    "minimax-code-global": {
+      "verified": false,
+      "models": 4,
+      "latencyMs": 662,
+      "completionError": "auth"
+    },
+    "kimi-code-global": {
+      "verified": false,
+      "models": 7,
+      "latencyMs": 606,
+      "completionError": "auth"
+    },
+    "opencode-console": {
+      "verified": false,
+      "models": 10,
+      "latencyMs": 232,
+      "completionError": "quota"
+    },
+    "zcode": {
+      "verified": false,
+      "models": 2,
+      "latencyMs": 48845,
+      "completionError": "INTERNAL_ERROR"
+    },
+    "codebuddy-intl": {
+      "verified": false,
+      "models": 8,
+      "latencyMs": 413,
+      "completionError": "permission"
+    },
+    "groq": {
+      "verified": true,
+      "models": 11,
+      "latencyMs": 188
+    },
+    "100milionseek": {
+      "verified": false,
+      "models": 2,
+      "latencyMs": 232,
+      "completionError": "permission"
+    },
+    "aion-labs": {
+      "verified": false,
+      "models": 6,
+      "latencyMs": 283,
+      "completionError": "quota"
+    },
+    "anyrouter": {
+      "verified": false,
+      "models": 555,
+      "latencyMs": 313,
+      "completionError": "auth"
+    },
+    "apinex": {
+      "verified": false,
+      "models": 58,
+      "latencyMs": 185,
+      "completionError": "quota"
+    },
+    "beatapi": {
+      "verified": true,
+      "models": 20,
+      "latencyMs": 1910
+    },
+    "coarena": {
+      "verified": true,
+      "models": 10,
+      "latencyMs": 694
+    },
+    "kiraai": {
+      "verified": true,
+      "models": 136,
+      "latencyMs": 10371
+    },
+    "mistral": {
+      "verified": true,
+      "models": 55,
+      "latencyMs": 408
+    },
+    "nara-router": {
+      "verified": true,
+      "models": 36,
+      "latencyMs": 4107
+    },
+    "numes": {
+      "verified": false,
+      "models": 320,
+      "latencyMs": 357,
+      "completionError": "quota"
+    },
+    "tiarina": {
+      "verified": false,
+      "models": 53,
+      "latencyMs": 297,
+      "completionError": "quota"
+    },
+    "unorouter": {
+      "verified": false,
+      "models": 231,
+      "latencyMs": 227,
+      "completionError": "quota"
+    },
+    "vengetic": {
+      "verified": false,
+      "models": 14,
+      "latencyMs": 323,
+      "completionError": "quota"
+    },
+    "xkiro": {
+      "verified": false,
+      "models": 145,
+      "latencyMs": 260,
+      "completionError": "permission"
+    },
+    "zro": {
+      "verified": true,
+      "models": 6,
+      "latencyMs": 806
+    },
+    "agentrouter": {
+      "verified": true,
+      "models": 1,
+      "latencyMs": 2710
+    },
+    "apmix": {
+      "verified": false,
+      "models": 0,
+      "latencyMs": 19755,
+      "completionError": "quota"
+    },
+    "openrouter": {
+      "verified": true,
+      "models": 457,
+      "latencyMs": 964
+    },
+    "huggingface": {
+      "verified": false,
+      "models": 110,
+      "latencyMs": 190,
+      "completionError": "quota"
+    },
+    "tokenharbor": {
+      "verified": false,
+      "models": 105,
+      "latencyMs": 303,
+      "completionError": "quota"
+    },
+    "deepseek": {
+      "verified": true,
+      "models": 2,
+      "latencyMs": 1006
+    },
+    "kimi": {
+      "verified": true,
+      "models": 5,
+      "latencyMs": 3770
+    },
+    "grok": {
+      "verified": false,
+      "models": 0,
+      "latencyMs": 177,
+      "skipped": "the connection lists no chat-capable model"
+    },
+    "tokenrouter": {
+      "verified": false,
+      "models": 181,
+      "latencyMs": 190,
+      "completionError": "permission"
+    },
+    "agnes-ai": {
+      "verified": true,
+      "models": 14,
+      "latencyMs": 4791
+    },
+    "custom-127-0-0-1-8788-122f51f8a1": {
+      "verified": true,
+      "models": 12,
+      "latencyMs": 1580
+    },
+    "custom-127-0-0-1-8789-d79299489e": {
+      "verified": false,
+      "models": 7,
+      "latencyMs": 591,
+      "completionError": "auth"
+    },
+    "opencode-go": {
+      "verified": false,
+      "models": 40,
+      "latencyMs": 271,
+      "completionError": "permission"
+    },
+    "nvidia": {
+      "verified": true,
+      "models": 33,
+      "latencyMs": 332
+    }
+  }
+}

@@ -14,6 +14,7 @@
       "!apps/cli/server",
       "!**/.astro",
       "!**/.vercel",
+      "!docs/reports/providers-verified",
       "!**/dist",
       "!**/node_modules",
       "!apps/desktop/release",

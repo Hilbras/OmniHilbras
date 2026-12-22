@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-22",
+  "providerId": "cline",
+  "connectionLabel": "<email>",
+  "credentialType": "oauth",
+  "catalog": {
+    "count": 379,
+    "sample": [
+      "anthropic/claude-opus-5.6",
+      "anthropic/claude-sonnet-5.6",
+      "prime-intellect/intellect-4",
+      "meta/muse-glimmer-1.5",
+      "~google/gemini-helium-latest"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 352,
+    "modelCount": 379
+  },
+  "completion": {
+    "model": "anthropic/claude-opus-5.6",
+    "status": 502,
+    "latencyMs": 215,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "quota",
+      "provider": "cline",
+      "message": "Insufficient balance. Your Cline Credits balance is $-0.07 (insufficient_credits)",
+      "retryAfterMs": 60000
+    },
+    "attempted": [
+      "anthropic/claude-opus-5.6"
+    ]
+  },
+  "verified": false
+}

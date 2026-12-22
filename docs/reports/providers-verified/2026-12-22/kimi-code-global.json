@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-22",
+  "providerId": "kimi-code-global",
+  "connectionLabel": "Kimi Code (Global)",
+  "credentialType": "oauth",
+  "catalog": {
+    "count": 7,
+    "sample": [
+      "kimi-k3",
+      "k3",
+      "kimi-for-coding",
+      "kimi-for-coding-highspeed",
+      "kimi-k2.7-code"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 0,
+    "modelCount": 7
+  },
+  "completion": {
+    "model": "kimi-k3",
+    "status": 502,
+    "latencyMs": 606,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "auth",
+      "provider": "kimi-code-global",
+      "message": "The API Key appears to be invalid or may have expired. Please verify your credentials and try again. (invalid_authentication_error)"
+    },
+    "attempted": [
+      "kimi-k3"
+    ]
+  },
+  "verified": false
+}

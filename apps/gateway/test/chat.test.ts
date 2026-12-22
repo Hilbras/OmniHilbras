@@ -290,6 +290,46 @@ describe('chat completions', () => {
     }
   });
 
+  it('keeps the cause of a non-provider throw instead of a bare internal error', async () => {
+    // A credential refresh that rejects is this provider's problem, not a gateway crash. The client
+    // must read the reason so it can tell "re-sign-in" from "the gateway is broken".
+    const throwing: ProviderAdapter = {
+      id: 'throwing',
+      async chat() {
+        throw new Error('refresh token rejected by the provider');
+      },
+      streamChat() {
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next: async () => {
+                throw new Error('refresh token rejected by the provider');
+              },
+            };
+          },
+        };
+      },
+    };
+    const { db, app, key } = setup(throwing);
+    try {
+      const response = await app.request('http://localhost/v1/chat/completions', {
+        method: 'POST',
+        headers: { ...auth(key.secret), 'content-type': 'application/json' },
+        body: body(false),
+      });
+      assert.equal(response.status, 502);
+      const json = (await response.json()) as {
+        error: { code: string; message: string; provider?: string; providerCode?: string };
+      };
+      assert.equal(json.error.code, 'PROVIDER_ERROR');
+      assert.equal(json.error.provider, 'fake');
+      assert.match(json.error.message, /refresh token rejected by the provider/);
+      assert.equal(json.error.providerCode, 'unknown');
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
   it('maps a provider failure to 502 and records the upstream status', async () => {
     const { db, app, key } = setup(failing);
     try {

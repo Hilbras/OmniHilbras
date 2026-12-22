@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-22",
+  "providerId": "groq",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 11,
+    "sample": [
+      "openai/gpt-oss-20b",
+      "qwen/qwen3.8-27b",
+      "meta-llama/llama-prompt-guard-2-22m",
+      "canopylabs/orpheus-v1-english",
+      "meta-llama/llama-prompt-guard-2-86m"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 240,
+    "modelCount": 11
+  },
+  "completion": {
+    "model": "qwen/qwen3.8-27b",
+    "status": 200,
+    "latencyMs": 188,
+    "ok": true,
+    "answeredWith": "content",
+    "attempted": [
+      "qwen/qwen3.8-27b"
+    ]
+  },
+  "verified": true
+}

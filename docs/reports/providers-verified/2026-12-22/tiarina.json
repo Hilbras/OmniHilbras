@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-22",
+  "providerId": "tiarina",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 53,
+    "sample": [
+      "claude-fable-5-2",
+      "claude-opus-5-5",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5",
+      "claude-haiku-5-5:free"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 678,
+    "modelCount": 53
+  },
+  "completion": {
+    "model": "claude-fable-5-2",
+    "status": 502,
+    "latencyMs": 297,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "quota",
+      "provider": "tiarina",
+      "message": "Your account has insufficient quota. (insufficient_quota)",
+      "retryAfterMs": 60000
+    },
+    "attempted": [
+      "claude-fable-5-2"
+    ]
+  },
+  "verified": false
+}

@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-22",
+  "providerId": "tokenharbor",
+  "connectionLabel": "hassan0deghedy",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 105,
+    "sample": [
+      "claude-opus-5.5",
+      "claude-opus-5",
+      "claude-sonnet-5",
+      "grok-4.6",
+      "glm-5.4"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 240,
+    "modelCount": 105
+  },
+  "completion": {
+    "model": "claude-opus-5.5",
+    "status": 502,
+    "latencyMs": 303,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "quota",
+      "provider": "tokenharbor",
+      "message": "'claude-opus-5.5' isn't included in your current subscription (Agent Pass). Your Pass itself is fine and nothing was charged. Switch to a model your Pass includes, upgrade your plan, or top up your balance to use this one pay-as-you-go. (model_not_in_plan)",
+      "retryAfterMs": 60000
+    },
+    "attempted": [
+      "claude-opus-5.5"
+    ]
+  },
+  "verified": false
+}

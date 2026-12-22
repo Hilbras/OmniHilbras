@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-22",
+  "providerId": "apinex",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 58,
+    "sample": [
+      "claude-fable-5.2",
+      "claude-haiku-5.5",
+      "claude-opus-5.5",
+      "claude-sonnet-5.5",
+      "deepseek-v4-flash"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 104,
+    "modelCount": 58
+  },
+  "completion": {
+    "model": "claude-fable-5.2",
+    "status": 502,
+    "latencyMs": 185,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "quota",
+      "provider": "apinex",
+      "message": "Anthropic models (Claude) are only available to accounts with at least one balance top-up. Please top up your balance to use Claude models: https://apinex.bond/billing (billing_error)",
+      "retryAfterMs": 60000
+    },
+    "attempted": [
+      "claude-fable-5.2"
+    ]
+  },
+  "verified": false
+}

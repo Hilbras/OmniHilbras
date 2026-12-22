@@ -1,7 +1,9 @@
 # Next upgrade plan — v5.4 → v5.6
 
-Status: **proposed 2026-12-22** (baseline **5.3.6**). Four workstreams, each shippable on its own.
-Related: `docs/provider-matrix.md`, `apps/desktop/SIGNING.md`, `PLAN.md` §6 (no 9router imports).
+Status: **W1 done in 5.4.0**, **W2 + 4B + 4C done in 5.4.1**, **W3 + Tier 1 parity done in 5.5.0**;
+remaining: ZCode 4.0 signed protocol (time-boxed) and Tier 2/3 providers.
+Related: `docs/provider-matrix.md`, `docs/reports/provider-parity-2026-12-22.md`,
+`docs/reports/providers-verified/`, `apps/desktop/SIGNING.md`, `PLAN.md` §6 (no 9router imports).
 
 ## Why these four
 
@@ -66,7 +68,9 @@ capability depth rather than breakage:
 An OpenAI Responses client (Codex) can complete a multi-turn tool loop through `/v1/responses` on
 any tool-capable provider. `pnpm verify` green.
 
-Estimate: 1–2 days.
+Estimate: 1–2 days. **Shipped in 5.4.0** — contract accepts `function_call`/`function_call_output`,
+translator maps them to `tool_calls`/`tool` messages, lane tests cover the stream event order and the
+follow-up turn.
 
 ---
 
@@ -185,9 +189,9 @@ failure names the exact provider/model and error class.
 
 | Version | Contents |
 |---|---|
-| **5.4.0** | W1 Responses tool loop (R1.1–R1.5) + 4A retry UI (small) |
-| **5.4.1** | W2B OAuth re-probe, W2C macOS x64, 4B snap upload script, 4C parity report |
-| **5.5.0** | W3 live verification harness + first fixtures + matrix update; Tier 1 parity batch |
+| **5.4.0** ✅ | W1 Responses tool loop (R1.1–R1.5) + 4A retry UI (small) |
+| **5.4.1** ✅ | W2B OAuth re-probe, W2C macOS x64, 4B snap upload script, 4C parity report |
+| **5.5.0** ✅ | W3 live verification harness + fixtures + matrix update; Tier 1 parity batch (26 providers) |
 | **5.5.x / 5.6.0** | ZCode 4.0 signed protocol (time-boxed), Tier 2/3 providers |
 
 ## Verification gates (every milestone)

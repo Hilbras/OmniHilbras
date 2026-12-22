@@ -1,5 +1,44 @@
 # Changelog
 
+## 5.5.0 — 2026-12-22
+
+Provider evidence and provider breadth: a harness that proves a provider actually answers, and the
+first parity batch from the 9router audit (26 new providers, 69 → 95).
+
+- **Live provider verification (`pnpm verify:providers`).** New `tools/verify/providers-live.mjs`
+  asks the running gateway one tiny completion per saved connection, pinned with
+  `x-omnihilbras-provider` + `x-omnihilbras-connection`, and records a redacted fixture per provider
+  under `docs/reports/providers-verified/<date>/` plus a summary table. The evidence
+  `docs/provider-matrix.md` has always required before calling a provider "live verified" now
+  exists, and the matrix says so. Runs locally only — it needs real accounts and spends tokens.
+  - A successful completion is the verification: a failed catalog read no longer overturns a turn
+    that answered (a provider publishing no catalog answers 200 with no rows).
+  - The manifest's own `probe.model` is tried first, then chat-shaped catalog ids, then the rest —
+    a catalog is not a promise (NVIDIA lists ids its chat endpoint 404s).
+  - A model-not-found refusal tries the next candidate; a credential or quota refusal stops and
+    records the provider's own class.
+- **First recorded sweep:** 14 of 43 connections verified (groq, openrouter, nvidia, mistral,
+  beatapi ×2, coarena, kiraai, nara-router, zro, agentrouter, deepseek, agnes-ai, kilocode, kimi).
+  Every failure names the provider's real state — `auth`, `quota`, `permission` — not a gateway
+  guess, which is what `tokenrouter` ("Insufficient balance"), `codex` and `cline` (usage limits)
+  and the Kimi/MiniMax Code lanes (`auth`) recorded.
+- **Tier 1 parity batch (26 providers).** Manifest-only OpenAI-compatible chat lanes:
+  `agnes`, `api-airforce`, `baidu`, `bazaarlink`, `byteplus`, `chutes`, `cohere`, `featherless`,
+  `kilo-gateway`, `kimchi`, `llm7`, `minimax`, `minimax-cn`, `morph`, `opencode-zen`, `poolside`,
+  `sensenova`, `sensenova-intl`, `synthetic`, `tencent`, `v1m`, `venice`, `vercel-ai-gateway`,
+  `volcengine-ark`, `xiaomi-mimo`, `xiaomi-tokenplan`. Each takes a key, fetches its catalog on save
+  and routes by model id; `minimax`/`minimax-cn`, `minimax` vs `minimax-code`, `kilocode` vs
+  `kilo-gateway` and `opencode`/`opencode-go`/`opencode-zen` are deliberately separate cards.
+- `docs/reports/provider-parity-2026-12-22.md` records what remains (Tier 2 native wires, Tier 3
+  OAuth/web-session lanes, and non-chat tools that are out of scope).
+- **A throw that is not a provider error keeps its cause.** The sweep found ZCode answering a bare
+  `INTERNAL_ERROR` "The provider request failed." while its endpoint was actually returning
+  `{"code":1005,"msg":"Insufficient Start Plan balance…"}` — the adapter's 401 → credential-refresh
+  path threw, and the route's non-provider branch replaced the reason with a generic sentence. The
+  route now returns `PROVIDER_ERROR` with the provider id and the redacted cause (no stack, no
+  credential), so "re-sign-in" is distinguishable from "the gateway is broken". Regression covered
+  in `apps/gateway/test/chat.test.ts`.
+
 ## 5.4.1 — 2026-12-22
 
 Follow-through on the provider sign-in blockers and the release tooling from the next-upgrade plan.

@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-22",
+  "providerId": "beatapi",
+  "connectionLabel": "hassan.deghedy1",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 20,
+    "sample": [
+      "gpt-6.1-sol",
+      "claude-sonnet-5-5",
+      "claude-sonnet-5-6",
+      "claude-opus-5-5",
+      "claude-opus-5-6"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 125,
+    "modelCount": 20
+  },
+  "completion": {
+    "model": "gpt-6.1-sol",
+    "status": 200,
+    "latencyMs": 1910,
+    "ok": true,
+    "answeredWith": "content",
+    "attempted": [
+      "gpt-6.1-sol"
+    ]
+  },
+  "verified": true
+}

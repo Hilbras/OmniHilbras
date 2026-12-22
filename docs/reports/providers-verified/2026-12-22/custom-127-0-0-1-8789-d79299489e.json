@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-22",
+  "providerId": "custom-127-0-0-1-8789-d79299489e",
+  "connectionLabel": "Qwen",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 7,
+    "sample": [
+      "qwen3.8-max",
+      "qwen3.7-plus",
+      "qwen4-max",
+      "qwen3.8-omni-flash",
+      "qwen3.7-max"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 3964,
+    "modelCount": 7
+  },
+  "completion": {
+    "model": "qwen3.8-max",
+    "status": 502,
+    "latencyMs": 591,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "auth",
+      "provider": "custom-127-0-0-1-8789-d79299489e",
+      "message": "Token refresh failed: Unauthorized"
+    },
+    "attempted": [
+      "qwen3.8-max"
+    ]
+  },
+  "verified": false
+}

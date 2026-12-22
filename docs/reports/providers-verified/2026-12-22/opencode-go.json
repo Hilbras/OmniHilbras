@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-22",
+  "providerId": "opencode-go",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 40,
+    "sample": [
+      "deepseek-v4.1-flash",
+      "deepseek-v4-pro",
+      "glm-5.3",
+      "grok-4.7",
+      "glm-5.3-flash"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 217,
+    "modelCount": 40
+  },
+  "completion": {
+    "model": "deepseek-v4.1-flash",
+    "status": 502,
+    "latencyMs": 271,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "permission",
+      "provider": "opencode-go",
+      "message": "Your OpenCode Go subscription has ended. Get it back at https://opencode.ai/console/wrk_***/go?comeback=1. (permission_error)"
+    },
+    "attempted": [
+      "deepseek-v4.1-flash"
+    ]
+  },
+  "verified": false
+}

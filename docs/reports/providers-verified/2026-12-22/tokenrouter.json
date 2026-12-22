@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-22",
+  "providerId": "tokenrouter",
+  "connectionLabel": "hassan.deghedy1",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 181,
+    "sample": [
+      "tencent/hy4-flash",
+      "openai/gpt-5.4-nano",
+      "openai/gpt-5.6-luna",
+      "openai/gpt-6-sol",
+      "upstage/solar-pro4"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 231,
+    "modelCount": 181
+  },
+  "completion": {
+    "model": "tencent/hy4-flash",
+    "status": 502,
+    "latencyMs": 190,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "permission",
+      "provider": "tokenrouter",
+      "message": "Insufficient balance. (request id: 2026122212212585063822c2zvzZP) (insufficient_user_quota)"
+    },
+    "attempted": [
+      "tencent/hy4-flash"
+    ]
+  },
+  "verified": false
+}

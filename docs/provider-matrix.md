@@ -75,7 +75,38 @@ OpenAI-compatible adapter; a dedicated executor is added only when the wire diff
 | MiniMax Code (Global) | `minimax-code-global` | oauth | published | anthropic-messages | ✅ | ✅ |
 | OpenAI-Compatible | `openai-compatible` | api-key | pass-through | openai-compatible | ✅ | ✅ |
 
-68 manifests across six wire families and four client lanes. No manifest seeds a model list: the catalog is fetched from the provider when a key is saved (POST /v1/connections probes immediately) and stored on the connection. Providers that publish no list route by model id. The coding-tool OAuth cards (Cline, ClinePass, CodeBuddy ×2, MiniMax ×2, Kimi Code ×2, Claude Code) and Codex/apmix carry their provider-published lists; OpenCode Console reads `/api/config` and `/api/v2/config` on sign-in and on **Update models** (lanes and entitlement are the server's, a disabled model is not offered) because no anonymous catalog endpoint exists; Cline and ClinePass read live catalogs on sign-in and on **Update models** (Cline: the whole `/api/v1/models` catalog plus the recommended feed's `free[]`; ClinePass: `cline-pass/*` rows plus the feed's `clinePass[]`), and an empty live read keeps the saved list instead of erasing it.
+### Added 5.5.0 (9router parity, Tier 1 — manifest-only OpenAI-compatible chat)
+
+| Provider | Id | Auth | Models | Wire | Client chat | Client stream |
+|---|---|---|---|---|---|---|
+| Agnes (Free Tier) | `agnes` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| API Airforce | `api-airforce` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| Baidu Qianfan | `baidu` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| BazaarLink | `bazaarlink` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| BytePlus | `byteplus` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| Chutes AI | `chutes` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| Cohere | `cohere` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| Featherless | `featherless` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| Kilo Gateway | `kilo-gateway` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| Kimchi | `kimchi` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| LLM7 | `llm7` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| MiniMax | `minimax` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| MiniMax (China) | `minimax-cn` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| Morph | `morph` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| OpenCode Zen (API key) | `opencode-zen` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| Poolside | `poolside` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| SenseNova | `sensenova` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| SenseNova (International) | `sensenova-intl` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| Synthetic | `synthetic` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| Tencent Hunyuan | `tencent` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| V1M | `v1m` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| Venice AI | `venice` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| Vercel AI Gateway | `vercel-ai-gateway` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| Volcengine Ark | `volcengine-ark` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| Xiaomi MiMo | `xiaomi-mimo` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| Xiaomi MiMo (Token Plan) | `xiaomi-tokenplan` | api-key | fetched | openai-compatible | ✅ | ✅ |
+
+95 manifests across six wire families and four client lanes. No manifest seeds a model list: the catalog is fetched from the provider when a key is saved (POST /v1/connections probes immediately) and stored on the connection. Providers that publish no list route by model id. The coding-tool OAuth cards (Cline, ClinePass, CodeBuddy ×2, MiniMax ×2, Kimi Code ×2, Claude Code) and Codex/apmix carry their provider-published lists; OpenCode Console reads `/api/config` and `/api/v2/config` on sign-in and on **Update models** (lanes and entitlement are the server's, a disabled model is not offered) because no anonymous catalog endpoint exists; Cline and ClinePass read live catalogs on sign-in and on **Update models** (Cline: the whole `/api/v1/models` catalog plus the recommended feed's `free[]`; ClinePass: `cline-pass/*` rows plus the feed's `clinePass[]`), and an empty live read keeps the saved list instead of erasing it.
 
 Tool calling: every manifest declares `tools` except `hyperbolic` and `perplexity` (their APIs do not accept function definitions); `lmstudio`, `ollama` and `vllm` pass tools through for whichever local model supports them. MCP servers add their own `mcp__<server>__<tool>` definitions at request time, so every tool-capable provider can call them.
 
@@ -85,8 +116,17 @@ Quota: `GET /v1/connections/:id/quota` reads the provider's own meter for Codex,
 
 - **Chat/Stream** — the OpenAI-compatible adapter forwards the request; verified against a mock
   upstream in `packages/providers/test/providers.test.ts`.
-- **Live verified** — a real provider call has passed. None are claimed yet; do not mark one
-  verified without a recorded request/response fixture.
+- **Live verified** — a real provider call has passed **and** a redacted fixture was recorded.
+  Produced by `pnpm verify:providers` (`tools/verify/providers-live.mjs`), which asks the running
+  gateway one tiny completion per connection, pinned with `x-omnihilbras-provider` +
+  `x-omnihilbras-connection`, and writes `docs/reports/providers-verified/<date>/<provider>.json`
+  plus a summary table. Never run in CI: it needs real accounts and spends tokens. Do not mark a
+  provider verified without a fixture.
+
+First recorded run (2026-12-22, gateway 5.4.1): `groq`, `openrouter` and `nvidia` verified
+(`docs/reports/providers-verified/2026-12-22/`). Failures record the provider's own error class —
+`tokenrouter` refused with `permission` ("Insufficient balance"), which is account state, not a
+gateway defect.
 
 ## Sign-in blockers (re-probed 2026-12-22)
 

@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-22",
+  "providerId": "anyrouter",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 544,
+    "sample": [
+      "anyrouter/byok",
+      "anyrouter/coding",
+      "anyrouter/agent",
+      "anyrouter/hermes",
+      "anyrouter/cowork"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 146,
+    "modelCount": 555
+  },
+  "completion": {
+    "model": "agnes-ai/agnes-2.5-flash",
+    "status": 502,
+    "latencyMs": 313,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "auth",
+      "provider": "anyrouter",
+      "message": "{\"error\":{\"code\":\"invalid_api_key\",\"message\":\"Invalid API key. Keys start with sk-ar-v1- (create one at https://anyrouter.dev/dashboard/keys); send it as Authorization: Bearer ***\",\"metadata\":{\"type\":\"authentication_error\"},\"fix\":\"Check the API key you're sending — it may be missing, malfor"
+    },
+    "attempted": [
+      "agnes-ai/agnes-2.5-flash"
+    ]
+  },
+  "verified": false
+}

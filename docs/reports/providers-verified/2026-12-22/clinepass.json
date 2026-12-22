@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-22",
+  "providerId": "clinepass",
+  "connectionLabel": "<email>",
+  "credentialType": "oauth",
+  "catalog": {
+    "count": 9,
+    "sample": [
+      "cline-pass/deepseek-v4.1-flash-1214",
+      "cline-pass/kimi-k3",
+      "cline-pass/minimax-m3.1-flash",
+      "cline-pass/kimi-k3.1-pro",
+      "cline-pass/qwen3.8-max"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 382,
+    "modelCount": 9
+  },
+  "completion": {
+    "model": "cline-pass/deepseek-v4.1-flash-1214",
+    "status": 502,
+    "latencyMs": 195,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "permission",
+      "provider": "clinepass",
+      "message": "Error 403: the user is not subscribed to required model plan (ENTITLEMENT_ERROR)"
+    },
+    "attempted": [
+      "cline-pass/deepseek-v4.1-flash-1214"
+    ]
+  },
+  "verified": false
+}

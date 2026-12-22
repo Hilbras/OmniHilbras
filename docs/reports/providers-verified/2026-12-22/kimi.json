@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-22",
+  "providerId": "kimi",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 5,
+    "sample": [
+      "kimi-k3.1-pro",
+      "kimi-k2.7-code",
+      "kimi-k2.6",
+      "kimi-k3",
+      "kimi-k2.7-code-highspeed"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 247,
+    "modelCount": 5
+  },
+  "completion": {
+    "model": "kimi-k3",
+    "status": 200,
+    "latencyMs": 3770,
+    "ok": true,
+    "answeredWith": "reasoning",
+    "attempted": [
+      "kimi-k3"
+    ]
+  },
+  "verified": true
+}
