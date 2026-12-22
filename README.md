@@ -214,3 +214,7 @@ docs/       provider matrix and reports
   separate store record from the package's `meta/gui/icon.png`, so both steps are required.
 - Provider parity: see `docs/reports/provider-parity-2026-12-22.md` for the 9router gap list
   (Tier 1 manifest-only providers first).
+- Live provider verification: `pnpm verify:providers` (local only; needs real accounts) sends one
+  tiny completion per saved connection, pinned with the provider and connection headers, and writes
+  redacted fixtures plus a summary under `docs/reports/providers-verified/<date>/`. That is the
+  evidence a provider needs before `docs/provider-matrix.md` marks it **live verified**.
