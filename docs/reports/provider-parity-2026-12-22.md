@@ -11,6 +11,15 @@ Totals: **69 present**, **111 absent** (148 registry entries − 37 already cove
 Note: some entries in 9router are non-LLM tools (audio, image, search, embeddings); they are
 listed for completeness but are **not** in scope for a chat gateway parity wave.
 
+> **Updated 5.5.0:** the Tier 1 batch shipped — 26 providers added (`agnes`, `api-airforce`,
+> `baidu`, `bazaarlink`, `byteplus`, `chutes`, `cohere`, `featherless`, `kilo-gateway`, `kimchi`,
+> `llm7`, `minimax`, `minimax-cn`, `morph`, `opencode-zen`, `poolside`, `sensenova`,
+> `sensenova-intl`, `synthetic`, `tencent`, `v1m`, `venice`, `vercel-ai-gateway`,
+> `volcengine-ark`, `xiaomi-mimo`, `xiaomi-tokenplan`). Registry is now **95**; **85** 9router ids
+> remain absent, of which the remaining chat-capable Tier 1 rows are `xai` and `cloudflare-ai`
+> (both need an account-scoped URL/header check before adding). The Tier 1 rows below are kept as
+> the original analysis; strike them mentally once added.
+
 ## Tier 1 — OpenAI-compatible API-key chat (cheap, manifest-only)
 
 These are plain `/v1/chat/completions` providers that fit the existing `openai-compatible` wire;
