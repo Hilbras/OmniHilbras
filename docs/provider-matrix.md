@@ -88,6 +88,17 @@ Quota: `GET /v1/connections/:id/quota` reads the provider's own meter for Codex,
 - **Live verified** — a real provider call has passed. None are claimed yet; do not mark one
   verified without a recorded request/response fixture.
 
+## Sign-in blockers (re-probed 2026-12-22)
+
+- **Nous Portal OAuth** — was blocked by a Vercel Security Checkpoint (2026-11-29). Re-probed
+  2026-12-22: `POST https://portal.nousresearch.com/api/oauth/device/code` answers 200 with a
+  device code, the token poll answers `authorization_pending` as expected, and
+  `POST /v1/oauth/nous/start` through the gateway returns a session. No code change was needed.
+- **Kilo Code device auth** — was blocked on the grant (2026-11-29). Re-probed 2026-12-22:
+  `POST https://api.kilo.ai/api/device-auth/codes` answers 200 and `GET …/codes/<code>` answers
+  202 pending; `POST /v1/oauth/kilocode/start` returns a session. No code change was needed.
+- Completing either sign-in still needs an account; the start/poll paths are live.
+
 ## Not yet reimplemented
 
 The 9router-only provider families (OAuth/web-session executors and native protocols) are learned

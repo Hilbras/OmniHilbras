@@ -13,7 +13,7 @@ from behavior — not imported.
 
 ## Status
 
-Current: **5.4.0** (2026-12-22). Desktop installers are built under `apps/desktop/release`;
+Current: **5.4.1** (2026-12-22). Desktop installers are built under `apps/desktop/release`;
 signing is pending the items listed in [CHANGELOG.md](./CHANGELOG.md).
 
 | Phase | State |
@@ -209,3 +209,8 @@ docs/       provider matrix and reports
 - Lighthouse CI is configured (`lighthouserc.json`, `pnpm site:lighthouse`) and runs where Chrome is
   installed; `pnpm site:budget` is the Chrome-free size gate in `pnpm verify`. `pnpm release:sbom`
   writes a CycloneDX SBOM, and the Starlight docs build is part of `pnpm site:build`.
+- Snap release: `pnpm release:snap <snap>` uploads a revision to `stable` **and** refreshes the
+  Snap Store listing metadata (`snapcraft upload-metadata --force`) — the listing icon is a
+  separate store record from the package's `meta/gui/icon.png`, so both steps are required.
+- Provider parity: see `docs/reports/provider-parity-2026-12-22.md` for the 9router gap list
+  (Tier 1 manifest-only providers first).

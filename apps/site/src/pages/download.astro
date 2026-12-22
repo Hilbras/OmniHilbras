@@ -24,11 +24,11 @@ const downloads = [
   },
   {
     name: 'macOS',
-    detail: 'Apple silicon',
-    action: 'Download for macOS',
+    detail: 'Apple silicon or Intel',
+    action: 'Download for Apple silicon',
     href: asset(`OmniHilbras-${version}-arm64.dmg`),
-    secondary: { label: 'Or download the zip', href: asset(`OmniHilbras-${version}-arm64-mac.zip`) },
-    note: 'Built on macOS CI as an unsigned arm64 build.',
+    secondary: { label: 'Intel (x64) dmg', href: asset(`OmniHilbras-${version}-x64.dmg`) },
+    note: 'Built on macOS CI as unsigned builds; both architectures update from the same feed.',
   },
 ];
 ---

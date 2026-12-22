@@ -1,5 +1,27 @@
 # Changelog
 
+## 5.4.1 — 2026-12-22
+
+Follow-through on the provider sign-in blockers and the release tooling from the next-upgrade plan.
+
+- **Nous Portal and Kilo Code sign-in are live again.** Both OAuth flows were blocked upstream on
+  2026-11-29 (Nous: Vercel Security Checkpoint; Kilo: device grant). Re-probed 2026-12-22: the
+  device-code starts answer 200, the polls answer pending, and `POST /v1/oauth/{nous,kilocode}/start`
+  through the gateway returns a session — no code change was needed. Recorded in
+  `docs/provider-matrix.md`.
+- **macOS builds cover Intel as well as Apple silicon.** The release matrix ran `--mac dmg zip`
+  on `macos-latest` (arm64 only), so Intel Macs had no download and no update entry; the matrix
+  now builds `--arm64 --x64` in one run and `mac` sets an explicit `artifactName` so both files
+  are predictable (`OmniHilbras-<ver>-arm64.dmg`, `OmniHilbras-<ver>-x64.dmg`). The site download
+  page offers both.
+- **Snap release script includes the listing metadata.** `pnpm release:snap <snap>` runs
+  `snapcraft upload --release=stable` and `snapcraft upload-metadata --force` together, so the
+  store listing icon cannot regress (the package always carried it; the listing did not).
+- **9router provider parity audit.** `docs/reports/provider-parity-2026-12-22.md` lists the 111
+  registry ids absent from OmniHilbras's 69, tiered: Tier 1 manifest-only OpenAI-compatible chat
+  providers (first batch to add), Tier 2 native wires (Azure/Vertex/Bedrock), Tier 3 OAuth and
+  web-session lanes (behind the live-verification harness), plus out-of-scope non-chat tools.
+
 ## 5.4.0 — 2026-12-22
 
 A Responses-wire agent can now run a multi-turn tool loop through `/v1/responses`, and a rate-limit

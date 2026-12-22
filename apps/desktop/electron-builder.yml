@@ -103,6 +103,9 @@ win:
   signAndEditExecutable: true
 mac:
   executableName: omnihilbras
+  # Explicit name so arm64 and x64 artifacts are both predictable: electron-builder's default omits
+  # the arch for x64 (`OmniHilbras-5.4.1.dmg`), which made the two builds look like different products.
+  artifactName: OmniHilbras-${version}-${arch}.${ext}
   target:
     - dmg
     - zip

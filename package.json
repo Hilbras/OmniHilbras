@@ -1,6 +1,6 @@
 {
   "name": "omnihilbras",
-  "version": "5.4.0",
+  "version": "5.4.1",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.14.0",
@@ -34,7 +34,8 @@
     "legacy:ui": "node tools/legacy-ui/serve.mjs",
     "site:budget": "node tools/release/check-budgets.mjs",
     "site:lighthouse": "node tools/release/lighthouse.mjs",
-    "release:sbom": "node tools/release/sbom.mjs"
+    "release:sbom": "node tools/release/sbom.mjs",
+    "release:snap": "node tools/release/snap-upload.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

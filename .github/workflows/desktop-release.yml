@@ -49,7 +49,9 @@ jobs:
               apps/desktop/release/*.exe
               apps/desktop/release/latest.yml
           - os: macos-latest
-            target: --mac dmg zip
+            # Both architectures in one run: electron-builder writes a single latest-mac.yml listing
+            # every file, so an arm64-only run left Intel Macs with no download and no update entry.
+            target: --mac dmg zip --arm64 --x64
             artifact: macos
             files: |
               apps/desktop/release/*.dmg
