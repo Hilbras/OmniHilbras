@@ -1,27 +1,32 @@
 import type { ProviderManifest } from '../manifest.ts';
 
 /**
- * ZCode (Start Plan).
+ * ZCode (Start Plan) and ZCode coding-plan API keys.
  *
- * A subscription reached with the JWT the ZCode desktop app keeps, on its Anthropic-compatible
- * endpoint. The sign-in is ZCode's own CLI polling flow (`zcode/oauth.ts`); the token is a session,
- * not an API key. The stock request template is not reproduced here yet: this manifest proves the
- * provider, catalog and sign-in, while a dedicated adapter must carry the template before live turns
- * are claimed.
+ * Two credential shapes share this card:
+ *
+ * - The **Start Plan** account: the JWT the ZCode app keeps, obtained through ZCode's own CLI polling
+ *   sign-in (`zcode/oauth.ts`). Its Anthropic-compatible endpoint is the one in `baseUrl`; signing v4
+ *   does not apply (`docs/zcode-4-protocol.md`).
+ * - A **coding-plan API key** (`<apiKeyId>.<secret>`): the ZCode client signs every request
+ *   (handshake + Ed25519 + PoW) in `zcode/signing.ts`, and the gateway routes it to the coding-plan
+ *   endpoint. The route uses `authModes` so a pasted key can be saved; the signer adds the
+ *   per-request headers.
  */
 export const zcode: ProviderManifest = {
   id: 'zcode',
-  name: 'ZCode (Start Plan)',
+  name: 'ZCode',
   group: 'oauth',
   authType: 'oauth',
+  authModes: ['oauth', 'api-key'],
   baseUrl: 'https://zcode.z.ai/api/v1/zcode-plan/anthropic/v1',
   docsUrl: 'https://zcode.z.ai',
   wire: 'anthropic-messages',
   headers: {
     'anthropic-version': '2023-06-01',
     'anthropic-beta': 'mid-conversation-system-2026-04-07',
-    'user-agent': 'ZCode/3.14.4',
-    'x-app-version': '3.14.4',
+    'user-agent': 'ZCode/4.2.1',
+    'x-app-version': '4.2.1',
   },
   capabilities: ['chat', 'streaming', 'tools'],
   // The endpoint publishes no model list; these are the two Start Plan models the reference verifies.

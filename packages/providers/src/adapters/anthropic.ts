@@ -3,6 +3,7 @@ import type { AnthropicMessageResponse, ChatCompletionChunk, Usage } from '@omni
 import { providerFetch } from '../http.ts';
 import { fromAnthropicResponse, toAnthropicRequest } from '../translators/anthropic.ts';
 import type { ProviderAdapter, ProviderTarget } from '../types.ts';
+import { buildZcodeSignedHeaders, parseZcodeSigningCredential, zcodeRequiresSigning } from '../zcode/signing.ts';
 import { ProviderRequestError } from './openai-compatible.ts';
 
 interface StreamEvent {
@@ -53,6 +54,32 @@ function headers(target: ProviderTarget): Record<string, string> {
     ...(oauth ? { authorization: `Bearer ${oauth}` } : target.apiKey ? { 'x-api-key': target.apiKey } : {}),
     ...target.headers,
   };
+}
+
+/**
+ * ZCode coding-plan API keys sign each request (client-signing v4 — docs/zcode-4-protocol.md).
+ *
+ * The Start Plan account JWT does not sign; only the API-key shape `<apiKeyId>.<secret>` or a
+ * chatglm.site host does. Signing adds per-request headers, so it runs before each request rather
+ * than being baked into the static header set.
+ */
+async function requestHeaders(target: ProviderTarget): Promise<Record<string, string>> {
+  const base = headers(target);
+  if (target.providerId !== 'zcode') return base;
+  const raw = target.apiKey ?? target.credential?.accessToken;
+  if (!zcodeRequiresSigning(raw, target.baseUrl)) return base;
+  const credential = parseZcodeSigningCredential(raw ?? '');
+  if (!credential) return base;
+  try {
+    const origin = new URL(target.baseUrl).origin;
+    const clientVersion = base['x-zcode-app-version'] ?? base['X-ZCode-App-Version'] ?? '4.2.1';
+    const signed = await buildZcodeSignedHeaders(credential, origin, { clientVersion });
+    return { ...base, ...signed };
+  } catch {
+    // A handshake failure must not turn a provider refusal into a gateway crash; send the request
+    // unsigned and let the provider answer (it reports SERVICE_AUTHENTICATION_INVALID clearly).
+    return base;
+  }
 }
 
 async function* parseStream(body: ReadableStream<Uint8Array>, model: string) {
@@ -208,7 +235,7 @@ export function createAnthropicAdapter(id = 'anthropic'): ProviderAdapter {
       const wire = toAnthropicRequest({ ...request, model: upstreamModel, stream: false });
       const response = await providerFetch(endpoint(target.baseUrl), {
         method: 'POST',
-        headers: headers(target),
+        headers: await requestHeaders(target),
         body: JSON.stringify(wire),
         ...(signal ? { signal } : {}),
         dispatcher: target.dispatcher,
@@ -229,7 +256,7 @@ export function createAnthropicAdapter(id = 'anthropic'): ProviderAdapter {
       const wire = toAnthropicRequest({ ...request, model: upstreamModel, stream: true });
       const response = await providerFetch(endpoint(target.baseUrl), {
         method: 'POST',
-        headers: headers(target),
+        headers: await requestHeaders(target),
         body: JSON.stringify(wire),
         ...(signal ? { signal } : {}),
         dispatcher: target.dispatcher,

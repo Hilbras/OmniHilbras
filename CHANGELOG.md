@@ -1,5 +1,33 @@
 # Changelog
 
+## 5.6.0 — 2026-12-22
+
+ZCode coding-plan API keys now sign their requests the way the ZCode 4.x client does, so they can
+be used on the ZCode card next to the Start Plan sign-in.
+
+- **ZCode client-signing v4 implemented.** The installed ZCode 4.2.1 app (`/opt/ZCode/resources/glm/zcode.cjs`)
+  was decoded and the protocol written down in `docs/zcode-4-protocol.md`: a handshake at
+  `<credential origin>/api/paas/c1f3a7e2/v2/client/get_sign_key` (HMAC-SHA256 over `get_sign_key`,
+  the apiKeyId, ts and nonce; the response carries an AES-256-GCM-encrypted Ed25519 private key
+  derived with HKDF), then a per-request Ed25519 signature over `apiKeyId, ts, clientVersion,
+  sessionId, nonce` plus a small PoW (`X-Client-Ts/-Version/-Sig/-Nonce/-Pow`, `X-Session-Id`,
+  `X-App-Id`). The handshake lives on the API-key origin (`api.z.ai` / `open.bigmodel.cn`), not on
+  `zcode.z.ai`.
+- **What signs and what does not.** A coding-plan API key (`<apiKeyId>.<secret>`) signs; the Start
+  Plan account JWT does not (the app's own code skips signing for `start-plan` mode), and the
+  Start Plan endpoint was never blocked by the protocol — its `{"code":1005,"msg":"Insufficient
+  Start Plan balance…"}` is account state, now surfaced as a clear provider error rather than a
+  500.
+- **TCP wire-in:** `packages/providers/src/zcode/signing.ts` (credential parsing, handshake,
+  key decrypt, PoW, signed headers), used per request by the Anthropic-wire adapter. The gateway
+  routes an API-key ZCode connection to `https://api.z.ai/api/anthropic/v1` when its saved endpoint
+  is still the Start Plan one; a connection naming another endpoint (for example
+  `open.bigmodel.cn`) is respected. The card now declares `authModes: ['oauth', 'api-key']` and
+  accepts a pasted key alongside the OAuth sign-in.
+- **Tests:** `packages/providers/test/zcode-signing.test.ts` runs the handshake against a local
+  mock (verifies the HMAC, decrypts the key) and checks the Ed25519 signature over the documented
+  tuple; credential parsing covers the API-key shape, a JWT, and the Start Plan (unsigned) case.
+
 ## 5.5.0 — 2026-12-22
 
 Provider evidence and provider breadth: a harness that proves a provider actually answers, and the

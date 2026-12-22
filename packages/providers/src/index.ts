@@ -42,3 +42,4 @@ export * from './translators/index.ts';
 export * from './translators/responses.ts';
 export * from './types.ts';
 export * from './zcode/oauth.ts';
+export * from './zcode/signing.ts';

@@ -20,6 +20,7 @@ import {
   refreshKiroCredential,
   refreshNousCredential,
   usableProxyUrls,
+  zcodeEffectiveBaseUrl,
 } from '@omnihilbras/providers';
 import type { Database } from '@omnihilbras/state';
 import { registerAutoRoutes } from './auto-router.ts';
@@ -200,12 +201,21 @@ export function buildRouterFromConnections(
        * against the manifest, whose base carries the API prefix; a genuinely custom endpoint on
        * another origin still wins (see `effectiveBaseUrl`).
        */
-      baseUrl: effectiveBaseUrl(
-        manifest.baseUrl,
-        typeof (connection as unknown as { endpoint?: unknown }).endpoint === 'string'
-          ? (connection as unknown as { endpoint: string }).endpoint
-          : undefined,
-      ),
+      baseUrl:
+        (manifest.id === 'zcode'
+          ? zcodeEffectiveBaseUrl(
+              apiKey,
+              typeof (connection as unknown as { endpoint?: unknown }).endpoint === 'string'
+                ? (connection as unknown as { endpoint: string }).endpoint
+                : undefined,
+            )
+          : undefined) ??
+        effectiveBaseUrl(
+          manifest.baseUrl,
+          typeof (connection as unknown as { endpoint?: unknown }).endpoint === 'string'
+            ? (connection as unknown as { endpoint: string }).endpoint
+            : undefined,
+        ),
       adapter: createAdapterFor(manifest.wire, manifest.id),
       connectionId: connection.id,
       ...(apiKey ? { apiKey } : {}),
