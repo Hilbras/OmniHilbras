@@ -335,6 +335,13 @@ function formatMs(value: number | undefined): string {
   return `${(value / 1_000).toFixed(2)} s`;
 }
 
+/** A provider's requested retry wait, short enough to sit beside the error code. */
+function formatRetryAfter(ms: number): string {
+  if (ms < 1_000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${Math.round(ms / 1_000)} s`;
+  return `${Math.round(ms / 60_000)} min`;
+}
+
 function formatWhen(iso: string): string {
   const at = Date.parse(iso);
   if (Number.isNaN(at)) return iso;
@@ -397,6 +404,11 @@ function RecordRow({ record }: { record: GatewayUsageRecord }) {
           {record.outcome}
         </span>
         {record.errorCode ? <span className="muted ml-2 text-[11px]">{record.errorCode}</span> : null}
+        {record.outcome === 'failure' && record.retryAfterMs !== undefined ? (
+          <span className="muted ml-2 text-[11px] whitespace-nowrap" title="The provider asked for this retry delay">
+            retry in {formatRetryAfter(record.retryAfterMs)}
+          </span>
+        ) : null}
         {record.outcome === 'failure' && record.errorMessage ? (
           <span
             className="muted mt-1 block max-w-[38ch] truncate text-[10px]"

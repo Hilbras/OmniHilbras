@@ -115,7 +115,7 @@ Select with `OMNIHILBRAS_PROVIDER_WIRE=<family>`.
 
 - `POST /v1/chat/completions` — full JSON/SSE chat with tools.
 - `POST /v1/messages` — Anthropic Messages compatibility (text/tool blocks, SSE).
-- `POST /v1/responses` — Responses text lane (`response.created` … `response.completed`); tool streaming deferred.
+- `POST /v1/responses` — Responses lane (`response.created` … `response.completed`), with function calls: streamed `function_call` items (`response.output_item.added` → `function_call_arguments.delta`/`.done` → `output_item.done` → `response.completed`) and `function_call` / `function_call_output` input items for multi-turn tool loops.
 
 `GET /v1/translators` returns the pairs the adapters actually implement; the dashboard Translators page
 reads that inventory and shows nothing else.

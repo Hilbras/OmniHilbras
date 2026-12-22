@@ -13,6 +13,7 @@
       "!**/.data",
       "!apps/cli/server",
       "!**/.astro",
+      "!**/.vercel",
       "!**/dist",
       "!**/node_modules",
       "!apps/desktop/release",

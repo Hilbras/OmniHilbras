@@ -66,6 +66,32 @@ export function toChatRequest(request: ResponsesRequest): ChatCompletionRequest 
     messages.push({ role: 'user', content: request.input });
   } else if (Array.isArray(request.input)) {
     for (const item of request.input) {
+      if (item.type === 'function_call') {
+        const call = {
+          id: item.call_id,
+          type: 'function' as const,
+          function: { name: item.name, arguments: item.arguments ?? '{}' },
+        };
+        // Consecutive calls from one assistant turn belong to a single assistant message so the
+        // provider sees the same shape it emitted. A text-only assistant message immediately
+        // before them is the same turn, so its calls attach to that message.
+        const previous = messages[messages.length - 1];
+        if (previous && previous.role === 'assistant') {
+          previous.tool_calls = [...(previous.tool_calls ?? []), call];
+        } else {
+          messages.push({ role: 'assistant', content: null, tool_calls: [call] });
+        }
+        continue;
+      }
+      if (item.type === 'function_call_output') {
+        messages.push({
+          role: 'tool',
+          tool_call_id: item.call_id,
+          content: typeof item.output === 'string' ? item.output : JSON.stringify(item.output),
+        });
+        continue;
+      }
+      // A message item; `type: 'message'` is optional on the wire.
       messages.push({
         role: item.role === 'developer' ? 'system' : item.role,
         content: inputContentToChat(item.content),

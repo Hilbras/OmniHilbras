@@ -10,6 +10,7 @@ import {
   healthSchema,
   modelListSchema,
   ROUTE_PREFIXES,
+  responsesRequestSchema,
   statusForError,
   usageRecordSchema,
 } from '../src/index.ts';
@@ -57,6 +58,43 @@ describe('chat contract', () => {
       choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: null }],
     });
     assert.equal(chunk.choices[0]?.delta.content, 'hi');
+  });
+});
+
+describe('responses contract', () => {
+  it('accepts message, function_call and function_call_output input items', () => {
+    const parsed = responsesRequestSchema.parse({
+      model: 'm',
+      input: [
+        { role: 'user', content: 'what is the weather?' },
+        { type: 'function_call', call_id: 'call_1', name: 'weather', arguments: '{"city":"Cairo"}' },
+        { type: 'function_call_output', call_id: 'call_1', output: '{"temp":22}' },
+        { role: 'user', content: 'thanks' },
+      ],
+      tools: [{ type: 'function', name: 'weather', parameters: { type: 'object' } }],
+    });
+    assert.ok(Array.isArray(parsed.input));
+    const items = Array.isArray(parsed.input) ? parsed.input : [];
+    assert.equal(items.length, 4);
+    const call = items[1];
+    assert.equal(call?.type, 'function_call');
+    if (call?.type === 'function_call') assert.equal(call.name, 'weather');
+    const result = items[2];
+    assert.equal(result?.type, 'function_call_output');
+    if (result?.type === 'function_call_output') assert.equal(result.call_id, 'call_1');
+  });
+
+  it('accepts a structured function_call_output value', () => {
+    const parsed = responsesRequestSchema.parse({
+      model: 'm',
+      input: [{ type: 'function_call_output', call_id: 'c1', output: { ok: true, rows: [1, 2] } }],
+    });
+    assert.ok(Array.isArray(parsed.input));
+    assert.equal(parsed.input.length, 1);
+  });
+
+  it('still rejects an unknown item type', () => {
+    assert.throws(() => responsesRequestSchema.parse({ model: 'm', input: [{ type: 'not_an_item', call_id: 'c1' }] }));
   });
 });
 

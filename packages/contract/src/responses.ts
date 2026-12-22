@@ -28,10 +28,44 @@ export const responsesContentItemSchema = z.union([
   }),
 ]);
 
-export const responsesInputItemSchema = z.object({
+/** A conversation message inside a Responses `input` array. */
+export const responsesMessageItemSchema = z.object({
+  type: z.literal('message').optional(),
   role: z.enum(['user', 'assistant', 'system', 'developer']),
   content: z.union([z.string(), z.array(responsesContentItemSchema)]),
 });
+
+/**
+ * A function call the assistant asked for on the previous turn, echoed back by the client. It has
+ * no `role`, so it is its own item shape rather than a message.
+ */
+export const responsesFunctionCallItemSchema = z.object({
+  type: z.literal('function_call'),
+  id: z.string().optional(),
+  call_id: z.string().min(1),
+  name: z.string().min(1),
+  arguments: z.string().optional(),
+});
+
+/** The result of a function call, sent by the client on the next turn. */
+export const responsesFunctionCallOutputItemSchema = z.object({
+  type: z.literal('function_call_output'),
+  id: z.string().optional(),
+  call_id: z.string().min(1),
+  /** Most clients send a string; a structured result is accepted and JSON-stringified. */
+  output: z.union([z.string(), z.record(z.string(), z.unknown()), z.array(z.unknown())]),
+});
+
+/**
+ * The input array items a Responses client can send. Message items, function calls and function
+ * results are all valid; a `function_call`/`function_call_output` pair is what makes a multi-turn
+ * tool loop possible on this lane.
+ */
+export const responsesInputItemSchema = z.union([
+  responsesMessageItemSchema,
+  responsesFunctionCallItemSchema,
+  responsesFunctionCallOutputItemSchema,
+]);
 
 export const responsesToolSchema = z.object({
   type: z.literal('function'),

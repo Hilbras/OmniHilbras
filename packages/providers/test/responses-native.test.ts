@@ -134,6 +134,53 @@ describe('native responses adapter', () => {
     assert.equal(converted.choices[0]?.message.tool_calls?.[0]?.function.name, 'lookup');
   });
 
+  it('maps function_call and function_call_output items into assistant tool_calls and tool messages', () => {
+    const internal = toChatRequest({
+      model: 'm',
+      instructions: 'sys',
+      input: [
+        { role: 'user', content: 'what is the weather in Cairo?' },
+        { type: 'function_call', call_id: 'call_1', name: 'weather', arguments: '{"city":"Cairo"}' },
+        { type: 'function_call', call_id: 'call_2', name: 'time', arguments: '{"tz":"Africa/Cairo"}' },
+        { type: 'function_call_output', call_id: 'call_1', output: '{"temp":22}' },
+        { type: 'function_call_output', call_id: 'call_2', output: { now: '12:00' } },
+        { role: 'assistant', content: 'It is 22C at 12:00.' },
+        { role: 'user', content: 'thanks' },
+      ],
+    });
+    assert.deepEqual(
+      internal.messages.map((m) => m.role),
+      ['system', 'user', 'assistant', 'tool', 'tool', 'assistant', 'user'],
+    );
+    const assistant = internal.messages[2];
+    assert.equal(assistant?.content, null);
+    assert.deepEqual(
+      assistant?.tool_calls?.map((c) => ({ id: c.id, name: c.function.name, args: c.function.arguments })),
+      [
+        { id: 'call_1', name: 'weather', args: '{"city":"Cairo"}' },
+        { id: 'call_2', name: 'time', args: '{"tz":"Africa/Cairo"}' },
+      ],
+    );
+    assert.equal(internal.messages[3]?.tool_call_id, 'call_1');
+    assert.equal(internal.messages[3]?.content, '{"temp":22}');
+    assert.equal(internal.messages[4]?.tool_call_id, 'call_2');
+    assert.equal(internal.messages[4]?.content, '{"now":"12:00"}');
+  });
+
+  it('attaches a call to an assistant text message from the same turn', () => {
+    const internal = toChatRequest({
+      model: 'm',
+      input: [
+        { role: 'user', content: 'hi' },
+        { role: 'assistant', content: 'Let me check.' },
+        { type: 'function_call', call_id: 'c1', name: 'lookup', arguments: '{}' },
+      ],
+    });
+    assert.equal(internal.messages.length, 2);
+    assert.equal(internal.messages[1]?.content, 'Let me check.');
+    assert.equal(internal.messages[1]?.tool_calls?.[0]?.id, 'c1');
+  });
+
   it('accepts image, file, audio and video input items', () => {
     const internal = toChatRequest({
       model: 'm',

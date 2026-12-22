@@ -180,6 +180,26 @@ describe('gateway auth and management routes', () => {
     assert.equal(body.totals.tokens >= 10, true);
   });
 
+  it('exposes the provider retry delay on a failed usage row', async () => {
+    recordUsage(db, {
+      requestId: 'rate-limited-row',
+      at: new Date().toISOString(),
+      endpoint: '/v1/chat/completions',
+      status: 429,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      meta: { errorCode: 'rate_limit', errorMessage: 'slow down', status: 429, retryAfterMs: 2500 },
+    });
+    const response = await app.request('http://localhost/v1/usage?limit=10&view=rows', {
+      headers: auth(owner.secret),
+    });
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as { records: Array<{ requestId: string; retryAfterMs?: number }> };
+    const row = body.records.find((entry) => entry.requestId === 'rate-limited-row');
+    assert.equal(row?.retryAfterMs, 2500);
+  });
+
   it('filters the totals by the selected period, not only the breakdown', async () => {
     recordUsage(db, {
       requestId: 'period-old',

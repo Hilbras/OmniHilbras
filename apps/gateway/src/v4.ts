@@ -359,6 +359,7 @@ function record(row: UsageRow): Loose {
     ...(typeof meta.errorMessage === 'string' ? { errorMessage: meta.errorMessage } : {}),
     ...(typeof meta.providerDetail === 'string' ? { providerDetail: meta.providerDetail } : {}),
     ...(typeof meta.status === 'number' ? { httpStatus: meta.status } : {}),
+    ...(typeof meta.retryAfterMs === 'number' ? { retryAfterMs: meta.retryAfterMs } : {}),
     ...(meta.incomplete === true ? { incomplete: true } : {}),
     attempts: typeof meta.attempts === 'number' ? meta.attempts : 1,
     latencyMs: row.latency_ms ?? 0,

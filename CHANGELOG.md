@@ -1,5 +1,27 @@
 # Changelog
 
+## 5.4.0 — 2026-12-22
+
+A Responses-wire agent can now run a multi-turn tool loop through `/v1/responses`, and a rate-limit
+delay recorded on a failed request is shown in the usage view.
+
+- **`/v1/responses` accepts function calls and their results.** The input array was validated as
+  `{ role, content }` messages only, so the second turn of a tool loop (the tool result) was
+  rejected and a Responses-wire client could never continue after a tool call. The contract now
+  accepts `function_call` and `function_call_output` items (string or structured output) next to
+  message items; the translator maps consecutive calls into one assistant `tool_calls` message and
+  each output into a `tool` message, attaching calls to an assistant text message from the same
+  turn. Streamed function-call events (`output_item.added` → `function_call_arguments.delta`/`.done`
+  → `output_item.done` → `response.completed`) already existed and are now covered by tests, along
+  with the non-stream `function_call` output and the follow-up round-trip. The stale "tool streaming
+  deferred" note in `docs/provider-matrix.md` is corrected.
+- **Usage rows expose the provider's retry delay.** 5.3.5 records `retryAfterMs` in the failure
+  metadata, but the v4 usage mapper dropped it; the record now carries it and the Usage page shows
+  `retry in Ns` beside the error code on a failed row (same on a provider's Usage tab).
+- Tests: contract schema (message / function_call / function_call_output), translator mapping
+  (parallel calls, structured output, call after assistant text), gateway lane (non-stream tool
+  call, stream event order, follow-up tool messages), usage route `retryAfterMs`.
+
 ## 5.3.6 — 2026-12-21
 
 Model tests in the desktop app work again, and the Snap Store listing carries the app icon.

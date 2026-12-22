@@ -1424,6 +1424,8 @@ export type GatewayUsageRecord = {
   errorMessage?: string;
   providerDetail?: string;
   httpStatus?: number;
+  /** How long the provider asked the client to wait before retrying (5.3.5+). */
+  retryAfterMs?: number;
   /** The stream ended without a terminal finish — a success that may still be a halted agent turn. */
   incomplete?: boolean;
   attempts: number;
@@ -1610,6 +1612,8 @@ export type GatewayLogEvent = {
   errorMessage?: string;
   providerDetail?: string;
   httpStatus?: number;
+  /** How long the provider asked the client to wait before retrying (5.3.5+). */
+  retryAfterMs?: number;
   /** The stream ended without a terminal finish — a success that may still be a halted agent turn. */
   incomplete?: boolean;
   attempts: number;
