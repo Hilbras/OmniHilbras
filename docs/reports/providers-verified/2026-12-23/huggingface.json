@@ -1,0 +1,43 @@
+{
+  "date": "2026-12-23",
+  "providerId": "huggingface",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 110,
+    "sample": [
+      "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+      "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "meta-models/Muse-Glimmer-1.5-30B",
+      "Qwen/Qwen4-35B-A3B",
+      "mistralai/NemoChonk-Flash-422B-A24B-Preview"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 4623,
+    "modelCount": 106,
+    "error": {
+      "message": "Pay your outstanding invoices to continue using Inference Providers."
+    }
+  },
+  "completion": {
+    "model": "Qwen/Qwen4-35B-A3B",
+    "status": 502,
+    "latencyMs": 193,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "quota",
+      "provider": "huggingface",
+      "message": "Pay your outstanding invoices to continue using Inference Providers.",
+      "retryAfterMs": 60000
+    },
+    "attempted": [
+      "Qwen/Qwen4-35B-A3B"
+    ]
+  },
+  "verified": false
+}

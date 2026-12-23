@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-23",
+  "providerId": "codebuddy-intl",
+  "connectionLabel": "CodeBuddy (Global)",
+  "credentialType": "oauth",
+  "catalog": {
+    "count": 8,
+    "sample": [
+      "glm-5.2",
+      "glm-5.1",
+      "glm-5.0",
+      "minimax-m3",
+      "kimi-k2.7"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 0,
+    "modelCount": 8
+  },
+  "completion": {
+    "model": "glm-5.2",
+    "status": 502,
+    "latencyMs": 3637,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "permission",
+      "provider": "codebuddy-intl",
+      "message": "request illegal"
+    },
+    "attempted": [
+      "glm-5.2"
+    ]
+  },
+  "verified": false
+}

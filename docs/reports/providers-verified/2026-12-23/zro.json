@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-23",
+  "providerId": "zro",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 6,
+    "sample": [
+      "auto",
+      "deepseek-v4-flash-0731",
+      "deepseek-v4.1-flash",
+      "zro/auto",
+      "zro/deepseek-v4-flash-0731"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 5806,
+    "modelCount": 6
+  },
+  "completion": {
+    "model": "deepseek-v4-flash-0731",
+    "status": 200,
+    "latencyMs": 2040,
+    "ok": true,
+    "answeredWith": "none",
+    "attempted": [
+      "deepseek-v4-flash-0731"
+    ]
+  },
+  "verified": true
+}

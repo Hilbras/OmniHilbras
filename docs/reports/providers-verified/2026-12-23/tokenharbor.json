@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-23",
+  "providerId": "tokenharbor",
+  "connectionLabel": "monkey.d.lu.00",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 105,
+    "sample": [
+      "claude-opus-5.5",
+      "claude-opus-5",
+      "claude-sonnet-5",
+      "grok-4.6",
+      "glm-5.4"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 259,
+    "modelCount": 105
+  },
+  "completion": {
+    "model": "claude-opus-5.5",
+    "status": 502,
+    "latencyMs": 329,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "quota",
+      "provider": "tokenharbor",
+      "message": "No active plan was found on this account (API key thk_live_...JxF3) and the wallet balance can't cover this model; if you hold a Pass, make sure your app uses a key from the account that holds it (https://tokenharbor.ai/dashboard/api-keys) or contact support (request id chatcmpl-3b360daa51964f2db0fd",
+      "retryAfterMs": 60000
+    },
+    "attempted": [
+      "claude-opus-5.5"
+    ]
+  },
+  "verified": false
+}

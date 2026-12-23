@@ -61,7 +61,7 @@ OpenAI-compatible adapter; a dedicated executor is added only when the wire diff
 | vLLM | `vllm` | local | fetched | openai-compatible | ✅ | ✅ |
 | xAI | `xai` | api-key | fetched | openai-compatible | ✅ | ✅ |
 | xKiro | `xkiro` | api-key | fetched | openai-compatible | ✅ | ✅ |
-| ZCode | `zcode` | oauth (CLI device) | fetched at sign-in | anthropic-messages | ✅ | ✅ |
+| ZCode | `zcode` | oauth (CLI device) + api-key (signing v4) | fetched at sign-in | anthropic-messages | ✅ | ✅ |
 | Zhipu AI | `zhipu` | api-key | fetched | openai-compatible | ✅ | ✅ |
 | Zro | `zro` | api-key | fetched | openai-compatible | ✅ | ✅ |
 | Claude Code | `claude-code` | oauth | published | anthropic-messages (OAuth) | ✅ | ✅ |
@@ -127,6 +127,13 @@ First recorded run (2026-12-22, gateway 5.4.1): `groq`, `openrouter` and `nvidia
 (`docs/reports/providers-verified/2026-12-22/`). Failures record the provider's own error class —
 `tokenrouter` refused with `permission` ("Insufficient balance"), which is account state, not a
 gateway defect.
+
+Second sweep (2026-12-23, gateway 5.6.0, 43 connections): 15 verified. A connection probe that
+returns a string error now keeps it (previously `openai` and `grok` were reported as "no
+chat-capable model" instead of their real 401 `invalid_api_key` / 403 no-credits refusals). ZCode's
+Start Plan account now surfaces the provider's own `PROVIDER_ERROR` ("Insufficient Start Plan
+balance…") instead of `INTERNAL_ERROR`; it is not live-verified until an account with balance
+records a passing completion. No fixture exists for the ZCode coding-plan API-key signed path yet.
 
 ## Sign-in blockers (re-probed 2026-12-22)
 

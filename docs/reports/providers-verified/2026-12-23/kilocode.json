@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-23",
+  "providerId": "kilocode",
+  "connectionLabel": "<email>",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 479,
+    "sample": [
+      "kilo-auto/efficient",
+      "kilo-auto/free",
+      "upstage/solar-mini-4-5-free",
+      "deepseek/deepseek-v4.1-flash-1214",
+      "anthropic/claude-opus-5.6"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 1791,
+    "modelCount": 478
+  },
+  "completion": {
+    "model": "upstage/solar-mini-4-5-free",
+    "status": 200,
+    "latencyMs": 1178,
+    "ok": true,
+    "answeredWith": "content",
+    "attempted": [
+      "upstage/solar-mini-4-5-free"
+    ]
+  },
+  "verified": true
+}

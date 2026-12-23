@@ -1,0 +1,36 @@
+{
+  "date": "2026-12-23",
+  "providerId": "mistral",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 55,
+    "sample": [
+      "codestral-2508",
+      "codestral-latest",
+      "mistral-code-latest",
+      "mistral-code-fim-latest",
+      "ministral-14b-2512"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": false,
+    "latencyMs": 8001,
+    "modelCount": 0,
+    "error": {
+      "message": "The provider did not answer within 8 s."
+    }
+  },
+  "completion": {
+    "model": "mistral-code-latest",
+    "status": 200,
+    "latencyMs": 4505,
+    "ok": true,
+    "answeredWith": "content",
+    "attempted": [
+      "mistral-code-latest"
+    ]
+  },
+  "verified": true
+}

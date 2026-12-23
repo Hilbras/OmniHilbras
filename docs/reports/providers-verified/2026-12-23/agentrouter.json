@@ -1,0 +1,29 @@
+{
+  "date": "2026-12-23",
+  "providerId": "agentrouter",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 1,
+    "sample": [
+      "deepseek-v4.1-flash"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 2080,
+    "modelCount": 1
+  },
+  "completion": {
+    "model": "deepseek-v4.1-flash",
+    "status": 200,
+    "latencyMs": 12547,
+    "ok": true,
+    "answeredWith": "none",
+    "attempted": [
+      "deepseek-v4.1-flash"
+    ]
+  },
+  "verified": true
+}

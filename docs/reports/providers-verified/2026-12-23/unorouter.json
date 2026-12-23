@@ -1,0 +1,43 @@
+{
+  "date": "2026-12-23",
+  "providerId": "unorouter",
+  "connectionLabel": "hassan0deghedy",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 231,
+    "sample": [
+      "absolutereality:free",
+      "albedobase-xl-31:free",
+      "albedobase-xl-sdxl:free",
+      "allam-2-7b:free",
+      "amponyxl:free"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": false,
+    "latencyMs": 8000,
+    "modelCount": 0,
+    "error": {
+      "message": "The provider did not answer within 8 s."
+    }
+  },
+  "completion": {
+    "model": "claude-fable-5",
+    "status": 502,
+    "latencyMs": 3137,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "quota",
+      "provider": "unorouter",
+      "message": "Your balance is empty (remaining: ＄0.000000), so this paid model cannot run. This is a billing problem, not a busy provider: add credit, or switch to a free model. Retrying will not change it. (request id: 202612230814493185643858268d9d6GAKlhgyG) (insufficient_user_quota)",
+      "retryAfterMs": 60000
+    },
+    "attempted": [
+      "claude-fable-5"
+    ]
+  },
+  "verified": false
+}

@@ -1,0 +1,43 @@
+{
+  "date": "2026-12-23",
+  "providerId": "apmix",
+  "connectionLabel": "hassan0deghedy",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 58,
+    "sample": [
+      "grok-4.5",
+      "grok-4.6",
+      "grok-4.7",
+      "grok-4.3",
+      "composer-2.5-fast"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": false,
+    "latencyMs": 8000,
+    "modelCount": 0,
+    "error": {
+      "message": "The provider did not answer within 8 s."
+    }
+  },
+  "completion": {
+    "model": "grok-4.5",
+    "status": 502,
+    "latencyMs": 50447,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "quota",
+      "provider": "apmix",
+      "message": "grok-4.5 needs the Pro plan. This key (apx-***…YJD7) belongs to an account on the Free plan. If you pay on another account, use a key from that account; otherwise choose a plan at apmix.ai/dashboard/billing. (model_not_in_plan)",
+      "retryAfterMs": 60000
+    },
+    "attempted": [
+      "grok-4.5"
+    ]
+  },
+  "verified": false
+}

@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-23",
+  "providerId": "custom-127-0-0-1-8788-122f51f8a1",
+  "connectionLabel": "DeepSeek Web",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 12,
+    "sample": [
+      "deepseek-chat",
+      "deepseek-reasoner",
+      "deepseek-search",
+      "deepseek-chat-search",
+      "deepseek-reasoner-search"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 3470,
+    "modelCount": 12
+  },
+  "completion": {
+    "model": "deepseek-chat",
+    "status": 200,
+    "latencyMs": 1852,
+    "ok": true,
+    "answeredWith": "content",
+    "attempted": [
+      "deepseek-chat"
+    ]
+  },
+  "verified": true
+}

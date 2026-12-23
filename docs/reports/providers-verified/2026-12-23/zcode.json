@@ -1,0 +1,37 @@
+{
+  "date": "2026-12-23",
+  "providerId": "zcode",
+  "connectionLabel": "ZCode Start Plan",
+  "credentialType": "oauth",
+  "catalog": {
+    "count": 2,
+    "sample": [
+      "glm-5.3",
+      "glm-5.3-flash"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 0,
+    "modelCount": 2
+  },
+  "completion": {
+    "model": "glm-5.3",
+    "status": 502,
+    "latencyMs": 38568,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "server",
+      "provider": "zcode",
+      "message": "Insufficient Start Plan balance. Switch models or subscribe to a Coding Plan.",
+      "retryAfterMs": 5000
+    },
+    "attempted": [
+      "glm-5.3"
+    ]
+  },
+  "verified": false
+}

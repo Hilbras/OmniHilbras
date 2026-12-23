@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-23",
+  "providerId": "agnes-ai",
+  "connectionLabel": "hassan0deghedy",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 14,
+    "sample": [
+      "agnes-2.5-pro-alpha",
+      "agnes-2.5-pro-theta",
+      "agnes-video-2.5-flash",
+      "agnes-3.0-flash",
+      "agnes-image-2.1-flash"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 4411,
+    "modelCount": 14
+  },
+  "completion": {
+    "model": "agnes-3.0-flash",
+    "status": 200,
+    "latencyMs": 713,
+    "ok": true,
+    "answeredWith": "content",
+    "attempted": [
+      "agnes-3.0-flash"
+    ]
+  },
+  "verified": true
+}

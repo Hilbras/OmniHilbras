@@ -1,0 +1,23 @@
+{
+  "date": "2026-12-23",
+  "providerId": "grok",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 0,
+    "sample": []
+  },
+  "probe": {
+    "status": 200,
+    "ok": false,
+    "latencyMs": 325,
+    "modelCount": 0,
+    "error": {
+      "message": "Your team 2363c42e-55ec-4ec9-876a-8be30dcda467 has either used all available credits or reached its monthly spending limit. To continue making API requests, please purchase more credits or raise your spending limit. (permission-denied)"
+    }
+  },
+  "completion": {
+    "skipped": "the connection lists no chat-capable model"
+  },
+  "verified": false
+}

@@ -1,0 +1,36 @@
+{
+  "date": "2026-12-23",
+  "providerId": "openrouter",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 455,
+    "sample": [
+      "anthropic/claude-opus-5.6",
+      "anthropic/claude-sonnet-5.6",
+      "subquadratic/subq-savant-1.5",
+      "prime-intellect/intellect-4",
+      "prime-intellect/intellect-4:free"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": false,
+    "latencyMs": 8000,
+    "modelCount": 0,
+    "error": {
+      "message": "The provider did not answer within 8 s."
+    }
+  },
+  "completion": {
+    "model": "openai/gpt-4o-mini",
+    "status": 200,
+    "latencyMs": 4310,
+    "ok": true,
+    "answeredWith": "content",
+    "attempted": [
+      "openai/gpt-4o-mini"
+    ]
+  },
+  "verified": true
+}

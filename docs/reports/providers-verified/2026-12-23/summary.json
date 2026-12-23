@@ -1,0 +1,254 @@
+{
+  "date": "2026-12-23",
+  "gatewayUrl": "http://127.0.0.1:20198",
+  "checked": 43,
+  "verified": 15,
+  "failed": 28,
+  "providers": {
+    "openai": {
+      "verified": false,
+      "models": 0,
+      "latencyMs": 741,
+      "skipped": "the connection lists no chat-capable model",
+      "probeError": "Incorrect API key provided: sk-invalid. You can find your API key at https://platform.openai.com/account/api-keys. (invalid_api_key)"
+    },
+    "kilocode": {
+      "verified": true,
+      "models": 478,
+      "latencyMs": 1178
+    },
+    "kiro": {
+      "verified": false,
+      "models": 0,
+      "latencyMs": 50701,
+      "completionError": "permission"
+    },
+    "nous": {
+      "verified": false,
+      "models": 430,
+      "latencyMs": 2031,
+      "completionError": "auth"
+    },
+    "codex": {
+      "verified": false,
+      "models": 5,
+      "latencyMs": 1966,
+      "completionError": "quota"
+    },
+    "cline": {
+      "verified": false,
+      "models": 381,
+      "latencyMs": 1149,
+      "completionError": "quota"
+    },
+    "clinepass": {
+      "verified": false,
+      "models": 9,
+      "latencyMs": 1025,
+      "completionError": "permission"
+    },
+    "kimi-code": {
+      "verified": false,
+      "models": 7,
+      "latencyMs": 1189,
+      "completionError": "auth"
+    },
+    "minimax-code-global": {
+      "verified": false,
+      "models": 4,
+      "latencyMs": 3608,
+      "completionError": "auth"
+    },
+    "kimi-code-global": {
+      "verified": false,
+      "models": 7,
+      "latencyMs": 9605,
+      "completionError": "auth"
+    },
+    "opencode-console": {
+      "verified": false,
+      "models": 10,
+      "latencyMs": 15473,
+      "completionError": "quota"
+    },
+    "zcode": {
+      "verified": false,
+      "models": 2,
+      "latencyMs": 38568,
+      "completionError": "server"
+    },
+    "codebuddy-intl": {
+      "verified": false,
+      "models": 8,
+      "latencyMs": 3637,
+      "completionError": "permission"
+    },
+    "groq": {
+      "verified": true,
+      "models": 11,
+      "latencyMs": 314
+    },
+    "100milionseek": {
+      "verified": false,
+      "models": 2,
+      "latencyMs": 183,
+      "completionError": "permission"
+    },
+    "aion-labs": {
+      "verified": false,
+      "models": 6,
+      "latencyMs": 340,
+      "completionError": "quota"
+    },
+    "anyrouter": {
+      "verified": false,
+      "models": 0,
+      "latencyMs": 9072,
+      "completionError": "auth"
+    },
+    "apinex": {
+      "verified": false,
+      "models": 59,
+      "latencyMs": 180,
+      "completionError": "quota"
+    },
+    "beatapi": {
+      "verified": true,
+      "models": 20,
+      "latencyMs": 1385
+    },
+    "coarena": {
+      "verified": true,
+      "models": 7,
+      "latencyMs": 1486
+    },
+    "kiraai": {
+      "verified": true,
+      "models": 137,
+      "latencyMs": 2317
+    },
+    "mistral": {
+      "verified": true,
+      "models": 0,
+      "latencyMs": 4505
+    },
+    "nara-router": {
+      "verified": true,
+      "models": 36,
+      "latencyMs": 22394
+    },
+    "numes": {
+      "verified": false,
+      "models": 313,
+      "latencyMs": 322,
+      "completionError": "quota"
+    },
+    "tiarina": {
+      "verified": false,
+      "models": 53,
+      "latencyMs": 1326,
+      "completionError": "quota"
+    },
+    "unorouter": {
+      "verified": false,
+      "models": 0,
+      "latencyMs": 3137,
+      "completionError": "quota"
+    },
+    "vengetic": {
+      "verified": false,
+      "models": 14,
+      "latencyMs": 773,
+      "completionError": "quota"
+    },
+    "xkiro": {
+      "verified": false,
+      "models": 144,
+      "latencyMs": 420,
+      "completionError": "permission"
+    },
+    "zro": {
+      "verified": true,
+      "models": 6,
+      "latencyMs": 2040
+    },
+    "agentrouter": {
+      "verified": true,
+      "models": 1,
+      "latencyMs": 12547
+    },
+    "apmix": {
+      "verified": false,
+      "models": 0,
+      "latencyMs": 50447,
+      "completionError": "quota"
+    },
+    "openrouter": {
+      "verified": true,
+      "models": 0,
+      "latencyMs": 4310
+    },
+    "huggingface": {
+      "verified": false,
+      "models": 106,
+      "latencyMs": 193,
+      "completionError": "quota"
+    },
+    "tokenharbor": {
+      "verified": false,
+      "models": 105,
+      "latencyMs": 329,
+      "completionError": "quota"
+    },
+    "deepseek": {
+      "verified": true,
+      "models": 2,
+      "latencyMs": 1489
+    },
+    "kimi": {
+      "verified": true,
+      "models": 5,
+      "latencyMs": 1182
+    },
+    "grok": {
+      "verified": false,
+      "models": 0,
+      "latencyMs": 325,
+      "skipped": "the connection lists no chat-capable model",
+      "probeError": "Your team 2363c42e-55ec-4ec9-876a-8be30dcda467 has either used all available credits or reached its monthly spending limit. To continue making API requests, please purchase more credits or raise your spending limit. (permission-denied)"
+    },
+    "tokenrouter": {
+      "verified": false,
+      "models": 185,
+      "latencyMs": 372,
+      "completionError": "permission"
+    },
+    "agnes-ai": {
+      "verified": true,
+      "models": 14,
+      "latencyMs": 713
+    },
+    "custom-127-0-0-1-8788-122f51f8a1": {
+      "verified": true,
+      "models": 12,
+      "latencyMs": 1852
+    },
+    "custom-127-0-0-1-8789-d79299489e": {
+      "verified": false,
+      "models": 7,
+      "latencyMs": 2931,
+      "completionError": "auth"
+    },
+    "opencode-go": {
+      "verified": false,
+      "models": 41,
+      "latencyMs": 466,
+      "completionError": "permission"
+    },
+    "nvidia": {
+      "verified": true,
+      "models": 0,
+      "latencyMs": 474
+    }
+  }
+}

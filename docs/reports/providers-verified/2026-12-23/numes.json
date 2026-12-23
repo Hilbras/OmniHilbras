@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-23",
+  "providerId": "numes",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 320,
+    "sample": [
+      "aion-labs/aion-2.0",
+      "aion-labs/aion-3.0",
+      "aion-labs/aion-3.0-mini",
+      "aion-labs/aion-3.5",
+      "aion-labs/aion-3.5-mini"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 7211,
+    "modelCount": 313
+  },
+  "completion": {
+    "model": "aion-labs/aion-3.0-mini",
+    "status": 502,
+    "latencyMs": 322,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "quota",
+      "provider": "numes",
+      "message": "insufficient credits",
+      "retryAfterMs": 60000
+    },
+    "attempted": [
+      "aion-labs/aion-3.0-mini"
+    ]
+  },
+  "verified": false
+}

@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-23",
+  "providerId": "aion-labs",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 6,
+    "sample": [
+      "aion-labs/aion-2.0",
+      "aion-labs/aion-3.0",
+      "aion-labs/aion-3.0-mini",
+      "aion-labs/aion-3.5",
+      "aion-labs/aion-3.5-mini"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 7236,
+    "modelCount": 6
+  },
+  "completion": {
+    "model": "aion-labs/aion-3.0-mini",
+    "status": 502,
+    "latencyMs": 340,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "quota",
+      "provider": "aion-labs",
+      "message": "Free-tier access requires a verified payment card. Add one on the Billing page of your dashboard (https://api.aionlabs.ai/app/billing/); nothing is charged. Topping up credits also verifies the account. (permission_error)",
+      "retryAfterMs": 60000
+    },
+    "attempted": [
+      "aion-labs/aion-3.0-mini"
+    ]
+  },
+  "verified": false
+}

@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-23",
+  "providerId": "codex",
+  "connectionLabel": "<email>",
+  "credentialType": "oauth",
+  "catalog": {
+    "count": 5,
+    "sample": [
+      "gpt-reserve",
+      "gpt-6-luna",
+      "gpt-5.6-terra",
+      "gpt-5.6-luna",
+      "codex-auto-review"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 10504,
+    "modelCount": 5
+  },
+  "completion": {
+    "model": "gpt-reserve",
+    "status": 502,
+    "latencyMs": 1966,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "quota",
+      "provider": "codex",
+      "message": "The usage limit has been reached (usage_limit_reached)",
+      "retryAfterMs": 60000
+    },
+    "attempted": [
+      "gpt-reserve"
+    ]
+  },
+  "verified": false
+}

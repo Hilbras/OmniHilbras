@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-23",
+  "providerId": "groq",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 11,
+    "sample": [
+      "whisper-large-v3",
+      "canopylabs/orpheus-arabic-saudi",
+      "meta-llama/llama-prompt-guard-2-22m",
+      "openai/gpt-oss-safeguard-20b",
+      "whisper-large-v3-turbo"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 4751,
+    "modelCount": 11
+  },
+  "completion": {
+    "model": "openai/gpt-oss-20b",
+    "status": 200,
+    "latencyMs": 314,
+    "ok": true,
+    "answeredWith": "none",
+    "attempted": [
+      "openai/gpt-oss-20b"
+    ]
+  },
+  "verified": true
+}

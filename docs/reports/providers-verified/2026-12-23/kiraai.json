@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-23",
+  "providerId": "kiraai",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 136,
+    "sample": [
+      "kira-3.5-pro",
+      "kira-3.5-flash",
+      "kira-3.5-flash-pdf",
+      "kira-2.5-pro",
+      "kira-2.5-flash"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 2948,
+    "modelCount": 137
+  },
+  "completion": {
+    "model": "kira-3.5-flash",
+    "status": 200,
+    "latencyMs": 2317,
+    "ok": true,
+    "answeredWith": "content",
+    "attempted": [
+      "kira-3.5-flash"
+    ]
+  },
+  "verified": true
+}

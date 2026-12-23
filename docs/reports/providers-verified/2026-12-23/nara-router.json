@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-23",
+  "providerId": "nara-router",
+  "connectionLabel": "hassan0deghedy",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 36,
+    "sample": [
+      "claude-haiku-5.5",
+      "claude-opus-5.5",
+      "claude-sonnet-5.5",
+      "d1.3-ultra",
+      "deepseek-v4.1-flash"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 2294,
+    "modelCount": 36
+  },
+  "completion": {
+    "model": "claude-haiku-5.5",
+    "status": 200,
+    "latencyMs": 22394,
+    "ok": true,
+    "answeredWith": "content",
+    "attempted": [
+      "claude-haiku-5.5"
+    ]
+  },
+  "verified": true
+}

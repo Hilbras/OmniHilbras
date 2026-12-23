@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-23",
+  "providerId": "nous",
+  "connectionLabel": "Nous Research",
+  "credentialType": "oauth",
+  "catalog": {
+    "count": 429,
+    "sample": [
+      "subquadratic/subq-savant-1.5",
+      "prime-intellect/intellect-4",
+      "meta/muse-glimmer-1.5",
+      "~google/gemini-helium-latest",
+      "google/gemini-helium"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 1587,
+    "modelCount": 430
+  },
+  "completion": {
+    "model": "anthropic/claude-opus-5.6:batch",
+    "status": 502,
+    "latencyMs": 2031,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "auth",
+      "provider": "nous",
+      "message": "Your API key is invalid, blocked or out of funds. Please go visit the portal to sort that out: https://portal.nousresearch.com"
+    },
+    "attempted": [
+      "anthropic/claude-opus-5.6:batch"
+    ]
+  },
+  "verified": false
+}

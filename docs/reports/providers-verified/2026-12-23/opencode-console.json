@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-23",
+  "providerId": "opencode-console",
+  "connectionLabel": "<email>",
+  "credentialType": "oauth",
+  "catalog": {
+    "count": 10,
+    "sample": [
+      "big-pickle",
+      "deepseek-v4.1-flash-free",
+      "flint-v1.1-free",
+      "hy4-flash-free",
+      "iceman-free"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 4986,
+    "modelCount": 10
+  },
+  "completion": {
+    "model": "deepseek-v4.1-flash-free",
+    "status": 502,
+    "latencyMs": 15473,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "quota",
+      "provider": "opencode-console",
+      "message": "Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to keep going: https://opencode.ai/go?utm_source=gateway&utm_medium=refusal&utm_campaign=free-limit",
+      "retryAfterMs": 3883000
+    },
+    "attempted": [
+      "deepseek-v4.1-flash-free"
+    ]
+  },
+  "verified": false
+}

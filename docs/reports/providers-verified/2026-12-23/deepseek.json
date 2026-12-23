@@ -1,0 +1,30 @@
+{
+  "date": "2026-12-23",
+  "providerId": "deepseek",
+  "connectionLabel": "main",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 2,
+    "sample": [
+      "deepseek-flash",
+      "deepseek-v4-pro"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 2757,
+    "modelCount": 2
+  },
+  "completion": {
+    "model": "deepseek-flash",
+    "status": 200,
+    "latencyMs": 1489,
+    "ok": true,
+    "answeredWith": "reasoning",
+    "attempted": [
+      "deepseek-flash"
+    ]
+  },
+  "verified": true
+}

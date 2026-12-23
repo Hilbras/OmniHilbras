@@ -125,6 +125,10 @@ async function post(path, payload, timeoutMs = 60_000, extraHeaders = {}) {
 function errorSummary(body) {
   const error = body?.error;
   if (!error) return undefined;
+  // The connection probe reports its refusal as a plain string; the chat route reports an envelope.
+  if (typeof error === 'string') {
+    return { message: redact(error).slice(0, 300) };
+  }
   return {
     code: typeof error.code === 'string' ? error.code : undefined,
     providerCode: typeof error.providerCode === 'string' ? error.providerCode : undefined,
@@ -278,10 +282,11 @@ for (const connection of selected) {
   // Name the cause from whichever step actually refused, in the provider's own vocabulary.
   const refusal =
     fixture.completion.error?.providerCode ?? fixture.completion.error?.code ?? fixture.probe.error?.providerCode;
+  const reason = refusal ?? fixture.completion.error?.message ?? fixture.probe.error?.message ?? 'no error recorded';
   const skipped = fixture.completion.skipped ? ` (${fixture.completion.skipped})` : '';
   const detail = fixture.verified
     ? `${fixture.probe.modelCount} models · ${fixture.completion.latencyMs}ms`
-    : `${refusal ?? fixture.completion.error?.message ?? 'no error recorded'}${skipped}`;
+    : `${reason}${skipped}`;
   console.log(
     `  ${status} ${providerId.padEnd(22)} ${String(fixture.completion.model ?? '-')
       .slice(0, 34)
@@ -310,8 +315,11 @@ const summary = {
         verified: fixture.verified,
         models: fixture.probe.modelCount,
         latencyMs: fixture.completion.latencyMs ?? fixture.probe.latencyMs,
-        ...(fixture.probe.ok === false && fixture.probe.error?.providerCode
-          ? { probeError: fixture.probe.error.providerCode }
+        ...(fixture.probe.ok === false && fixture.probe.error
+          ? {
+              probeError:
+                fixture.probe.error.providerCode ?? fixture.probe.error.code ?? fixture.probe.error.message ?? 'error',
+            }
           : {}),
         ...(fixture.completion.error
           ? { completionError: fixture.completion.error.providerCode ?? fixture.completion.error.code ?? 'error' }

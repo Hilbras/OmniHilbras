@@ -1,0 +1,42 @@
+{
+  "date": "2026-12-23",
+  "providerId": "kiro",
+  "connectionLabel": "Kiro",
+  "credentialType": "oauth",
+  "catalog": {
+    "count": 30,
+    "sample": [
+      "auto",
+      "auto-thinking",
+      "claude-sonnet-4.5",
+      "claude-sonnet-4.5-thinking",
+      "claude-sonnet-4.5-agentic"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": false,
+    "latencyMs": 50899,
+    "modelCount": 0,
+    "error": {
+      "message": "Kiro refused the model catalog request."
+    }
+  },
+  "completion": {
+    "model": "claude-sonnet-4.5",
+    "status": 502,
+    "latencyMs": 50701,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "permission",
+      "provider": "kiro",
+      "message": "The bearer token included in the request is invalid."
+    },
+    "attempted": [
+      "claude-sonnet-4.5"
+    ]
+  },
+  "verified": false
+}

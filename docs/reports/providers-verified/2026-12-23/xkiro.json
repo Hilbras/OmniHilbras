@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-23",
+  "providerId": "xkiro",
+  "connectionLabel": "hassan0deghedy",
+  "credentialType": "api-key",
+  "catalog": {
+    "count": 145,
+    "sample": [
+      "openai/gpt-6.1-sol",
+      "openai/gpt-6.3-astra",
+      "openai/gpt-6.2-astra",
+      "openai/gpt-6.2-sol",
+      "openai/gpt-6.1-terra"
+    ]
+  },
+  "probe": {
+    "status": 200,
+    "ok": true,
+    "latencyMs": 3554,
+    "modelCount": 144
+  },
+  "completion": {
+    "model": "openai/gpt-6.1-sol",
+    "status": 502,
+    "latencyMs": 420,
+    "ok": false,
+    "answeredWith": "none",
+    "error": {
+      "code": "PROVIDER_ERROR",
+      "providerCode": "permission",
+      "provider": "xkiro",
+      "message": "This premium model requires an active paid plan or real deposited balance. Subscribe to a plan or top up your wallet to use it - promotional/bonus credits do not apply. (permission_denied)"
+    },
+    "attempted": [
+      "openai/gpt-6.1-sol"
+    ]
+  },
+  "verified": false
+}
