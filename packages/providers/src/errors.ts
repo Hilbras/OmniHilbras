@@ -23,6 +23,89 @@ export interface ProviderErrorClassification {
   message?: string;
 }
 
+/**
+ * Whether the provider's wording says the **account** is restricted (not merely out of allowance).
+ *
+ * Rotating on a restriction sends the same fingerprint from the same address to the next account,
+ * which is how one restricted account becomes several. The request stops and the account is cooled;
+ * the person is told what the provider said.
+ */
+export function saysAccountRestricted(text: string): boolean {
+  const wording = text.toLowerCase();
+  return (
+    wording.includes('request illegal') ||
+    wording.includes('unusual activity') ||
+    wording.includes('account has been restricted') ||
+    wording.includes('account restricted') ||
+    wording.includes('account is restricted') ||
+    wording.includes('account suspended') ||
+    wording.includes('account flagged') ||
+    wording.includes('账号存在异常行为') ||
+    wording.includes('已被限制') ||
+    wording.includes('账号异常')
+  );
+}
+
+/**
+ * Whether the provider's wording says the account's **allowance** is gone, whatever the HTTP status.
+ *
+ * Aggregators report an exhausted plan as a 400 or 422 with `insufficient_quota` in the body; the
+ * status alone reads as "the request was refused" (terminal) and the sibling account that could have
+ * served the request is never asked. Matching the words first makes that plan rotate while a
+ * genuinely malformed body still does not.
+ */
+export function saysQuotaGone(text: string): boolean {
+  const wording = text.toLowerCase();
+  return (
+    wording.includes('insufficient_quota') ||
+    wording.includes('insufficient quota') ||
+    wording.includes('exceeded your current quota') ||
+    wording.includes('exceeded your quota') ||
+    wording.includes('quota exceeded') ||
+    wording.includes('quota_exceeded') ||
+    wording.includes('out of quota') ||
+    wording.includes('out of credits') ||
+    wording.includes('credit balance') ||
+    wording.includes('insufficient balance') ||
+    wording.includes('insufficient_balance') ||
+    wording.includes('usage limit reached') ||
+    wording.includes('usage_limit_reached') ||
+    wording.includes('free_tier_limit_reached') ||
+    wording.includes('free allowance') ||
+    wording.includes('free trial') ||
+    wording.includes('spending limit') ||
+    wording.includes('rate_limit_exceeded') ||
+    wording.includes('rate limit exceeded') ||
+    wording.includes('too many requests') ||
+    wording.includes('capacity exceeded')
+  );
+}
+
+/**
+ * Whether a failed attempt should move on to the **next account** of the same provider.
+ *
+ * Distinct from whether the same account is worth retrying: a 400 is not worth a second attempt on
+ * one account, but a 400 whose body says `insufficient_quota` is a reason to try the sibling. The
+ * provider's wording outranks its status, and an account restriction stops the rotation (see
+ * `saysAccountRestricted`).
+ *
+ * - `402` / `403` / `404` / `429` and `5xx` rotate: they are how providers signal a spent allowance,
+ *   a model not on this plan, a momentary limit, or an unhealthy host — a sibling answers the same
+ *   request.
+ * - A plain `400` / `422` without quota wording does not rotate: every account refuses it identically.
+ * - `401` is not decided here: a caller may rotate to a sibling that holds its own credential (see
+ *   `failoverAllowed` in `router.ts`), while an adapter that can refresh its own token does so first.
+ */
+export function shouldRotateAccount(status: number, body: string | undefined, aborted: boolean): boolean {
+  if (aborted) return false;
+  const wording = `${body ?? ''}`;
+  if (saysAccountRestricted(wording)) return false;
+  if (saysQuotaGone(wording)) return true;
+  if (status === 402 || status === 403 || status === 404 || status === 429) return true;
+  if (status >= 500) return true;
+  return false;
+}
+
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
 }

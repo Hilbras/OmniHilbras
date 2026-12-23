@@ -72,7 +72,32 @@ export interface ProviderTarget {
   phase?: 'plan' | 'execute';
   /** Why the router fell back instead of using the brain's answer (`brain-failed`, …). */
   routerFallback?: string;
+  /**
+   * How many upstream attempts this request made (failover, or a single-account retry). The gateway
+   * copies it to the usage row, where the v4 usage page counts a request with more than one attempt
+   * as a failover.
+   */
+  attempts?: number;
+  /** Each attempt in order: which account, whether it answered, and how long it took. */
+  attemptPath?: Array<{
+    providerId: string;
+    connectionId?: string;
+    outcome: 'ok' | 'error';
+    errorCode?: string;
+    latencyMs?: number;
+  }>;
 }
+
+/**
+ * How one provider's accounts are selected for a request.
+ *
+ * - `priority` (the default): the lowest priority number leads and the others are fallbacks;
+ * - `round-robin`: accounts sharing a priority take turns as the first choice (higher priorities
+ *   still lead);
+ * - `fastest`: accounts sharing a priority are ordered by measured request round trip, unmeasured
+ *   last.
+ */
+export type ProviderStrategy = 'priority' | 'round-robin' | 'fastest';
 
 export interface ProviderAdapter {
   readonly id: string;
@@ -106,9 +131,17 @@ export interface ModelRouter {
    * `options` narrows the candidates to one provider or account, which is what a provider-page
    * model test means by "test this row": several providers publish the same bare model id, and
    * without the filter the request went to whichever account claimed the id first.
+   *
+   * `preview` asks for the same target without consuming a round-robin turn: `/v1/models` reads
+   * metadata through this path and must not advance the rotation between real requests.
    */
-  resolve(model: string, options?: { providerId?: string; connectionId?: string }): ChatTarget | undefined;
+  resolve(
+    model: string,
+    options?: { providerId?: string; connectionId?: string; preview?: boolean },
+  ): ChatTarget | undefined;
   models(): string[];
+  /** Measured round-trip per account from successful requests (`fastest` ordering, routing state). */
+  latencyFor?(connectionId: string): { latencyMs: number; samples: number; measuredAt: string } | undefined;
 }
 
 export interface RouteDefinition {
@@ -117,6 +150,10 @@ export interface RouteDefinition {
   apiKey?: string;
   headers?: Record<string, string>;
   connectionId?: string;
+  /** The account's saved priority (lower serves first; equal-priority siblings follow). */
+  priority?: number;
+  /** Allowance tier imported from v4: paid accounts sort ahead of cheap and free. */
+  quotaTier?: 'paid' | 'cheap' | 'free';
   /** Per-model facts learned from the provider catalog (for example Codex's Lite flag). */
   modelMeta?: Record<string, Record<string, unknown>>;
   upstreamModel?: string;

@@ -262,11 +262,21 @@ describe('account-targeted resolution', () => {
     assert.equal(target.model, 'shared');
   });
 
-  it('rotates across the named provider accounts when only the provider is given', () => {
+  it('takes turns across the named provider accounts when the strategy is round-robin', () => {
     const router = sharedModelRouter();
+    router.setStrategy('acme', 'round-robin');
     const first = router.resolve('shared', { providerId: 'acme' });
     const second = router.resolve('shared', { providerId: 'acme' });
     assert.deepEqual(new Set([first?.connectionId, second?.connectionId]), new Set(['acme-1', 'acme-2']));
+  });
+
+  it('follows the saved priority by default instead of rotating', () => {
+    const router = new MapModelRouter();
+    router.set('m', { providerId: 'acme', connectionId: 'later', baseUrl: 'https://acme.test', priority: 5 });
+    router.add('m', { providerId: 'acme', connectionId: 'leader', baseUrl: 'https://acme.test', priority: 1 });
+    router.add('m', { providerId: 'acme', connectionId: 'last', baseUrl: 'https://acme.test', priority: 9 });
+    const picks = [1, 2, 3, 4].map(() => router.resolve('m')?.connectionId);
+    assert.deepEqual(picks, ['leader', 'leader', 'leader', 'leader']);
   });
 
   it('still uses the bare route when the named connection owns it', () => {
@@ -287,5 +297,190 @@ describe('a resolved provider that accepts any model', () => {
     const qualified = router.resolve('deepseek/shared-id', { providerId: 'deepseek' });
     assert.equal(qualified?.providerId, 'deepseek');
     assert.equal(qualified?.upstreamModel, 'shared-id');
+  });
+});
+
+describe('account ordering and failover attribution', () => {
+  function accountAdapter(name: string, status: number, calls: string[]) {
+    return {
+      id: name,
+      async chat(_request: unknown, target: { connectionId?: string }) {
+        calls.push(target.connectionId ?? '?');
+        if (status) throw new ProviderRequestError('acme', status, status === 403 ? 'insufficient_quota' : 'down');
+        return {
+          id: `resp-${name}`,
+          object: 'chat.completion' as const,
+          created: 1,
+          model: 'm',
+          choices: [
+            { index: 0, message: { role: 'assistant' as const, content: name }, finish_reason: 'stop' as const },
+          ],
+        };
+      },
+      async *streamChat(_request: unknown, target: { connectionId?: string }) {
+        calls.push(target.connectionId ?? '?');
+        if (status) throw new ProviderRequestError('acme', status, status === 403 ? 'insufficient_quota' : 'down');
+        yield oneChunk();
+      },
+    };
+  }
+
+  it('leads with the lowest priority and keeps the rest as failover order', async () => {
+    const calls: string[] = [];
+    const router = new MapModelRouter();
+    router.set('m', {
+      providerId: 'acme',
+      connectionId: 'prio5',
+      priority: 5,
+      baseUrl: 'https://a',
+      adapter: accountAdapter('five', 502, calls),
+    });
+    router.add('m', {
+      providerId: 'acme',
+      connectionId: 'prio1',
+      priority: 1,
+      baseUrl: 'https://a',
+      adapter: accountAdapter('one', 0, calls),
+    });
+    router.add('m', {
+      providerId: 'acme',
+      connectionId: 'prio9',
+      priority: 9,
+      baseUrl: 'https://a',
+      adapter: accountAdapter('nine', 502, calls),
+    });
+    const target = router.resolve('m');
+    assert.equal(target?.connectionId, 'prio1');
+    await target?.adapter.chat({} as never, target, 'm');
+    assert.deepEqual(calls, ['prio1']);
+  });
+
+  it('rotates equal-priority accounts only when the provider strategy is round-robin', () => {
+    const router = new MapModelRouter();
+    router.set('m', { providerId: 'acme', connectionId: 'a', priority: 1, baseUrl: 'https://a' });
+    router.add('m', { providerId: 'acme', connectionId: 'b', priority: 1, baseUrl: 'https://a' });
+    assert.deepEqual(
+      [0, 1, 2, 3].map(() => router.resolve('m')?.connectionId),
+      ['a', 'a', 'a', 'a'],
+      'priority keeps the saved order by default',
+    );
+    router.setStrategy('acme', 'round-robin');
+    assert.deepEqual(
+      [0, 1, 2, 3].map(() => router.resolve('m')?.connectionId),
+      ['a', 'b', 'a', 'b'],
+      'round-robin takes turns within the leading band',
+    );
+  });
+
+  it('orders equal-priority accounts by measured latency for the fastest strategy, unmeasured last', async () => {
+    const calls: string[] = [];
+    const router = new MapModelRouter();
+    router.set('m', {
+      providerId: 'acme',
+      connectionId: 'slow',
+      priority: 1,
+      baseUrl: 'https://a',
+      adapter: accountAdapter('slow', 502, calls),
+    });
+    router.add('m', {
+      providerId: 'acme',
+      connectionId: 'unmeasured',
+      priority: 1,
+      baseUrl: 'https://a',
+      adapter: accountAdapter('unmeasured', 502, calls),
+    });
+    router.add('m', {
+      providerId: 'acme',
+      connectionId: 'quick',
+      priority: 1,
+      baseUrl: 'https://a',
+      adapter: accountAdapter('quick', 502, calls),
+    });
+    router.setStrategy('acme', 'fastest');
+    router.recordLatency('slow', 900);
+    router.recordLatency('quick', 120);
+    const target = router.resolve('m');
+    assert.equal(target?.connectionId, 'quick');
+    // Failover walks the order: quickest first, then slow, then the unmeasured account.
+    await assert.rejects(() => target?.adapter.chat({} as never, target, 'm') as Promise<unknown>);
+    assert.deepEqual(calls, ['quick', 'slow', 'unmeasured']);
+  });
+
+  it('names the account that actually answered after a failover, not the one that failed first', async () => {
+    const calls: string[] = [];
+    const router = new MapModelRouter();
+    router.set('m', {
+      providerId: 'acme',
+      connectionId: 'first',
+      priority: 1,
+      baseUrl: 'https://a',
+      adapter: accountAdapter('first', 403, calls),
+    });
+    router.add('m', {
+      providerId: 'acme',
+      connectionId: 'second',
+      priority: 2,
+      baseUrl: 'https://a',
+      adapter: accountAdapter('second', 0, calls),
+    });
+    const target = router.resolve('m');
+    assert.ok(target);
+    const response = await target.adapter.chat({} as never, target, 'm');
+    assert.deepEqual(calls, ['first', 'second']);
+    assert.equal(target.connectionId, 'second', 'the outer target follows the answer to the serving account');
+    assert.equal(target.attempts, 2);
+    assert.deepEqual(
+      target.attemptPath?.map(
+        (step) => `${step.connectionId}:${step.outcome}${step.errorCode ? `:${step.errorCode}` : ''}`,
+      ),
+      ['first:error:quota', 'second:ok'],
+    );
+    assert.equal(response.choices[0]?.message.content, 'second');
+  });
+
+  it('does not rotate away from an account-restricted refusal', async () => {
+    const calls: string[] = [];
+    const router = new MapModelRouter();
+    const restricted = {
+      id: 'restricted',
+      async chat() {
+        calls.push('restricted');
+        throw new ProviderRequestError(
+          'acme',
+          403,
+          '{"error":{"message":"request illegal: account has been restricted"}}',
+        );
+      },
+      streamChat() {
+        calls.push('restricted');
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next: async () => {
+                throw new ProviderRequestError('acme', 403, 'request illegal');
+              },
+            };
+          },
+        };
+      },
+    };
+    router.set('m', {
+      providerId: 'acme',
+      connectionId: 'restricted-acct',
+      priority: 1,
+      baseUrl: 'https://a',
+      adapter: restricted,
+    });
+    router.add('m', {
+      providerId: 'acme',
+      connectionId: 'sibling',
+      priority: 2,
+      baseUrl: 'https://a',
+      adapter: accountAdapter('sibling', 0, calls),
+    });
+    const target = router.resolve('m');
+    assert.ok(target);
+    await assert.rejects(() => target.adapter.chat({} as never, target, 'm'));
+    assert.deepEqual(calls, ['restricted'], 'a restricted account stops the rotation');
   });
 });

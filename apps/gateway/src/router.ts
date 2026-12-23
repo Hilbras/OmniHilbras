@@ -13,6 +13,7 @@ import {
   MapModelRouter,
   type ProviderOAuthCredential,
   type ProviderRegistry,
+  type ProviderStrategy,
   providerSlug,
   type RouteDefinition,
   refreshCodexToken,
@@ -26,6 +27,7 @@ import type { Database } from '@omnihilbras/state';
 import { registerAutoRoutes } from './auto-router.ts';
 import { enrichModelMeta } from './model-prices.ts';
 import { readProxyPool } from './operator-stores.ts';
+import { readJsonSetting } from './v4.ts';
 import { readVirtualModels } from './virtual-models.ts';
 
 /**
@@ -51,6 +53,21 @@ export function buildRouterFromConnections(
   const connections = listConnections(db)
     .filter((connection) => connection.enabled)
     .sort((a, b) => a.priority - b.priority);
+  /**
+   * The provider strategy the dashboard saved (`PUT /v1/providers/:id/strategy` →
+   * `v4.strategy.<providerId>`). It decides how equal-priority accounts share traffic; an absent
+   * setting is `priority`.
+   */
+  const savedStrategies = new Map<string, ProviderStrategy>();
+  for (const connection of connections) {
+    const providerId = connection.providerId;
+    if (savedStrategies.has(providerId)) continue;
+    const strategy = readJsonSetting<unknown>(db, `v4.strategy.${providerId}`, undefined);
+    if (strategy === 'priority' || strategy === 'round-robin' || strategy === 'fastest') {
+      savedStrategies.set(providerId, strategy);
+    }
+  }
+  for (const [providerId, strategy] of savedStrategies) router.setStrategy(providerId, strategy);
 
   for (const connection of connections) {
     const manifest = registry.get(connection.providerId);
@@ -194,8 +211,12 @@ export function buildRouterFromConnections(
       }
     }
 
-    const base = {
+    const rawTier = (connection as unknown as { quotaTier?: unknown }).quotaTier;
+    const quotaTier: RouteDefinition['quotaTier'] =
+      rawTier === 'paid' || rawTier === 'cheap' || rawTier === 'free' ? rawTier : undefined;
+    const base: RouteDefinition = {
       providerId: manifest.id,
+      quotaTier,
       /*
        * A v4 import kept the site origin, but the adapter appends only the wire path. Repair it
        * against the manifest, whose base carries the API prefix; a genuinely custom endpoint on
@@ -218,6 +239,7 @@ export function buildRouterFromConnections(
         ),
       adapter: createAdapterFor(manifest.wire, manifest.id),
       connectionId: connection.id,
+      priority: connection.priority,
       ...(apiKey ? { apiKey } : {}),
       ...(providerCredential ? { credential: providerCredential } : {}),
       ...(refresh ? { refresh } : {}),

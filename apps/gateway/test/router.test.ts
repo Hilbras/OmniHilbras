@@ -304,3 +304,79 @@ describe('proxy-pool routing', () => {
     }
   });
 });
+
+describe('account strategy from saved settings', () => {
+  function twoAccounts(db: ReturnType<typeof openDatabase>, vault: CredentialVault) {
+    createConnection(
+      db,
+      { providerId: 'openai', authType: 'api-key', label: 'first', priority: 1 },
+      {
+        credential: vault.seal('conn_a', { apiKey: 'sk-a' }),
+        probe: { verifiedAt: new Date().toISOString(), models: ['gpt-4o'], latencyMs: 1 },
+      },
+      'conn_a',
+    );
+    createConnection(
+      db,
+      { providerId: 'openai', authType: 'api-key', label: 'second', priority: 1 },
+      {
+        credential: vault.seal('conn_b', { apiKey: 'sk-b' }),
+        probe: { verifiedAt: new Date().toISOString(), models: ['gpt-4o'], latencyMs: 1 },
+      },
+      'conn_b',
+    );
+  }
+
+  it('keeps the first account by priority when no strategy is saved', () => {
+    const { db, vault, registry } = setup();
+    try {
+      twoAccounts(db, vault);
+      const router = buildRouterFromConnections(db, vault, registry);
+      assert.deepEqual(
+        [0, 1, 2].map(() => router.resolve('gpt-4o')?.connectionId),
+        ['conn_a', 'conn_a', 'conn_a'],
+      );
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('reads the saved round-robin strategy and takes turns across equal-priority accounts', () => {
+    const { db, vault, registry } = setup();
+    try {
+      twoAccounts(db, vault);
+      writeJsonSetting(db, 'v4.strategy.openai', 'round-robin');
+      const router = buildRouterFromConnections(db, vault, registry);
+      const picks = [0, 1, 2, 3].map(() => router.resolve('gpt-4o')?.connectionId);
+      assert.deepEqual(picks, ['conn_a', 'conn_b', 'conn_a', 'conn_b']);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('prefers the lower priority number regardless of the strategy', () => {
+    const { db, vault, registry } = setup();
+    try {
+      createConnection(
+        db,
+        { providerId: 'openai', authType: 'api-key', label: 'later', priority: 5 },
+        { credential: vault.seal('conn_late', { apiKey: 'sk-a' }) },
+        'conn_late',
+      );
+      createConnection(
+        db,
+        { providerId: 'openai', authType: 'api-key', label: 'leader', priority: 1 },
+        { credential: vault.seal('conn_lead', { apiKey: 'sk-b' }) },
+        'conn_lead',
+      );
+      writeJsonSetting(db, 'v4.strategy.openai', 'round-robin');
+      const router = buildRouterFromConnections(db, vault, registry);
+      assert.deepEqual(
+        [0, 1, 2].map(() => router.resolve('gpt-4o')?.connectionId),
+        ['conn_lead', 'conn_lead', 'conn_lead'],
+      );
+    } finally {
+      closeDatabase(db);
+    }
+  });
+});

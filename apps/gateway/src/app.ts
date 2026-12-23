@@ -384,7 +384,7 @@ export function createApp(overrides: Partial<GatewayConfig> = {}, dependencies: 
     registerProviderRoutes(app, dependencies.registry);
     registerResourceRoutes(app, dependencies.db, mcp, dependencies.vault);
     registerPipelineRoutes(app, dependencies.db, dependencies.vault);
-    registerManagementRoutes(app, dependencies.db, dependencies.registry, config);
+    registerManagementRoutes(app, dependencies.db, dependencies.registry, config, router);
     registerOAuthRoutes(
       app,
       dependencies.db,

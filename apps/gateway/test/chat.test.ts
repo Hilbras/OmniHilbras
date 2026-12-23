@@ -290,6 +290,66 @@ describe('chat completions', () => {
     }
   });
 
+  it('records the account that answered after a failover, and the attempt trail', async () => {
+    // Account 1 answers 403 quota; account 2 (the sibling) answers. The response and the usage row
+    // must name account 2 — the account whose quota was spent — and the row keeps both attempts.
+    const naming: ProviderAdapter = {
+      ...adapter,
+      id: 'first-account',
+      async chat() {
+        throw new ProviderRequestError('fake', 403, '{"error":{"message":"insufficient_quota"}}');
+      },
+      streamChat() {
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next: async () => {
+                throw new ProviderRequestError('fake', 403, '{"error":{"message":"insufficient_quota"}}');
+              },
+            };
+          },
+        };
+      },
+    };
+    const { db, app, key, router } = setup(naming);
+    try {
+      router.set(model, {
+        providerId: 'fake',
+        baseUrl: 'http://fake.invalid',
+        connectionId: 'acct-first',
+        priority: 1,
+      });
+      router.add(model, {
+        providerId: 'fake',
+        baseUrl: 'http://fake.invalid',
+        connectionId: 'acct-second',
+        priority: 2,
+        adapter: adapter,
+      });
+      const response = await app.request('http://localhost/v1/chat/completions', {
+        method: 'POST',
+        headers: { ...auth(key.secret), 'content-type': 'application/json' },
+        body: body(false),
+      });
+      assert.equal(response.status, 200);
+      const json = (await response.json()) as { connection?: string };
+      assert.equal(json.connection, 'acct-second');
+      const rows = listUsage(db, { limit: 10 });
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0]?.connectionId, 'acct-second');
+      const meta = rows[0]?.meta as
+        | { attempts?: number; path?: Array<{ connectionId?: string; outcome?: string }> }
+        | undefined;
+      assert.equal(meta?.attempts, 2);
+      assert.deepEqual(
+        meta?.path?.map((step) => `${step.connectionId}:${step.outcome}`),
+        ['acct-first:error', 'acct-second:ok'],
+      );
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
   it('keeps the cause of a non-provider throw instead of a bare internal error', async () => {
     // A credential refresh that rejects is this provider's problem, not a gateway crash. The client
     // must read the reason so it can tell "re-sign-in" from "the gateway is broken".

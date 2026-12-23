@@ -1,7 +1,7 @@
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import { settingsSchema, usageQuerySchema } from '@omnihilbras/contract';
 import { connectionModelIds, listConnections, listUsage, nowIso } from '@omnihilbras/core';
-import type { ProviderRegistry } from '@omnihilbras/providers';
+import type { ModelRouter, ProviderRegistry } from '@omnihilbras/providers';
 import type { Database } from '@omnihilbras/state';
 import { streamSSE } from 'hono/streaming';
 import type { GatewayConfig } from '../config.ts';
@@ -21,6 +21,7 @@ export function registerManagementRoutes(
   db: Database,
   registry: ProviderRegistry | undefined,
   config: GatewayConfig,
+  router?: ModelRouter,
 ): void {
   app.get('/v1/settings', (c) => {
     const rows = db
@@ -107,6 +108,13 @@ export function registerManagementRoutes(
         last_at: string | null;
       };
       const strategy = readJsonSetting<string | undefined>(db, `v4.strategy.${connection.providerId}`, undefined);
+      // Measured request round trip first (`fastest` reads it); the probe's latency is a fallback.
+      const measured = router?.latencyFor?.(connection.id);
+      const latency =
+        measured ??
+        (typeof probe?.latencyMs === 'number' && probe.verifiedAt
+          ? { latencyMs: probe.latencyMs, samples: 1, measuredAt: probe.verifiedAt }
+          : undefined);
       return {
         connectionId: connection.id,
         providerId: connection.providerId,
@@ -114,9 +122,7 @@ export function registerManagementRoutes(
         hasCredential:
           typeof (connection as unknown as { credential?: string }).credential === 'string' ||
           isKeylessManifest(registry?.get(connection.providerId)),
-        ...(typeof probe?.latencyMs === 'number' && probe.verifiedAt
-          ? { latency: { latencyMs: probe.latencyMs, samples: 1, measuredAt: probe.verifiedAt } }
-          : {}),
+        ...(latency ? { latency } : {}),
         resilience: {
           ...DEFAULT_RESILIENCE,
           ...(((connection as unknown as { resilience?: Record<string, unknown> }).resilience ?? {}) as Record<

@@ -1,6 +1,6 @@
 {
   "name": "@hilbras/omnihilbras",
-  "version": "5.6.0",
+  "version": "5.7.0",
   "description": "The OmniHilbras local AI gateway, dashboard and CLI in one command.",
   "license": "MIT",
   "repository": {

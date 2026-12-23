@@ -88,6 +88,37 @@ export function internalFailureMeta(error: unknown, status: number): Record<stri
   };
 }
 
+/**
+ * The failover trail for the usage row: how many accounts were tried and which ones.
+ *
+ * The v4 usage page counts a request with more than one attempt as a failover and lists the path;
+ * without this every row looked like a single first-account success even when an earlier account
+ * was refused and a sibling answered.
+ */
+export function attemptMeta(target: {
+  attempts?: number;
+  attemptPath?: Array<{
+    providerId: string;
+    connectionId?: string;
+    outcome: 'ok' | 'error';
+    errorCode?: string;
+    latencyMs?: number;
+  }>;
+}): Record<string, unknown> {
+  const path = target.attemptPath;
+  if (!path || path.length === 0) return {};
+  return {
+    attempts: target.attempts ?? path.length,
+    path: path.map((step) => ({
+      providerId: step.providerId,
+      ...(step.connectionId ? { connectionId: step.connectionId } : {}),
+      outcome: step.outcome,
+      ...(step.errorCode ? { errorCode: step.errorCode } : {}),
+      ...(step.latencyMs === undefined ? {} : { latencyMs: step.latencyMs }),
+    })),
+  };
+}
+
 export function cancelledMeta(): Record<string, unknown> {
   return { errorCode: 'cancelled', errorMessage: 'The client disconnected before the provider finished.' };
 }

@@ -1487,6 +1487,8 @@ export function registerCompatRoutes(
       return fail(c, 'INVALID_REQUEST', 'strategy must be priority, round-robin or fastest.');
     }
     writeJsonSetting(db, `v4.strategy.${c.req.param('id')}`, strategy);
+    // The router reads the strategy when it is built, so a change applies to the next request.
+    onChanged?.();
     return c.json({ providerId: c.req.param('id'), strategy });
   });
 

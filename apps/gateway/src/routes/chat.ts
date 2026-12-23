@@ -27,6 +27,7 @@ import {
   wrapAdapter,
 } from '../token-saver.ts';
 import {
+  attemptMeta,
   cancelledMeta,
   describeError,
   internalFailureMeta,
@@ -61,7 +62,8 @@ function modelDescriptor(
   router: ModelRouter | undefined,
   registry: ProviderRegistry | undefined,
 ): Record<string, unknown> {
-  const target = router?.resolve(id);
+  // A metadata read: never advance the round-robin rotation between real requests.
+  const target = router?.resolve(id, { preview: true });
   const manifest: ProviderManifest | undefined = target ? registry?.get(target.providerId) : undefined;
   const meta =
     target?.modelMeta && typeof target.modelMeta === 'object'
@@ -253,7 +255,7 @@ export function registerChatRoutes(
         ...(status >= 200 && status < 400 && Object.keys(saverTelemetry.savers).length > 0
           ? { compression: { ...saverTelemetry } }
           : {}),
-        meta: { ...(meta ?? {}), correlationId: requestId },
+        meta: { ...attemptMeta(target), ...(meta ?? {}), correlationId: requestId },
       });
     };
     /** Which virtual model and role produced this row, once an oh/auto adapter has chosen one. */

@@ -1,5 +1,51 @@
 # Changelog
 
+## 5.7.0 — 2026-12-23
+
+Account routing between the accounts (connections) of one provider now does what the provider page
+says it does. The priority order, the saved traffic strategy, measured latency and failover
+attribution were stored or displayed before but not carried into the routing decision.
+
+- **Priority is honored between accounts of one provider.** Requests now start on the lowest
+  priority number; the rest are ordered fallbacks. Before, `MapModelRouter` ignored the per-account
+  priority and always rotated round-robin over every account of a route (ten tokenharbor accounts
+  were hit in arbitrary rotation even though they all sat at priority 1). A v4 `quotaTier`
+  (`paid`/`cheap`/`free`) still sorts ahead of priority when present.
+- **The saved strategy is read by the router.** `PUT /v1/providers/:id/strategy` wrote
+  `v4.strategy.<providerId>` and nothing read it, so "Follow priority", "Take turns (round-robin)"
+  and "Fastest measured account" all behaved the same. The router now loads the setting when it is
+  built (and the strategy route rebuilds it via `onChanged`):
+  - `priority` — lowest number leads, the rest are fallbacks;
+  - `round-robin` — accounts sharing a priority take turns as the first choice (a lower priority
+    number still leads, and a failed attempt moves on to the next account);
+  - `fastest` — accounts sharing a priority are ordered by measured request round trip, unmeasured
+    last (never treated as fast).
+- **Failover names the account that answered.** When account 1 of a provider failed over to account
+  2, the response's `connection` and the usage row's `connection_id` still named account 1. The
+  outer target now follows the account that actually served the turn, so usage, cost and the
+  `connection` field are attributed to the account whose quota was spent. Each usage row also keeps
+  the failover trail: `meta.attempts` and `meta.path` (the accounts tried, outcome, error code,
+  latency).
+- **Rotation rules from v4's audit.** A refusal whose wording says the account is restricted
+  (`request illegal`, `account has been restricted`, …) stops the rotation — the next account would
+  carry the same client fingerprint. A spent allowance reported as a 400/422 with quota wording
+  (`insufficient_quota`, `free_tier_limit_reached`, …) rotates to the next account, as do 402/403/
+  404/429 and 5xx. A plain 400/422 does not rotate.
+- **Measured latency per account.** Successful requests record an EWMA round trip per connection
+  (`MapModelRouter.recordLatency`), exposed as `latency` in `/v1/routing` so the accounts panel and
+  the `fastest` strategy read the same number; the probe latency is a fallback when no request has
+  been measured.
+- **`/v1/models` no longer advances the rotation.** The model listing resolves metadata through the
+  router; it now passes `preview: true` so listing models does not consume a round-robin turn
+  between real requests.
+- **Dashboard copy** for the strategy select and its confirmation toast now matches the corrected
+  semantics (equal-priority accounts take turns; a lower priority still leads).
+- **Tests:** provider `router` tests cover priority ordering, the opt-in round-robin strategy,
+  `fastest` latency ordering with unmeasured-last, failover attribution (target + `attempts` +
+  `attemptPath`), and the account-restricted stop; gateway tests cover the saved strategy being
+  read (priority default, round-robin turns, priority still winning), and an end-to-end chat test
+  asserts the usage row records the serving account and the attempt trail.
+
 ## 5.6.0 — 2026-12-22
 
 ZCode coding-plan API keys now sign their requests the way the ZCode 4.x client does, so they can

@@ -24,6 +24,7 @@ import {
   wrapAdapter,
 } from '../token-saver.ts';
 import {
+  attemptMeta,
   cancelledMeta,
   internalFailureMeta,
   providerFailure,
@@ -118,7 +119,7 @@ export function registerResponseRoutes(
         ...(status >= 200 && status < 400 && Object.keys(saverTelemetry.savers).length > 0
           ? { compression: { ...saverTelemetry } }
           : {}),
-        meta: { ...(meta ?? {}), correlationId: requestId },
+        meta: { ...attemptMeta(target), ...(meta ?? {}), correlationId: requestId },
       });
     };
 

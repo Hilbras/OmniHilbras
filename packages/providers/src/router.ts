@@ -1,23 +1,37 @@
 import type { ChatCompletionChunk } from '@omnihilbras/contract';
 import { createOpenAICompatibleAdapter, ProviderRequestError } from './adapters/openai-compatible.ts';
+import { classifyProviderError, saysAccountRestricted, shouldRotateAccount } from './errors.ts';
 import { nextProxy, proxyDispatcherFor } from './proxy.ts';
-import type { ChatTarget, ModelRouter, ProviderAdapter, ProviderTarget, RouteDefinition } from './types.ts';
+import type {
+  ChatTarget,
+  ModelRouter,
+  ProviderAdapter,
+  ProviderStrategy,
+  ProviderTarget,
+  RouteDefinition,
+} from './types.ts';
 
 /**
  * Exact ids win, then `provider/*`, then the `*` fallback. A model may have several routes (one per
- * account of the same provider): requests start on the next account round-robin and fail over when
- * an account is rate-limited, rejected or failing.
+ * account of the same provider): the provider's strategy decides which account leads — the default
+ * follows the saved priority (lowest number first, the rest are fallbacks), `round-robin` lets
+ * equal-priority accounts take turns, and `fastest` orders them by measured request round trip.
+ * Whatever the order, a failed attempt fails over to the next account (before any streamed output).
  */
 export class MapModelRouter implements ModelRouter {
   private readonly routes = new Map<string, RouteDefinition[]>();
   /** Public aliases that resolve like a route but are not published by `models()`. */
   private readonly aliases = new Map<string, string>();
-  /** Round-robin cursor per published model name. */
+  /** Rotation cursor, only used by a provider whose strategy is `round-robin`. */
   private readonly cursors = new Map<string, number>();
-  /** Per-connection cooldown after a retryable provider failure. */
+  /** Per-connection cooldown after an account-level provider failure. */
   private readonly unavailable = new Map<string, number>();
   /** Which provider owns a connection id, for resolving a bare model against an account. */
   private readonly connectionProviders = new Map<string, string>();
+  /** Per-provider traffic strategy; absent means `priority`. */
+  private readonly strategies = new Map<string, ProviderStrategy>();
+  /** Measured round trip per account, from successful requests (`fastest` ordering, routing state). */
+  private readonly latency = new Map<string, { latencyMs: number; samples: number; measuredAt: string }>();
   private readonly adapter: ProviderAdapter;
 
   constructor(adapter: ProviderAdapter = createOpenAICompatibleAdapter()) {
@@ -50,24 +64,68 @@ export class MapModelRouter implements ModelRouter {
     return this;
   }
 
-  /** Replace every route and alias in place, keeping the instance the routes already hold. */
-  replaceWith(other: MapModelRouter): this {
-    this.routes.clear();
-    this.aliases.clear();
-    this.cursors.clear();
-    this.unavailable.clear();
-    this.connectionProviders.clear();
-    for (const [name, routes] of other.routes) this.routes.set(name, routes);
-    for (const [name, target] of other.aliases) this.aliases.set(name, target);
-    for (const [name, cursor] of other.cursors) this.cursors.set(name, cursor);
-    for (const [id, until] of other.unavailable) this.unavailable.set(id, until);
-    for (const [connectionId, providerId] of other.connectionProviders) {
-      this.connectionProviders.set(connectionId, providerId);
-    }
+  /** How a provider's accounts share traffic. Read at resolve time, so a change applies at once. */
+  setStrategy(providerId: string, strategy: ProviderStrategy): this {
+    this.strategies.set(providerId, strategy);
     return this;
   }
 
-  resolve(model: string, options?: { providerId?: string; connectionId?: string }): ChatTarget | undefined {
+  strategyFor(providerId: string): ProviderStrategy {
+    return this.strategies.get(providerId) ?? 'priority';
+  }
+
+  /**
+   * Records one successful request's round trip for an account (EWMA, like v4's ledger).
+   *
+   * A failure is not a sample: an account that timed out was unreachable, not slow. An account with
+   * no samples has no reading at all, and `fastest` orders it after measured ones.
+   */
+  recordLatency(connectionId: string, latencyMs: number): void {
+    if (!connectionId || !Number.isFinite(latencyMs) || latencyMs < 0) return;
+    const previous = this.latency.get(connectionId);
+    const smoothed = previous ? previous.latencyMs * 0.75 + latencyMs * 0.25 : latencyMs;
+    this.latency.delete(connectionId);
+    this.latency.set(connectionId, {
+      latencyMs: Math.round(smoothed),
+      samples: (previous?.samples ?? 0) + 1,
+      measuredAt: new Date().toISOString(),
+    });
+    while (this.latency.size > 256) {
+      const oldest = this.latency.keys().next();
+      if (oldest.done) break;
+      this.latency.delete(oldest.value);
+    }
+  }
+
+  latencyFor(connectionId: string): { latencyMs: number; samples: number; measuredAt: string } | undefined {
+    return this.latency.get(connectionId);
+  }
+
+  /**
+   * Replace every route and alias in place, keeping the instance the routes already hold.
+   *
+   * Rotation cursors, cooldowns and measured latency survive the rebuild intentionally: a rebuild
+   * happens after any connection edit or probe, and resetting them would restart every provider at
+   * its first account (and forget an account that was just told to wait).
+   */
+  replaceWith(other: MapModelRouter): this {
+    this.routes.clear();
+    this.aliases.clear();
+    this.connectionProviders.clear();
+    for (const [name, routes] of other.routes) this.routes.set(name, routes);
+    for (const [name, target] of other.aliases) this.aliases.set(name, target);
+    for (const [connectionId, providerId] of other.connectionProviders) {
+      this.connectionProviders.set(connectionId, providerId);
+    }
+    this.strategies.clear();
+    for (const [providerId, strategy] of other.strategies) this.strategies.set(providerId, strategy);
+    return this;
+  }
+
+  resolve(
+    model: string,
+    options?: { providerId?: string; connectionId?: string; preview?: boolean },
+  ): ChatTarget | undefined {
     const pick = (routes: RouteDefinition[] | undefined): RouteDefinition[] => {
       const list = routes ?? [];
       if (!options?.providerId && !options?.connectionId) return list;
@@ -77,9 +135,14 @@ export class MapModelRouter implements ModelRouter {
           (!options.connectionId || route.connectionId === options.connectionId),
       );
     };
+    const target = (routes: RouteDefinition[], upstream: string): ChatTarget =>
+      this.toTarget(model, routes, upstream, {
+        ...(options?.preview === true ? { preview: true } : {}),
+        ...(options?.connectionId ? { pinned: true } : {}),
+      });
     const canonical = this.aliases.get(model) ?? model;
     const exact = pick(this.routes.get(canonical));
-    if (exact.length) return this.toTarget(canonical, exact, exact[0]?.upstreamModel ?? canonical);
+    if (exact.length) return target(exact, exact[0]?.upstreamModel ?? canonical);
 
     /**
      * A test or a virtual-model target names a **connection** and the bare model id. Several
@@ -93,7 +156,7 @@ export class MapModelRouter implements ModelRouter {
     if (provider) {
       const qualified = pick(this.routes.get(`${provider}/${canonical}`));
       if (qualified.length) {
-        return this.toTarget(canonical, qualified, qualified[0]?.upstreamModel ?? canonical);
+        return target(qualified, qualified[0]?.upstreamModel ?? canonical);
       }
       /**
        * A pass-through provider (`acceptsAnyModel`) publishes a `provider/*` wildcard rather than
@@ -110,7 +173,7 @@ export class MapModelRouter implements ModelRouter {
       if (own.length) {
         // A client-qualified id (`deepseek/deepseek-v4-pro`) keeps the provider prefix off the wire.
         const upstream = canonical.startsWith(`${provider}/`) ? canonical.slice(provider.length + 1) : canonical;
-        return this.toTarget(canonical, own, upstream);
+        return target(own, upstream);
       }
     }
 
@@ -118,12 +181,12 @@ export class MapModelRouter implements ModelRouter {
     if (slash > 0) {
       const wildcard = pick(this.routes.get(`${canonical.slice(0, slash)}/*`));
       if (wildcard.length) {
-        return this.toTarget(canonical, wildcard, wildcard[0]?.upstreamModel ?? canonical.slice(slash + 1));
+        return target(wildcard, wildcard[0]?.upstreamModel ?? canonical.slice(slash + 1));
       }
     }
 
     const fallback = pick(this.routes.get('*'));
-    if (fallback.length) return this.toTarget(canonical, fallback, fallback[0]?.upstreamModel ?? canonical);
+    if (fallback.length) return target(fallback, fallback[0]?.upstreamModel ?? canonical);
     return undefined;
   }
 
@@ -131,27 +194,97 @@ export class MapModelRouter implements ModelRouter {
     return [...this.routes.keys()].filter((model) => model !== '*' && !model.endsWith('/*')).sort();
   }
 
-  private toTarget(model: string, routes: RouteDefinition[], upstreamModel: string): ChatTarget {
-    const now = Date.now();
-    const available = routes.filter(
-      (route) => !route.connectionId || (this.unavailable.get(route.connectionId) ?? 0) <= now,
+  /**
+   * Order the accounts of one route: tier, then priority, then the provider strategy within every
+   * equal-priority band. The array is what the adapter walks — the first element leads, the rest
+   * fail over in order.
+   */
+  private orderAccounts(
+    model: string,
+    routes: RouteDefinition[],
+    options: { preview: boolean; pinned: boolean },
+  ): RouteDefinition[] {
+    const tierOf = (route: RouteDefinition): number =>
+      route.quotaTier === 'free' ? 2 : route.quotaTier === 'cheap' ? 1 : 0;
+    // Array.prototype.sort is stable, so equal accounts keep their saved order.
+    const sorted = [...routes].sort(
+      (left, right) => tierOf(left) - tierOf(right) || (left.priority ?? 0) - (right.priority ?? 0),
     );
-    const pool = available.length > 0 ? available : routes;
-    const start = (this.cursors.get(model) ?? 0) % pool.length;
-    this.cursors.set(model, start + 1);
+    const head = sorted[0];
+    if (!head) return sorted;
+    // Group into bands of (tier, priority); the strategy only reorders inside a band.
+    const bands: RouteDefinition[][] = [];
+    for (const route of sorted) {
+      const band = bands[bands.length - 1];
+      const last = band?.[0];
+      if (band && last && tierOf(last) === tierOf(route) && (last.priority ?? 0) === (route.priority ?? 0)) {
+        band.push(route);
+      } else {
+        bands.push([route]);
+      }
+    }
+    const strategy = this.strategyFor(head.providerId);
+    if (strategy === 'round-robin' && !options.preview && !options.pinned) {
+      const widest = Math.max(...bands.map((band) => band.length));
+      const turn = widest > 1 ? (this.cursors.get(model) ?? 0) % widest : 0;
+      if (widest > 1) this.cursors.set(model, turn + 1);
+      return bands.flatMap((band) =>
+        band.length > 1 ? [...band.slice(turn % band.length), ...band.slice(0, turn % band.length)] : band,
+      );
+    }
+    if (strategy === 'fastest') {
+      return bands.flatMap((band) =>
+        band.length > 1
+          ? [...band].sort((left, right) => {
+              const a = left.connectionId ? this.latency.get(left.connectionId) : undefined;
+              const b = right.connectionId ? this.latency.get(right.connectionId) : undefined;
+              // Unmeasured last: unknown is not fast.
+              if (!a && !b) return 0;
+              if (!a) return 1;
+              if (!b) return -1;
+              return a.latencyMs - b.latencyMs;
+            })
+          : band,
+      );
+    }
+    return sorted;
+  }
+
+  private toTarget(
+    model: string,
+    routes: RouteDefinition[],
+    upstreamModel: string,
+    options: { preview?: boolean; pinned?: boolean } = {},
+  ): ChatTarget {
+    const ordered = this.orderAccounts(model, routes, {
+      preview: options.preview === true,
+      pinned: options.pinned === true,
+    });
+    const now = Date.now();
+    const isAvailable = (route: RouteDefinition): boolean =>
+      !route.connectionId || (this.unavailable.get(route.connectionId) ?? 0) <= now;
+    // A cooled-down account is skipped while any sibling is available, and is still the pool of
+    // last resort when every sibling is cooling.
+    const available = ordered.filter(isAvailable);
+    const pool = available.length > 0 ? available : ordered;
     const accounts = pool.map((route) => this.singleTarget(model, route, upstreamModel));
-    const first = accounts[start];
+    const first = accounts[0];
     if (!first) throw new Error(`No account route for ${model}.`);
     // Every route goes through the rotating adapter, even a single account: it is where the one-shot
     // retry for a transient edge 5xx lives. A lone account is never cooled down — there is nowhere to
     // fail over to, and cooling it would turn a transient error into a 30-second outage.
     return {
       ...first,
-      adapter: rotatingAdapter(first.providerId, accounts, start, (connectionId, status) => {
-        if (accounts.length === 1) return;
-        const cooldown = status === 429 ? 60_000 : status === 401 || status === 403 ? 300_000 : 30_000;
-        this.unavailable.set(connectionId, Date.now() + cooldown);
-      }),
+      adapter: rotatingAdapter(
+        first.providerId,
+        accounts,
+        (connectionId, status) => {
+          if (accounts.length === 1) return;
+          const cooldown = status === 429 ? 60_000 : status === 401 || status === 403 ? 300_000 : 30_000;
+          this.unavailable.set(connectionId, Date.now() + cooldown);
+        },
+        (connectionId, latencyMs) => this.recordLatency(connectionId, latencyMs),
+      ),
     };
   }
 
@@ -182,20 +315,20 @@ export class MapModelRouter implements ModelRouter {
   }
 }
 
-function retryable(error: unknown, aborted: boolean): boolean {
+/**
+ * Whether a failed attempt should move on to the **next account**.
+ *
+ * The provider's wording decides on a spent allowance (an aggregator reports it as 400/422 with
+ * `insufficient_quota`), an account restriction stops the rotation (the next account would present
+ * the same fingerprint), and a dead credential, network failure or timeout belongs to this account —
+ * a sibling can answer. A plain 400/422 is the request itself and every account refuses it the same.
+ */
+function failoverAllowed(error: unknown, aborted: boolean): boolean {
   if (aborted) return false;
   if (!(error instanceof ProviderRequestError)) return true;
-  return (
-    error.status === 0 ||
-    error.status === 401 ||
-    error.status === 402 ||
-    error.status === 403 ||
-    error.status === 404 ||
-    error.status === 408 ||
-    error.status === 425 ||
-    error.status === 429 ||
-    error.status >= 500
-  );
+  if (saysAccountRestricted(error.body)) return false;
+  if (shouldRotateAccount(error.status, error.body, aborted)) return true;
+  return error.status === 0 || error.status === 401 || error.status === 408 || error.status === 425;
 }
 
 /**
@@ -221,17 +354,46 @@ function safeRateLimitRetryDelay(error: unknown): number | undefined {
   return delay !== undefined && delay >= 0 && delay <= MAX_SINGLE_ACCOUNT_RATE_LIMIT_RETRY_MS ? delay : undefined;
 }
 
+interface AttemptRecord {
+  providerId: string;
+  connectionId?: string;
+  outcome: 'ok' | 'error';
+  errorCode?: string;
+  latencyMs?: number;
+}
+
 /**
- * Try the accounts in order, starting at `start`. A stream is only allowed to fail over before its
- * first chunk: once bytes reached the client, switching accounts would corrupt the turn.
+ * Try the accounts in order. A stream is only allowed to fail over before its first chunk: once
+ * bytes reached the client, switching accounts would corrupt the turn.
+ *
+ * The outer target is updated with the account that actually answered, so the usage row, the
+ * response's `connection`, and the cost are attributed to the account whose quota was spent rather
+ * than the one that failed first. Each attempt is kept on `attempts` / `attemptPath`.
  */
 function rotatingAdapter(
   providerId: string,
   accounts: ChatTarget[],
-  start: number,
   onFailure: (connectionId: string, status: number) => void,
+  onSuccess: (connectionId: string, latencyMs: number) => void,
 ): ProviderAdapter {
-  const order = accounts.map((_, index) => accounts[(start + index) % accounts.length]).filter(Boolean) as ChatTarget[];
+  const record = (routeTarget: ProviderTarget, path: AttemptRecord[]): void => {
+    routeTarget.attempts = path.length;
+    routeTarget.attemptPath = path;
+  };
+  const served = (routeTarget: ProviderTarget, account: ChatTarget): void => {
+    if (account.connectionId) routeTarget.connectionId = account.connectionId;
+    routeTarget.providerId = account.providerId;
+  };
+  const failedAttempt = (account: ChatTarget, error: unknown, startedAt: number): AttemptRecord => {
+    const recordError = error instanceof ProviderRequestError;
+    return {
+      providerId: account.providerId,
+      ...(account.connectionId ? { connectionId: account.connectionId } : {}),
+      outcome: 'error',
+      ...(recordError ? { errorCode: classifyProviderError(error.status, error.body).code } : {}),
+      latencyMs: Date.now() - startedAt,
+    };
+  };
   /**
    * The route target carries request-scoped metadata the route set after `resolve` (request id,
    * endpoint, key id, conversation key). The adapter is handed the inner account object, so copy it
@@ -242,18 +404,36 @@ function rotatingAdapter(
     if (route.endpoint) account.endpoint = route.endpoint;
     if (route.apiKeyId) account.apiKeyId = route.apiKeyId;
     if (route.conversationId) account.conversationId = route.conversationId;
+    if (route.phase) account.phase = route.phase;
   };
   return {
     id: `rotating-${providerId}`,
     async chat(request, routeTarget, upstreamModel, signal) {
       let lastError: unknown;
-      for (const account of order) {
+      const path: AttemptRecord[] = [];
+      for (const account of accounts) {
+        const startedAt = Date.now();
         try {
           carry(routeTarget, account);
-          return await account.adapter.chat(request, account, upstreamModel, signal);
+          const response = await account.adapter.chat(request, account, upstreamModel, signal);
+          const latencyMs = Date.now() - startedAt;
+          path.push({
+            providerId: account.providerId,
+            ...(account.connectionId ? { connectionId: account.connectionId } : {}),
+            outcome: 'ok',
+            latencyMs,
+          });
+          served(routeTarget, account);
+          if (account.connectionId) onSuccess(account.connectionId, latencyMs);
+          record(routeTarget, path);
+          return response;
         } catch (error) {
           lastError = error;
-          if (!retryable(error, signal?.aborted === true)) throw error;
+          path.push(failedAttempt(account, error, startedAt));
+          if (!failoverAllowed(error, signal?.aborted === true)) {
+            record(routeTarget, path);
+            throw error;
+          }
           if (account.connectionId && error instanceof ProviderRequestError) {
             onFailure(account.connectionId, error.status);
           }
@@ -262,25 +442,35 @@ function rotatingAdapter(
       // With one account there is no failover left; a 5xx is usually the edge, so wait briefly and
       // ask once more. Multi-account routes already tried every account, and a second full pass
       // would multiply billing for a provider that is genuinely down.
-      if (order.length === 1 && signal?.aborted !== true) {
+      if (accounts.length === 1 && signal?.aborted !== true) {
         const retryDelay = safeRateLimitRetryDelay(lastError);
-        const account = order[0];
-        if (retryDelay !== undefined && account) {
-          await new Promise((resolve) => setTimeout(resolve, retryDelay));
+        const account = accounts[0];
+        if (account && (retryDelay !== undefined || transientServerFailure(lastError))) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelay ?? 300));
+          const startedAt = Date.now();
           carry(routeTarget, account);
-          return account.adapter.chat(request, account, upstreamModel, signal);
-        }
-        if (transientServerFailure(lastError) && account) {
-          await new Promise((resolve) => setTimeout(resolve, 300));
-          carry(routeTarget, account);
-          return account.adapter.chat(request, account, upstreamModel, signal);
+          const response = await account.adapter.chat(request, account, upstreamModel, signal);
+          const latencyMs = Date.now() - startedAt;
+          path.push({
+            providerId: account.providerId,
+            ...(account.connectionId ? { connectionId: account.connectionId } : {}),
+            outcome: 'ok',
+            latencyMs,
+          });
+          if (account.connectionId) onSuccess(account.connectionId, latencyMs);
+          served(routeTarget, account);
+          record(routeTarget, path);
+          return response;
         }
       }
+      record(routeTarget, path);
       throw lastError ?? new Error('Every account for this provider failed.');
     },
     async *streamChat(request, routeTarget, upstreamModel, signal) {
       let lastError: unknown;
-      for (const account of order) {
+      const path: AttemptRecord[] = [];
+      for (const account of accounts) {
+        const startedAt = Date.now();
         carry(routeTarget, account);
         const iterator = account.adapter.streamChat(request, account, upstreamModel, signal)[Symbol.asyncIterator]();
         let first: IteratorResult<ChatCompletionChunk>;
@@ -288,36 +478,78 @@ function rotatingAdapter(
           first = await iterator.next();
         } catch (error) {
           lastError = error;
-          if (!retryable(error, signal?.aborted === true)) throw error;
+          path.push(failedAttempt(account, error, startedAt));
+          if (!failoverAllowed(error, signal?.aborted === true)) {
+            record(routeTarget, path);
+            throw error;
+          }
           if (account.connectionId && error instanceof ProviderRequestError) {
             onFailure(account.connectionId, error.status);
           }
           continue;
         }
-        if (first.done) return;
-        yield first.value;
-        while (true) {
-          const next = await iterator.next();
-          if (next.done) return;
-          yield next.value;
+        if (first.done) {
+          path.push({
+            providerId: account.providerId,
+            ...(account.connectionId ? { connectionId: account.connectionId } : {}),
+            outcome: 'ok',
+            latencyMs: Date.now() - startedAt,
+          });
+          served(routeTarget, account);
+          if (account.connectionId) onSuccess(account.connectionId, Date.now() - startedAt);
+          record(routeTarget, path);
+          return;
         }
+        // The first chunk is the commit point: from here the account is the one serving the turn.
+        served(routeTarget, account);
+        yield first.value;
+        try {
+          while (true) {
+            const next = await iterator.next();
+            if (next.done) break;
+            yield next.value;
+          }
+        } catch (error) {
+          // The stream died mid-answer. The account stays the one recorded on the target — it is the
+          // account that spent quota and failed — and the attempt trail keeps the failure.
+          path.push(failedAttempt(account, error, startedAt));
+          record(routeTarget, path);
+          throw error;
+        }
+        const latencyMs = Date.now() - startedAt;
+        path.push({
+          providerId: account.providerId,
+          ...(account.connectionId ? { connectionId: account.connectionId } : {}),
+          outcome: 'ok',
+          latencyMs,
+        });
+        if (account.connectionId) onSuccess(account.connectionId, latencyMs);
+        record(routeTarget, path);
+        return;
       }
       // Same single-account grace as `chat`: no chunk reached the caller, so an edge 5xx is safe to
       // retry once. Once the retry yields, any later failure propagates — there is no third attempt.
-      if (order.length === 1 && signal?.aborted !== true) {
+      if (accounts.length === 1 && signal?.aborted !== true) {
         const retryDelay = safeRateLimitRetryDelay(lastError);
-        const account = order[0];
-        if (retryDelay !== undefined && account) {
-          await new Promise((resolve) => setTimeout(resolve, retryDelay));
+        const account = accounts[0];
+        if (account && (retryDelay !== undefined || transientServerFailure(lastError))) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelay ?? 300));
+          const startedAt = Date.now();
+          served(routeTarget, account);
           yield* account.adapter.streamChat(request, account, upstreamModel, signal);
-          return;
-        }
-        if (transientServerFailure(lastError) && account) {
-          await new Promise((resolve) => setTimeout(resolve, 300));
-          yield* account.adapter.streamChat(request, account, upstreamModel, signal);
+          const latencyMs = Date.now() - startedAt;
+          path.push({
+            providerId: account.providerId,
+            ...(account.connectionId ? { connectionId: account.connectionId } : {}),
+            outcome: 'ok',
+            latencyMs,
+          });
+          if (account.connectionId) onSuccess(account.connectionId, latencyMs);
+          record(routeTarget, path);
           return;
         }
       }
+      record(routeTarget, path);
       throw lastError ?? new Error('Every account for this provider failed.');
     },
   };

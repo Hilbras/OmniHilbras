@@ -838,10 +838,10 @@ function ResiliencePanel({
           </label>
           <p className="muted text-[11px] leading-relaxed">
             {strategy === 'round-robin'
-              ? 'Every connection of this provider takes turns, so no single account carries all the traffic.'
+              ? 'Accounts at the same priority take turns as the first choice, so no single account carries all the traffic. A lower priority number still leads, and a failed attempt moves on to the next account.'
               : strategy === 'fastest'
                 ? 'Accounts at the same priority are tried quickest-measured first. A reading comes from the requests each account has served, so a new account competes once it has answered one; an account with no reading is never treated as fast. Priority is still respected, and the others remain fallbacks.'
-                : 'The first connection by priority serves requests and the others are fallbacks.'}
+                : 'The lowest priority number serves requests and the other accounts are ordered fallbacks. A failed account hands the request to the next one before any output is sent.'}
           </p>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <label className="block">
@@ -2051,7 +2051,13 @@ export function ProviderDetailContent({
     try {
       await updateGatewayProviderStrategy(providerId, strategy);
       setRoutingState(await getGatewayRoutingState().catch(() => routingState));
-      flash(strategy === 'round-robin' ? 'Connections now take turns.' : 'Connections now follow priority.');
+      flash(
+        strategy === 'round-robin'
+          ? 'Equal-priority accounts now take turns.'
+          : strategy === 'fastest'
+            ? 'Equal-priority accounts now follow measured speed.'
+            : 'Connections now follow priority.',
+      );
     } catch (error) {
       flash(error instanceof Error ? error.message : 'The strategy could not be saved.', 'error');
     }
