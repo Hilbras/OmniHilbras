@@ -3,6 +3,7 @@ import type { Connection } from '@omnihilbras/contract';
 import { connectionInputSchema } from '@omnihilbras/contract';
 import {
   type CredentialVault,
+  connectionNameTaken,
   createConnection,
   credentialBearer,
   deleteConnection,
@@ -14,6 +15,7 @@ import {
   setConnectionCatalog,
   setConnectionEnabled,
   setConnectionProbe,
+  uniqueConnectionName,
   updateConnection,
 } from '@omnihilbras/core';
 import { effectiveBaseUrl, listKiroModels, type ProviderRegistry, probeProvider } from '@omnihilbras/providers';
@@ -252,12 +254,30 @@ export function registerConnectionRoutes(
     } else if (parsed.value.credential === 'none') {
       delete data.credential;
     }
+    /**
+     * Accounts of one provider are told apart by their name, so a second row with the same name
+     * is refused. A rename is checked against the other rows only (the row being edited keeps its
+     * own name); a save that names no account gets the first free `Provider (2)` style name rather
+     * than colliding with the existing row of the provider.
+     */
+    if (parsed.value.name) {
+      if (connectionNameTaken(db, providerManifest.id, parsed.value.name, existing?.id)) {
+        return fail(
+          c,
+          'CONFLICT',
+          `${providerManifest.name} already has an account named "${parsed.value.name.trim()}". Choose a different name.`,
+        );
+      }
+    }
+    const label =
+      parsed.value.name ??
+      (existing ? existing.label : uniqueConnectionName(db, providerManifest.id, providerManifest.name));
     const connection = existing
       ? updateConnection(
           db,
           id,
           {
-            label: parsed.value.name ?? existing.label,
+            label,
             authType: key
               ? 'api-key'
               : parsed.value.credential === 'none'
@@ -271,7 +291,7 @@ export function registerConnectionRoutes(
           db,
           {
             providerId: providerManifest.id,
-            label: parsed.value.name ?? providerManifest.name,
+            label,
             authType: key ? 'api-key' : providerManifest.authType,
             ...(parsed.value.priority === undefined ? {} : { priority: parsed.value.priority }),
           },
@@ -430,13 +450,31 @@ export function registerConnectionRoutes(
   app.post('/v1/connections', async (c) => {
     const parsed = await readJson(c, connectionInputSchema);
     if (!parsed.ok) return parsed.response;
+    // A second account of one provider cannot reuse a name: rows are told apart by it.
+    if (parsed.value.label && connectionNameTaken(db, parsed.value.providerId, parsed.value.label)) {
+      return fail(
+        c,
+        'CONFLICT',
+        `This provider already has an account named "${parsed.value.label.trim()}". Choose a different name.`,
+      );
+    }
     const id = newId('conn');
     let data: Record<string, unknown> = {};
     if (parsed.value.credential) {
       if (!vault) return fail(c, 'SERVICE_UNAVAILABLE', 'The credential vault is not configured.');
       data = { credential: vault.seal(id, parsed.value.credential) };
     }
-    const connection = createConnection(db, parsed.value, data, id);
+    const connection = createConnection(
+      db,
+      {
+        ...parsed.value,
+        ...(parsed.value.label
+          ? {}
+          : { label: uniqueConnectionName(db, parsed.value.providerId, parsed.value.providerId) }),
+      },
+      data,
+      id,
+    );
 
     // Fetch the account's real model list at the moment the key arrives. Nothing is pre-seeded in
     // the manifests: a model catalog that was not read from the provider is a guess.

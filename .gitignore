@@ -4,6 +4,7 @@ dist/
 coverage/
 test-results/
 playwright-report/
+.zcode/
 *.log
 .DS_Store
 .env

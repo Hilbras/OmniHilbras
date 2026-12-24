@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { CredentialVault, createApiKey, listConnections, recordUsage } from '@omnihilbras/core';
+import { ProviderRegistry } from '@omnihilbras/providers';
 import { closeDatabase, migrate, openDatabase } from '@omnihilbras/state';
 import { createApp } from '../src/app.ts';
 
@@ -236,5 +237,108 @@ describe('gateway auth and management routes', () => {
     const allBody = (await all.json()) as { totals: { requests: number; tokens: number } };
     assert.equal(allBody.totals.requests, 2);
     assert.equal(allBody.totals.tokens, 12);
+  });
+});
+
+describe('account names are unique per provider', () => {
+  /** A registry whose manifest never reaches the network: probe mode `credential` performs no request. */
+  function nameSetup() {
+    const db = openDatabase(':memory:');
+    migrate(db);
+    const vault = new CredentialVault(vaultKey, 'k1');
+    const registry = new ProviderRegistry();
+    registry.register({
+      id: 'acme',
+      name: 'Acme',
+      group: 'hosted',
+      authType: 'api-key',
+      baseUrl: 'http://127.0.0.1:9/v1',
+      probe: { mode: 'credential' },
+      capabilities: ['chat', 'streaming'],
+      acceptsAnyModel: true,
+      models: [],
+    });
+    const owner = createApiKey(db, { name: 'owner', role: 'owner' });
+    const app = createApp({ logErrors: false }, { db, vault, registry, requireApiKey: true });
+    return { db, app, owner };
+  }
+
+  it('refuses a second account with an existing name, and a rename onto one', async () => {
+    const { db, app, owner } = nameSetup();
+    try {
+      const save = (name: string, apiKey: string, id?: string) =>
+        app.request('http://localhost/v1/connections/acme', {
+          method: 'PUT',
+          headers: { ...auth(owner.secret), 'content-type': 'application/json' },
+          body: JSON.stringify({ ...(id ? { id } : {}), name, endpoint: 'http://127.0.0.1:9/v1', apiKey }),
+        });
+
+      const first = await save('work', 'sk-first');
+      assert.equal(first.status, 201);
+      const firstId = ((await first.json()) as { connection: { id: string } }).connection.id;
+
+      const clash = await save('work', 'sk-second');
+      assert.equal(clash.status, 409);
+      const clashBody = (await clash.json()) as { error: { code: string; message: string } };
+      assert.equal(clashBody.error.code, 'CONFLICT');
+      assert.match(clashBody.error.message, /already has an account named "work"/i);
+      assert.equal(listConnections(db).length, 1, 'a name clash saves nothing');
+
+      // Case is not a way around the rule: `Work` names the same account of the provider.
+      const caseClash = await save('  WORK ', 'sk-third');
+      assert.equal(caseClash.status, 409);
+
+      const other = await save('personal', 'sk-personal');
+      assert.equal(other.status, 201);
+      const otherId = ((await other.json()) as { connection: { id: string } }).connection.id;
+
+      // A rename onto the sibling's name is refused; saving the same account with its own name is not a clash.
+      const renameOnto = await save('work', 'sk-personal', otherId);
+      assert.equal(renameOnto.status, 409);
+      const keepOwn = await save('personal', 'sk-personal', otherId);
+      assert.equal(keepOwn.status, 200);
+      assert.equal(listConnections(db).find((item) => item.id === firstId)?.label, 'work');
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('names an unnamed save rather than reusing the provider name', async () => {
+    const { db, app, owner } = nameSetup();
+    try {
+      const save = (id?: string) =>
+        app.request('http://localhost/v1/connections/acme', {
+          method: 'PUT',
+          headers: { ...auth(owner.secret), 'content-type': 'application/json' },
+          body: JSON.stringify({ ...(id ? { id } : {}), endpoint: 'http://127.0.0.1:9/v1', apiKey: 'sk-one' }),
+        });
+      const first = await save();
+      assert.equal(first.status, 201);
+      const second = await save();
+      assert.equal(second.status, 201);
+      const labels = listConnections(db).map((item) => item.label);
+      assert.equal(new Set(labels).size, labels.length, 'two unnamed accounts still get distinct names');
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('refuses a POST-created account that reuses a name', async () => {
+    const { db, app, owner } = nameSetup();
+    try {
+      const create = (label: string) =>
+        app.request('http://localhost/v1/connections', {
+          method: 'POST',
+          headers: { ...auth(owner.secret), 'content-type': 'application/json' },
+          body: JSON.stringify({ providerId: 'acme', authType: 'api-key', label }),
+        });
+      const first = await create('fast');
+      assert.equal(first.status, 201);
+      const clash = await create('fast');
+      assert.equal(clash.status, 409);
+      assert.equal(listConnections(db).length, 1);
+    } finally {
+      closeDatabase(db);
+    }
   });
 });

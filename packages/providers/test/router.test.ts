@@ -484,3 +484,72 @@ describe('account ordering and failover attribution', () => {
     assert.deepEqual(calls, ['restricted'], 'a restricted account stops the rotation');
   });
 });
+
+describe('a named account is a preference, not a fence', () => {
+  function adapterFor(name: string, status: number, calls: string[]) {
+    return {
+      id: name,
+      async chat(_request: unknown, target: { connectionId?: string }) {
+        calls.push(target.connectionId ?? '?');
+        if (status) throw new ProviderRequestError('acme', status, 'insufficient_quota');
+        return {
+          id: `resp-${name}`,
+          object: 'chat.completion' as const,
+          created: 1,
+          model: 'm',
+          choices: [
+            { index: 0, message: { role: 'assistant' as const, content: name }, finish_reason: 'stop' as const },
+          ],
+        };
+      },
+      async *streamChat(_request: unknown, target: { connectionId?: string }) {
+        calls.push(target.connectionId ?? '?');
+        if (status) throw new ProviderRequestError('acme', status, 'insufficient_quota');
+        yield oneChunk();
+      },
+    };
+  }
+
+  /**
+   * The provider page's model test sends `x-omnihilbras-connection` naming the row it belongs to.
+   * The selected account goes first, and when it refuses the request moves on to its siblings — the
+   * alternative was a test pinned to an exhausted account that could only ever report that account's
+   * failure while the provider's other accounts sat idle.
+   */
+  function elevenAccounts() {
+    const calls: string[] = [];
+    const router = new MapModelRouter();
+    for (let index = 1; index <= 11; index += 1) {
+      const id = `acct-${String(index).padStart(2, '0')}`;
+      const route = {
+        providerId: 'acme',
+        connectionId: id,
+        priority: 1,
+        baseUrl: 'https://a',
+        adapter: adapterFor(id, index === 11 ? 0 : 403, calls),
+      };
+      if (index === 1) router.set('acme/model:free', route);
+      else router.add('acme/model:free', route);
+    }
+    return { router, calls };
+  }
+
+  it('tries the pinned account first and then its siblings instead of failing on the pin alone', async () => {
+    const { router, calls } = elevenAccounts();
+    const target = router.resolve('acme/model:free', { providerId: 'acme', connectionId: 'acct-05' });
+    assert.ok(target);
+    assert.equal(target.connectionId, 'acct-05', 'the pinned account leads');
+    const response = await target.adapter.chat({} as never, target, 'model:free');
+    assert.equal(response.choices[0]?.message.content, 'acct-11');
+    assert.equal(calls[0], 'acct-05', 'pinned account is spent first');
+    assert.equal(calls.at(-1), 'acct-11', 'and the sibling that answers is reached');
+    assert.equal(calls.length, 11);
+    assert.equal(target.connectionId, 'acct-11', 'the target names the account that answered');
+  });
+
+  it('still refuses when the pinned account is not an account of the named provider', () => {
+    const { router } = elevenAccounts();
+    assert.equal(router.resolve('acme/model:free', { providerId: 'acme', connectionId: 'missing' }), undefined);
+    assert.equal(router.resolve('acme/model:free', { connectionId: 'missing' }), undefined);
+  });
+});

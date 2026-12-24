@@ -350,6 +350,68 @@ describe('chat completions', () => {
     }
   });
 
+  it('a pinned account is tried first but a sibling still answers when it refuses', async () => {
+    // The provider page's model test names the account row it belongs to. Before, that pin confined
+    // routing to one account: with account 10 refusing the request failed while account 11 sat idle.
+    const refused: ProviderAdapter = {
+      ...adapter,
+      id: 'refused-account',
+      async chat() {
+        throw new ProviderRequestError('fake', 403, '{"error":{"message":"free_models_disabled"}}');
+      },
+      streamChat() {
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next: async () => {
+                throw new ProviderRequestError('fake', 403, '{"error":{"message":"free_models_disabled"}}');
+              },
+            };
+          },
+        };
+      },
+    };
+    const { db, app, key, router } = setup(refused);
+    try {
+      router.set(model, {
+        providerId: 'fake',
+        baseUrl: 'http://fake.invalid',
+        connectionId: 'acct-pinned',
+        priority: 1,
+      });
+      router.add(model, {
+        providerId: 'fake',
+        baseUrl: 'http://fake.invalid',
+        connectionId: 'acct-sibling',
+        priority: 2,
+        adapter,
+      });
+      const response = await app.request('http://localhost/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          ...auth(key.secret),
+          'content-type': 'application/json',
+          'x-omnihilbras-provider': 'fake',
+          'x-omnihilbras-connection': 'acct-pinned',
+        },
+        body: body(false),
+      });
+      assert.equal(response.status, 200);
+      const json = (await response.json()) as { connection?: string; choices: Array<{ message: { content: string } }> };
+      assert.equal(json.choices[0]?.message.content, 'hello');
+      assert.equal(json.connection, 'acct-sibling');
+      const row = listUsage(db, { limit: 10 })[0];
+      const meta = row?.meta as { attempts?: number; path?: Array<{ connectionId?: string }> } | undefined;
+      assert.equal(meta?.attempts, 2);
+      assert.deepEqual(
+        meta?.path?.map((step) => step.connectionId),
+        ['acct-pinned', 'acct-sibling'],
+      );
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
   it('keeps the cause of a non-provider throw instead of a bare internal error', async () => {
     // A credential refresh that rejects is this provider's problem, not a gateway crash. The client
     // must read the reason so it can tell "re-sign-in" from "the gateway is broken".

@@ -126,35 +126,36 @@ export class MapModelRouter implements ModelRouter {
     model: string,
     options?: { providerId?: string; connectionId?: string; preview?: boolean },
   ): ChatTarget | undefined {
-    const pick = (routes: RouteDefinition[] | undefined): RouteDefinition[] => {
+    const pinned = options?.connectionId;
+    /** The provider the request is confined to: named, or the pinned account's own provider. */
+    const provider = options?.providerId ?? (pinned ? this.connectionProviders.get(pinned) : undefined);
+    // A connection id names its provider; if it names nothing the account is gone or disabled.
+    if (pinned && !provider) return undefined;
+    const narrow = (routes: RouteDefinition[] | undefined): RouteDefinition[] => {
       const list = routes ?? [];
-      if (!options?.providerId && !options?.connectionId) return list;
-      return list.filter(
-        (route) =>
-          (!options.providerId || route.providerId === options.providerId) &&
-          (!options.connectionId || route.connectionId === options.connectionId),
-      );
+      const scoped = provider ? list.filter((route) => route.providerId === provider) : list;
+      if (!pinned) return scoped;
+      // A pin must name an account that actually serves this route; otherwise there is no route.
+      return scoped.some((route) => route.connectionId === pinned) ? scoped : [];
     };
     const target = (routes: RouteDefinition[], upstream: string): ChatTarget =>
       this.toTarget(model, routes, upstream, {
         ...(options?.preview === true ? { preview: true } : {}),
-        ...(options?.connectionId ? { pinned: true } : {}),
+        ...(pinned ? { pinned } : {}),
       });
     const canonical = this.aliases.get(model) ?? model;
-    const exact = pick(this.routes.get(canonical));
+    const exact = narrow(this.routes.get(canonical));
     if (exact.length) return target(exact, exact[0]?.upstreamModel ?? canonical);
 
     /**
      * A test or a virtual-model target names a **connection** and the bare model id. Several
      * providers publish the same bare id, so the bare route list may belong to a different provider
-     * and filtering it by connection yields nothing. Try that account's own `provider/model` route
+     * and filtering it by provider yields nothing. Try that account's own `provider/model` route
      * before falling through to the wildcard: the connection has a valid route for this model, it is
      * simply filed under the provider-qualified id.
      */
-    const provider =
-      options?.providerId ?? (options?.connectionId ? this.connectionProviders.get(options.connectionId) : undefined);
     if (provider) {
-      const qualified = pick(this.routes.get(`${provider}/${canonical}`));
+      const qualified = narrow(this.routes.get(`${provider}/${canonical}`));
       if (qualified.length) {
         return target(qualified, qualified[0]?.upstreamModel ?? canonical);
       }
@@ -164,12 +165,7 @@ export class MapModelRouter implements ModelRouter {
        * listing the same id), so `provider/model` is empty too and the request failed with
        * "no route for model" even though the provider serves it. Resolve inside its own wildcard.
        */
-      const ownWildcard = this.routes.get(`${provider}/*`) ?? [];
-      const own = ownWildcard.filter(
-        (route) =>
-          (!options?.providerId || route.providerId === options.providerId) &&
-          (!options?.connectionId || route.connectionId === options.connectionId),
-      );
+      const own = narrow(this.routes.get(`${provider}/*`));
       if (own.length) {
         // A client-qualified id (`deepseek/deepseek-v4-pro`) keeps the provider prefix off the wire.
         const upstream = canonical.startsWith(`${provider}/`) ? canonical.slice(provider.length + 1) : canonical;
@@ -179,13 +175,13 @@ export class MapModelRouter implements ModelRouter {
 
     const slash = canonical.indexOf('/');
     if (slash > 0) {
-      const wildcard = pick(this.routes.get(`${canonical.slice(0, slash)}/*`));
+      const wildcard = narrow(this.routes.get(`${canonical.slice(0, slash)}/*`));
       if (wildcard.length) {
         return target(wildcard, wildcard[0]?.upstreamModel ?? canonical.slice(slash + 1));
       }
     }
 
-    const fallback = pick(this.routes.get('*'));
+    const fallback = narrow(this.routes.get('*'));
     if (fallback.length) return target(fallback, fallback[0]?.upstreamModel ?? canonical);
     return undefined;
   }
@@ -254,20 +250,37 @@ export class MapModelRouter implements ModelRouter {
     model: string,
     routes: RouteDefinition[],
     upstreamModel: string,
-    options: { preview?: boolean; pinned?: boolean } = {},
+    options: { preview?: boolean; pinned?: string } = {},
   ): ChatTarget {
     const ordered = this.orderAccounts(model, routes, {
       preview: options.preview === true,
-      pinned: options.pinned === true,
+      pinned: options.pinned !== undefined,
     });
+    /**
+     * A pinned account is a preference, not a fence: it is spent first, then its siblings in their
+     * own order when it refuses. Confining routing to it made a provider page's model test pinned
+     * to one account report only that account's failure while the provider's other accounts sat
+     * idle — the v4 routing engine had the same lesson and promoted the pin to the front instead.
+     */
+    let ranked = ordered;
+    if (options.pinned) {
+      const index = ordered.findIndex((route) => route.connectionId === options.pinned);
+      if (index > 0) {
+        const chosen = ordered[index];
+        if (chosen) ranked = [chosen, ...ordered.slice(0, index), ...ordered.slice(index + 1)];
+      }
+    }
     const now = Date.now();
     const isAvailable = (route: RouteDefinition): boolean =>
       !route.connectionId || (this.unavailable.get(route.connectionId) ?? 0) <= now;
     // A cooled-down account is skipped while any sibling is available, and is still the pool of
-    // last resort when every sibling is cooling.
-    const available = ordered.filter(isAvailable);
-    const pool = available.length > 0 ? available : ordered;
-    const accounts = pool.map((route) => this.singleTarget(model, route, upstreamModel));
+    // last resort when every sibling is cooling. The pinned account is the caller's choice, so a
+    // cooling pin is still asked first, once, before the siblings take over.
+    const available = ranked.filter(isAvailable);
+    const pool = available.length > 0 ? available : ranked;
+    const pinnedRoute = options.pinned ? ranked[0] : undefined;
+    const orderedPool = pinnedRoute && !pool.includes(pinnedRoute) ? [pinnedRoute, ...pool] : pool;
+    const accounts = orderedPool.map((route) => this.singleTarget(model, route, upstreamModel));
     const first = accounts[0];
     if (!first) throw new Error(`No account route for ${model}.`);
     // Every route goes through the rotating adapter, even a single account: it is where the one-shot

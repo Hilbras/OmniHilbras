@@ -5,6 +5,7 @@ import { closeDatabase, migrate, openDatabase } from '@omnihilbras/state';
 import {
   appendSpend,
   CredentialVault,
+  connectionNameTaken,
   createApiKey,
   createConnection,
   deleteConnection,
@@ -18,6 +19,7 @@ import {
   revokeApiKey,
   setConnectionEnabled,
   spendSince,
+  uniqueConnectionName,
   usageTotal,
 } from '../src/index.ts';
 
@@ -67,6 +69,30 @@ describe('connections', () => {
       assert.equal(listConnections(db)[0]?.enabled, false);
       assert.equal(deleteConnection(db, connection.id), true);
       assert.equal(listConnections(db).length, 0);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('tells duplicate account names apart, per provider and ignoring case', () => {
+    const db = database();
+    try {
+      const first = createConnection(db, { providerId: 'openai', authType: 'api-key', label: 'work' }, {}, 'acct-1');
+      createConnection(db, { providerId: 'groq', authType: 'api-key', label: 'work' }, {}, 'acct-2');
+
+      assert.equal(connectionNameTaken(db, 'openai', 'work'), true);
+      assert.equal(connectionNameTaken(db, 'openai', 'WORK'), true);
+      assert.equal(connectionNameTaken(db, 'openai', '  work  '), true, 'surrounding space is not a different name');
+      assert.equal(connectionNameTaken(db, 'openai', 'work', first.id), false, 'an edit keeps its own name');
+      assert.equal(connectionNameTaken(db, 'openai', 'personal'), false);
+      assert.equal(connectionNameTaken(db, 'groq', 'work'), true, 'another provider is checked on its own rows');
+      assert.equal(connectionNameTaken(db, 'groq', 'work', 'acct-2'), false);
+
+      assert.equal(uniqueConnectionName(db, 'openai', 'work', first.id), 'work');
+      assert.equal(uniqueConnectionName(db, 'openai', 'work'), 'work (2)');
+      createConnection(db, { providerId: 'openai', authType: 'api-key', label: 'work (2)' }, {}, 'acct-3');
+      assert.equal(uniqueConnectionName(db, 'openai', 'work'), 'work (3)');
+      assert.equal(uniqueConnectionName(db, 'groq', 'work'), 'work (2)');
     } finally {
       closeDatabase(db);
     }

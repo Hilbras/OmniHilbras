@@ -136,6 +136,39 @@ export function getConnection(db: Database, id: string): Connection | undefined 
   return row ? toConnection(row) : undefined;
 }
 
+/**
+ * Whether another account of the same provider already carries this name.
+ *
+ * Accounts of one provider are told apart by their name (the accounts panel titles each row with
+ * it), so two rows called the same thing made a provider with a dozen accounts unmanageable and a
+ * "test account" ambiguous. A rename checks against the other rows only, so saving an edit that
+ * keeps the current name is not a collision with itself.
+ */
+export function connectionNameTaken(db: Database, providerId: string, name: string, exceptId?: string): boolean {
+  const wanted = name.trim().toLowerCase();
+  if (!wanted) return false;
+  return listConnections(db).some(
+    (connection) =>
+      connection.providerId === providerId &&
+      connection.id !== exceptId &&
+      connection.label.trim().toLowerCase() === wanted,
+  );
+}
+
+/**
+ * A unique name for an account whose credential already identifies it (an OAuth email) when the
+ * provider already has a row with that label: `x@y.com` → `x@y.com (2)`.
+ */
+export function uniqueConnectionName(db: Database, providerId: string, name: string, exceptId?: string): string {
+  const base = name.trim() || providerId;
+  if (!connectionNameTaken(db, providerId, base, exceptId)) return base;
+  for (let suffix = 2; suffix < 10_000; suffix += 1) {
+    const candidate = `${base} (${suffix})`;
+    if (!connectionNameTaken(db, providerId, candidate, exceptId)) return candidate;
+  }
+  return `${base} (${Date.now()})`;
+}
+
 export function setConnectionEnabled(db: Database, id: string, enabled: boolean): boolean {
   const result = db
     .prepare('UPDATE connections SET enabled = ?, updated_at = ? WHERE id = ?')

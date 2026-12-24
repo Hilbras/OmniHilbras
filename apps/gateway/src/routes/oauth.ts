@@ -8,6 +8,7 @@ import {
   listConnections,
   newId,
   nowIso,
+  uniqueConnectionName,
 } from '@omnihilbras/core';
 import {
   beginCodexSignIn,
@@ -126,9 +127,15 @@ export function registerOAuthRoutes(
       ...(typeof input.credential.profileArn === 'string' ? { credentialProfileArn: input.credential.profileArn } : {}),
       ...(input.modelMeta ? { modelMeta: input.modelMeta } : {}),
     };
+    /**
+     * OAuth labels are derived (email or provider name) and sign-in cannot ask the person for a
+     * name, so a second account of one provider with the same label gets a free suffix
+     * (`Kiro` → `Kiro (2)`) instead of a duplicate row that cannot be told apart.
+     */
+    const label = uniqueConnectionName(db, manifest.id, input.label, id);
     if (existing) {
       db.prepare('UPDATE connections SET label = ?, account = ?, data = ?, updated_at = ? WHERE id = ?').run(
-        input.label,
+        label,
         input.account ?? null,
         JSON.stringify(data),
         nowIso(),
@@ -140,7 +147,7 @@ export function registerOAuthRoutes(
         {
           providerId: manifest.id,
           authType: input.authType ?? 'oauth',
-          label: input.label,
+          label,
           ...(input.account ? { account: input.account } : {}),
         },
         data,

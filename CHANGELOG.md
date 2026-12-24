@@ -1,5 +1,33 @@
 # Changelog
 
+## 5.7.1 — 2026-12-24
+
+Two account-routing defects from the 5.7.0 release, plus account names are now unique per provider.
+
+- **A pinned account is a preference, not a fence.** The provider page's model Test names the
+  account row it belongs to (`x-omnihilbras-connection`), and until now that pin confined routing
+  to **only** that account: when account 10 of a multi-account provider refused, the error surfaced
+  even though the provider's other accounts (account 11 among them) would have answered. The pinned
+  account is now tried first and the siblings follow in their normal order when it refuses; a pin
+  that names no account of the provider still answers "no route". The 5.7.0 pin behaviour had
+  regressed v4's routing engine, which had already learned that lesson.
+- **Duplicate account names are refused.** Accounts of one provider are told apart by their name,
+  so a second account with the same name (case- and whitespace-insensitive) is refused with a 409
+  `CONFLICT` naming the existing account — on the v4 save route (`PUT /v1/connections/:providerId`)
+  and on `POST /v1/connections`. Renaming an account onto a sibling's name is refused too; saving
+  an account with its own name is not a clash. An unnamed save gets a free name (`OpenAI (2)`)
+  instead of repeating the provider name. OAuth sign-ins derive their label (email or provider
+  name), so those auto-uniquify (`Kiro` → `Kiro (2)`) rather than failing the sign-in.
+- **Built bundles reported an old version.** The 5.7.0 CLI/desktop/snap bundles embedded
+  `VERSION = "5.6.0"` because `apps/cli/server/gateway.mjs` had been built from the 5.6.0 source
+  before the release bump; rebuilt for 5.7.1 so `/health` reports the real version.
+- **Tests:** `packages/providers/test/router.test.ts` (pinned account leads, siblings answer when
+  it refuses; a pin naming no account has no route), `apps/gateway/test/chat.test.ts` (pinned
+  `x-omnihilbras-connection` header fails over to the sibling and the usage trail shows both),
+  `apps/gateway/test/routes.test.ts` (duplicate name refused on PUT and POST, case-insensitive,
+  rename onto a sibling refused, unnamed save gets a distinct name),
+  `packages/core/test/core.test.ts` (`connectionNameTaken` / `uniqueConnectionName`).
+
 ## 5.7.0 — 2026-12-23
 
 Account routing between the accounts (connections) of one provider now does what the provider page
