@@ -2,6 +2,7 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { Connection } from '@omnihilbras/contract';
 import { connectionInputSchema } from '@omnihilbras/contract';
 import {
+  boundCredentialFields,
   type CredentialVault,
   connectionNameTaken,
   createConnection,
@@ -23,7 +24,7 @@ import type { Database } from '@omnihilbras/state';
 import { z } from 'zod';
 import type { AppEnv } from '../context.ts';
 import { CUSTOM_WIRE_PROVIDER, customProviderForEndpoint, isCustomProviderId } from '../custom-providers.ts';
-import { fail, readJson } from '../http.ts';
+import { fail, readJson, requireOwner } from '../http.ts';
 import { refreshConnectionCatalog } from '../kiro-catalog.ts';
 import { persistModelMeta } from '../model-meta.ts';
 import { manifestProbeOptions, manifestProbeTarget } from '../probe-options.ts';
@@ -144,7 +145,12 @@ export async function probeSavedConnection(
   const sealed = (connection as Record<string, unknown>).credential;
   let apiKey: string | undefined;
   if (typeof sealed === 'string' && vault) {
-    apiKey = credentialBearer(openConnectionCredential(vault, connection.id, sealed));
+    apiKey = credentialBearer(
+      openConnectionCredential(vault, connection.id, sealed, {
+        endpoint: (connection as unknown as Record<string, unknown>).endpoint,
+        endpointHash: (connection as unknown as Record<string, unknown>).credentialEndpointHash,
+      }),
+    );
   }
   const probeOptions = manifestProbeOptions(manifest);
   // Probe the base the route actually uses, not the manifest default: a custom endpoint (or a v4
@@ -191,6 +197,8 @@ export function registerConnectionRoutes(
     });
 
   app.get('/v1/connections', (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     // Account lists need ids, health and counts; per-model metadata makes the list ~1 MB and is only
     // used by the provider detail page, which asks for it with `?meta=1`.
     const includeModelMeta = c.req.query('meta') === '1';
@@ -207,6 +215,8 @@ export function registerConnectionRoutes(
    * account form works against this gateway; the stored record is the same one POST creates.
    */
   app.put('/v1/connections/:providerId', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readJson(c, v4ConnectionInput);
     if (!parsed.ok) return parsed.response;
     const providerId = c.req.param('providerId');
@@ -250,9 +260,30 @@ export function registerConnectionRoutes(
     const key = parsed.value.apiKey;
     if (key) {
       if (!vault) return fail(c, 'SERVICE_UNAVAILABLE', 'The credential vault is not configured.');
-      data.credential = vault.seal(id, { apiKey: key });
+      Object.assign(data, boundCredentialFields(vault, id, endpoint, { apiKey: key }));
     } else if (parsed.value.credential === 'none') {
       delete data.credential;
+      delete data.credentialEndpointHash;
+    } else if (existing && typeof data.credential === 'string') {
+      /**
+       * A stored credential is bound to the endpoint it was saved for (finding 002). An edit that
+       * changes the endpoint without supplying a new key would silently carry the old secret to a
+       * new host, so it is refused: the person must paste the key again.
+       */
+      const previousEndpoint = typeof existing.endpoint === 'string' ? existing.endpoint : '';
+      if (
+        previousEndpoint.trim().replace(/\/+$/, '').toLowerCase() !== endpoint.trim().replace(/\/+$/, '').toLowerCase()
+      ) {
+        return fail(c, 'INVALID_REQUEST', "Re-enter the API key to change this account's endpoint.");
+      }
+      delete data.credentialEndpointHash; // legacy row without a binding: reseal lazily below
+      if (vault && typeof data.credential === 'string') {
+        const opened = openConnectionCredential(vault, id, data.credential, {
+          endpoint: previousEndpoint,
+          endpointHash: (readConnectionData(db, id) ?? {}).credentialEndpointHash,
+        });
+        if (opened) Object.assign(data, boundCredentialFields(vault, id, endpoint, opened));
+      }
     }
     /**
      * Accounts of one provider are told apart by their name, so a second row with the same name
@@ -324,6 +355,8 @@ export function registerConnectionRoutes(
 
   /** The v4 row's Test button. */
   app.post('/v1/connections/:id/probe', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const connection = listConnections(db).find((item) => item.id === c.req.param('id'));
     if (!connection) return fail(c, 'NOT_FOUND', 'Connection not found.');
     const manifest = registry?.get(connection.providerId);
@@ -363,6 +396,8 @@ export function registerConnectionRoutes(
    * waits on its own probe, not in front of the other twenty.
    */
   app.post('/v1/connections/probe-all', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     // Start the providers whose check reads a whole catalog first: they take the longest, and the
     // fast key probes can finish beside them instead of waiting for a catalog that started late.
     const rows = listConnections(db)
@@ -448,6 +483,8 @@ export function registerConnectionRoutes(
   });
 
   app.post('/v1/connections', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readJson(c, connectionInputSchema);
     if (!parsed.ok) return parsed.response;
     // A second account of one provider cannot reuse a name: rows are told apart by it.
@@ -459,10 +496,11 @@ export function registerConnectionRoutes(
       );
     }
     const id = newId('conn');
+    const createEndpoint = effectiveBaseUrl(registry?.get(parsed.value.providerId)?.baseUrl ?? '', undefined);
     let data: Record<string, unknown> = {};
     if (parsed.value.credential) {
       if (!vault) return fail(c, 'SERVICE_UNAVAILABLE', 'The credential vault is not configured.');
-      data = { credential: vault.seal(id, parsed.value.credential) };
+      data = { ...boundCredentialFields(vault, id, createEndpoint, parsed.value.credential), endpoint: createEndpoint };
     }
     const connection = createConnection(
       db,
@@ -513,6 +551,8 @@ export function registerConnectionRoutes(
    * both this response and the UI say "credential accepted".
    */
   app.post('/v1/connections/:id/test', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const connection = listConnections(db).find((item) => item.id === c.req.param('id'));
     if (!connection) return fail(c, 'NOT_FOUND', 'Connection not found.');
     const manifest = registry?.get(connection.providerId);
@@ -541,7 +581,12 @@ export function registerConnectionRoutes(
     let apiKey: string | undefined;
     if (typeof sealed === 'string') {
       if (!vault) return fail(c, 'SERVICE_UNAVAILABLE', 'The credential vault is not configured.');
-      apiKey = credentialBearer(openConnectionCredential(vault, connection.id, sealed));
+      apiKey = credentialBearer(
+        openConnectionCredential(vault, connection.id, sealed, {
+          endpoint: (connection as unknown as Record<string, unknown>).endpoint,
+          endpointHash: (connection as unknown as Record<string, unknown>).credentialEndpointHash,
+        }),
+      );
       if (!apiKey) return fail(c, 'PROVIDER_ERROR', 'The stored credential could not be opened.');
     }
     if ((manifest.authType === 'api-key' || manifest.authType === 'oauth') && !apiKey) {
@@ -583,6 +628,8 @@ export function registerConnectionRoutes(
   });
 
   app.patch('/v1/connections/:id', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readJson(c, patchSchema);
     if (!parsed.ok) return parsed.response;
     if (!setConnectionEnabled(db, c.req.param('id'), parsed.value.enabled)) {
@@ -594,6 +641,8 @@ export function registerConnectionRoutes(
   });
 
   app.delete('/v1/connections/:id', (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     if (!deleteConnection(db, c.req.param('id'))) return fail(c, 'NOT_FOUND', 'Connection not found.');
     onChanged?.();
     return c.body(null, 204);

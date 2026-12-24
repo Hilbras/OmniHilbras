@@ -52,37 +52,62 @@ function toRecord(row: UsageRow): UsageRecord {
   };
 }
 
-/** One row per request; replaying the same request id keeps the first row. */
+/**
+ * One row per request; replaying the same request id keeps the first row.
+ *
+ * A priced row also settles its cost into `spend_entries` in the same statement round, so
+ * `evaluateBudget` (which sums that ledger) and `/v1/spend` (which sums `usage`) cannot disagree
+ * (2026-12-24 audit finding 005). The `(kind, ref)` pair makes the settlement idempotent: replaying
+ * a request id never double-charges.
+ */
 export function recordUsage(db: Database, record: UsageRecord): void {
-  db.prepare(
-    `INSERT OR IGNORE INTO usage
-      (request_id, at, provider_id, model, connection_id, api_key_id, endpoint, status,
-       prompt_tokens, completion_tokens, reasoning_tokens, cached_tokens, cache_write_tokens, cost_micro_usd,
-       upstream_model, cost_source, latency_ms, saved_tokens, saved_bytes, compression, meta)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    record.requestId,
-    record.at,
-    record.providerId ?? null,
-    record.model ?? null,
-    record.connectionId ?? null,
-    record.apiKeyId ?? null,
-    record.endpoint,
-    record.status,
-    record.promptTokens,
-    record.completionTokens,
-    record.reasoningTokens ?? 0,
-    record.cachedTokens ?? 0,
-    record.cacheWriteTokens ?? 0,
-    record.costMicroUsd ?? null,
-    record.upstreamModel ?? null,
-    record.costSource ?? null,
-    record.latencyMs ?? null,
-    record.savedTokens ?? 0,
-    record.savedBytes ?? 0,
-    record.compression ? JSON.stringify(record.compression) : null,
-    record.meta ? JSON.stringify(record.meta) : null,
-  );
+  const inserted = db
+    .prepare(
+      `INSERT OR IGNORE INTO usage
+        (request_id, at, provider_id, model, connection_id, api_key_id, endpoint, status,
+         prompt_tokens, completion_tokens, reasoning_tokens, cached_tokens, cache_write_tokens, cost_micro_usd,
+         upstream_model, cost_source, latency_ms, saved_tokens, saved_bytes, compression, meta)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      record.requestId,
+      record.at,
+      record.providerId ?? null,
+      record.model ?? null,
+      record.connectionId ?? null,
+      record.apiKeyId ?? null,
+      record.endpoint,
+      record.status,
+      record.promptTokens,
+      record.completionTokens,
+      record.reasoningTokens ?? 0,
+      record.cachedTokens ?? 0,
+      record.cacheWriteTokens ?? 0,
+      record.costMicroUsd ?? null,
+      record.upstreamModel ?? null,
+      record.costSource ?? null,
+      record.latencyMs ?? null,
+      record.savedTokens ?? 0,
+      record.savedBytes ?? 0,
+      record.compression ? JSON.stringify(record.compression) : null,
+      record.meta ? JSON.stringify(record.meta) : null,
+    );
+  if (Number(inserted.changes) > 0 && typeof record.costMicroUsd === 'number' && record.costMicroUsd > 0) {
+    db.prepare(
+      `INSERT INTO spend_entries (at, day, api_key_id, amount_micro_usd, kind, ref)
+       SELECT ?, ?, ?, ?, 'usage', ?
+        WHERE NOT EXISTS (
+          SELECT 1 FROM spend_entries WHERE kind = 'usage' AND ref = ?
+        )`,
+    ).run(
+      record.at,
+      record.at.slice(0, 10),
+      record.apiKeyId ?? null,
+      record.costMicroUsd,
+      record.requestId,
+      record.requestId,
+    );
+  }
 }
 
 export function listUsage(db: Database, query: UsageQuery): UsageRecord[] {

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { type CredentialVault, listConnections, newId, nowIso } from '@omnihilbras/core';
+import { boundCredentialFields, type CredentialVault, listConnections, newId, nowIso } from '@omnihilbras/core';
 import type { Database } from '@omnihilbras/state';
 import { sealMcpSecrets } from './mcp-secrets.ts';
 import { mergeOperatorRecords, OPERATOR_SETTING_KEYS, type OperatorMergeCounts } from './operator-stores.ts';
@@ -138,7 +138,7 @@ function connectionData(
   delete data.createdAt;
   delete data.updatedAt;
   delete data.account;
-  if (credential && vault) data.credential = vault.seal(id, credential);
+  if (credential && vault) Object.assign(data, boundCredentialFields(vault, id, record.endpoint, credential));
   return data;
 }
 
@@ -206,7 +206,7 @@ function mergeExistingConnection(
   const localCredential = openCredential(vault, existing.id, data.credential);
   let changed = false;
   if (incomingCredential && vault && !localCredential) {
-    data.credential = vault.seal(existing.id, incomingCredential);
+    Object.assign(data, boundCredentialFields(vault, existing.id, data.endpoint, incomingCredential));
     changed = true;
   }
   for (const [key, value] of Object.entries(incoming)) {
@@ -274,7 +274,9 @@ function mergeConnections(db: Database, vault: CredentialVault | undefined, rawC
         ...(typeof incoming.account === 'string' ? { account: incoming.account } : {}),
         data: {
           ...incoming,
-          ...(incomingCredential && vault ? { credential: vault.seal(id, incomingCredential) } : {}),
+          ...(incomingCredential && vault
+            ? boundCredentialFields(vault, id, incoming.endpoint, incomingCredential)
+            : {}),
         },
         ...(incomingCredential === undefined ? {} : { credential: incomingCredential }),
       } satisfies ExistingConnection;
@@ -310,8 +312,8 @@ function mergeApiKeys(db: Database, raw: unknown[], options: { trustKeys?: boole
     try {
       db.prepare(
         `INSERT INTO api_keys
-           (id, name, key_hash, prefix, role, allowlist, enabled, limits, created_at, updated_at, revoked_at, budget_micro_usd)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, name, key_hash, prefix, role, allowlist, enabled, limits, created_at, updated_at, revoked_at, budget_micro_usd, budget_period)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         id,
         text(key.name) || 'restored key',
@@ -331,6 +333,12 @@ function mergeApiKeys(db: Database, raw: unknown[], options: { trustKeys?: boole
         typeof key.updated_at === 'string' ? key.updated_at : null,
         typeof key.revoked_at === 'string' ? key.revoked_at : null,
         typeof key.budget_micro_usd === 'number' ? key.budget_micro_usd : null,
+        key.budget_period === 'day' ||
+          key.budget_period === 'week' ||
+          key.budget_period === 'month' ||
+          key.budget_period === 'total'
+          ? key.budget_period
+          : null,
       );
       ids.add(id);
       hashes.add(hash);

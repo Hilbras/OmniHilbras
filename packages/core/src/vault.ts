@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { open as openEnvelope, type SealedValue, seal } from '@omnihilbras/crypto';
 
 /**
@@ -23,6 +24,35 @@ export class CredentialVault {
     const sealed = JSON.parse(sealedJson) as SealedValue;
     return JSON.parse(openEnvelope(sealed, this.kek, recordId).toString('utf8')) as T;
   }
+}
+
+/**
+ * A stored credential is bound to the endpoint it was saved for (2026-12-24 audit finding 002).
+ *
+ * The hash is stored beside the sealed credential in the connection's `data`
+ * (`credentialEndpointHash`). Opening checks the hash against the connection's current endpoint;
+ * a mismatch means the ciphertext was moved to another endpoint and the credential is treated as
+ * absent. Legacy rows without a hash keep working: the binding is written on the next save.
+ */
+export function credentialEndpointHash(endpoint: unknown): string | undefined {
+  if (typeof endpoint !== 'string') return undefined;
+  const normalized = endpoint.trim().replace(/\/+$/, '').toLowerCase();
+  if (!normalized) return undefined;
+  return createHash('sha256').update(normalized).digest('hex');
+}
+
+/** The fields a connection's `data` needs to store a credential bound to `endpoint`. */
+export function boundCredentialFields(
+  vault: CredentialVault,
+  connectionId: string,
+  endpoint: unknown,
+  credential: unknown,
+): { credential: string; credentialEndpointHash?: string } {
+  const hash = credentialEndpointHash(endpoint);
+  return {
+    credential: vault.seal(connectionId, credential),
+    ...(hash ? { credentialEndpointHash: hash } : {}),
+  };
 }
 
 /**
@@ -55,7 +85,18 @@ export function openConnectionCredential(
   vault: CredentialVault,
   connectionId: string,
   sealed: string,
+  binding?: { endpoint?: unknown; endpointHash?: unknown },
 ): ConnectionCredential | undefined {
+  /**
+   * A stored credential is valid only for the endpoint it was sealed for. A connection whose
+   * saved `credentialEndpointHash` disagrees with its current `endpoint` has had one of the two
+   * changed independently; treat the credential as absent rather than sending it to another host.
+   * Rows without a hash predate the binding and keep working.
+   */
+  if (binding && typeof binding.endpointHash === 'string' && binding.endpointHash) {
+    const current = credentialEndpointHash(binding.endpoint);
+    if (!current || current !== binding.endpointHash) return undefined;
+  }
   try {
     return vault.open<ConnectionCredential>(connectionId, sealed);
   } catch {

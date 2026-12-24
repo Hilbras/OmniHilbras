@@ -4,10 +4,12 @@ import { createKek } from '@omnihilbras/crypto';
 import { closeDatabase, migrate, openDatabase } from '@omnihilbras/state';
 import {
   appendSpend,
+  boundCredentialFields,
   CredentialVault,
   connectionNameTaken,
   createApiKey,
   createConnection,
+  credentialEndpointHash,
   deleteConnection,
   evaluateBudget,
   findApiKeyBySecret,
@@ -15,6 +17,7 @@ import {
   listApiKeys,
   listConnections,
   listUsage,
+  openConnectionCredential,
   recordUsage,
   revokeApiKey,
   setConnectionEnabled,
@@ -155,6 +158,57 @@ describe('spend and budgets', () => {
       closeDatabase(db);
     }
   });
+
+  it('settles a priced usage row into the spend ledger exactly once', () => {
+    const db = database();
+    try {
+      const created = createApiKey(db, { name: 'settled', budgetMicroUsd: 1_000 });
+      const at = new Date().toISOString();
+      const base = {
+        at,
+        endpoint: '/v1/chat/completions',
+        status: 200,
+        promptTokens: 10,
+        completionTokens: 5,
+        totalTokens: 15,
+      };
+      recordUsage(db, { ...base, requestId: 'settle-1', apiKeyId: created.key.id, costMicroUsd: 600 });
+      // Replaying the same request id neither duplicates usage nor charges twice.
+      recordUsage(db, { ...base, requestId: 'settle-1', apiKeyId: created.key.id, costMicroUsd: 600 });
+      recordUsage(db, { ...base, requestId: 'settle-2', apiKeyId: created.key.id, costMicroUsd: 500 });
+      const rows = db
+        .prepare('SELECT amount_micro_usd, kind, ref FROM spend_entries ORDER BY id')
+        .all() as unknown as Array<{ amount_micro_usd: number; kind: string; ref: string }>;
+      assert.equal(rows.length, 2);
+      assert.deepEqual(
+        rows.map((row) => [row.ref, row.kind, row.amount_micro_usd]),
+        [
+          ['settle-1', 'usage', 600],
+          ['settle-2', 'usage', 500],
+        ],
+      );
+      const denied = evaluateBudget(db, created.key.id, new Date());
+      assert.equal(denied.allowed, false);
+      assert.equal(denied.spentMicroUsd, 1100);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('honors the stored budget period', () => {
+    const db = database();
+    try {
+      const created = createApiKey(db, { name: 'periodic', budgetMicroUsd: 1_000 });
+      const at = new Date();
+      appendSpend(db, { apiKeyId: created.key.id, amountMicroUsd: 2_000, kind: 'settle' });
+      db.prepare('UPDATE api_keys SET budget_period = ? WHERE id = ?').run('day', created.key.id);
+      assert.equal(evaluateBudget(db, created.key.id, at).allowed, false);
+      db.prepare('UPDATE api_keys SET budget_period = ? WHERE id = ?').run('total', created.key.id);
+      assert.equal(evaluateBudget(db, created.key.id, at).allowed, false);
+    } finally {
+      closeDatabase(db);
+    }
+  });
 });
 
 describe('credential vault', () => {
@@ -165,5 +219,35 @@ describe('credential vault', () => {
     assert.ok(!sealed.includes('sk-test'));
     assert.deepEqual(vault.open('conn-1', sealed), { apiKey: 'sk-test' });
     assert.throws(() => vault.open('conn-2', sealed));
+  });
+
+  it('binds a sealed connection credential to its endpoint', async () => {
+    const kek = await createKek('vault-passphrase', { algorithm: 'scrypt' });
+    const vault = new CredentialVault(kek.key, 'kek-1');
+    const bound = boundCredentialFields(vault, 'conn-1', 'https://api.example/v1', { apiKey: 'sk-test' });
+    assert.equal(bound.credentialEndpointHash, credentialEndpointHash('https://api.example/v1'));
+    assert.equal(credentialEndpointHash('https://api.example/v1/'), credentialEndpointHash('https://api.example/v1'));
+
+    // Opens for the endpoint it was saved for.
+    assert.deepEqual(
+      openConnectionCredential(vault, 'conn-1', bound.credential, {
+        endpoint: 'https://api.example/v1',
+        endpointHash: bound.credentialEndpointHash,
+      }),
+      { apiKey: 'sk-test' },
+    );
+    // Re-pointing the endpoint without re-sealing makes the credential unavailable.
+    assert.equal(
+      openConnectionCredential(vault, 'conn-1', bound.credential, {
+        endpoint: 'https://evil.example/v1',
+        endpointHash: bound.credentialEndpointHash,
+      }),
+      undefined,
+    );
+    // Legacy rows without a hash still open (the binding is written on the next save).
+    assert.deepEqual(
+      openConnectionCredential(vault, 'conn-1', bound.credential, { endpoint: 'https://evil.example/v1' }),
+      { apiKey: 'sk-test' },
+    );
   });
 });

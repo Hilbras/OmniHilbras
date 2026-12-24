@@ -260,6 +260,82 @@ describe('chat completions', () => {
     }
   });
 
+  it('settles a priced turn into the spend ledger and refuses the next turn at the budget', async () => {
+    const db = openDatabase(':memory:');
+    migrate(db);
+    try {
+      const pricedModel = 'test/priced-model';
+      const pricedAdapter: ProviderAdapter = {
+        id: 'fake',
+        async chat(request) {
+          return {
+            id: 'resp-priced',
+            object: 'chat.completion',
+            created: 1,
+            model: request.model,
+            choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
+          };
+        },
+        async *streamChat() {
+          yield {
+            id: 'chunk',
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: pricedModel,
+            choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
+          };
+        },
+      };
+      const key = createApiKey(db, { name: 'owner', role: 'owner', budgetMicroUsd: 5_000 });
+      const router = new MapModelRouter(pricedAdapter);
+      // 0.001/0.002 per token => 2*1000 + 3*2000 = 8000 micro-USD for this fixed usage.
+      router.set(pricedModel, {
+        providerId: 'fake',
+        baseUrl: 'http://fake.invalid',
+        modelMeta: { [pricedModel]: { pricing: { prompt: '0.001', completion: '0.002' } } },
+      });
+      const app = createApp({ logErrors: false }, { db, requireApiKey: true, router });
+      const send = () =>
+        app.request('http://localhost/v1/chat/completions', {
+          method: 'POST',
+          headers: { ...auth(key.secret), 'content-type': 'application/json' },
+          body: JSON.stringify({ model: pricedModel, messages: [{ role: 'user', content: 'hi' }], stream: false }),
+        });
+
+      const first = await send();
+      assert.equal(first.status, 200);
+      const spend = db.prepare('SELECT ref, kind, amount_micro_usd FROM spend_entries').all() as unknown as Array<{
+        ref: string;
+        kind: string;
+        amount_micro_usd: number;
+      }>;
+      assert.equal(spend.length, 1);
+      assert.equal(spend[0]?.kind, 'usage');
+      assert.equal(spend[0]?.amount_micro_usd, 8_000);
+
+      const second = await send();
+      assert.equal(second.status, 402);
+      const denied = (await second.json()) as { error: { code: string } };
+      assert.equal(denied.error.code, 'BUDGET_EXCEEDED');
+
+      const report = await app.request(`http://localhost/v1/spend?scope=key&id=${key.key.id}&period=month`, {
+        headers: auth(key.secret),
+      });
+      const body = (await report.json()) as {
+        spend: { usdMicros: number; requests: number };
+        status: { allowed: boolean; remainingUsd?: number };
+      };
+      assert.equal(body.spend.usdMicros, 8_000);
+      assert.equal(body.spend.requests, 1);
+      assert.equal(body.status.allowed, false);
+      assert.equal(body.status.remainingUsd, 0);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
   it('keeps caller correlation ids but records each inbound turn under a unique usage id', async () => {
     const { db, app, key } = setup();
     const correlationId = 'agent-reused-correlation-id';

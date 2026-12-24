@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { ApiKey, ApiKeyCreateRequest, ApiKeyCreateResponse, ApiKeyRole } from '@omnihilbras/contract';
 import type { Database } from '@omnihilbras/state';
 import { newId, nowIso } from './ids.ts';
+import { type KeyLimits, parseKeyLimits } from './key-limits.ts';
 
 interface KeyRow {
   id: string;
@@ -13,6 +14,7 @@ interface KeyRow {
   allowlist: string | null;
   created_at: string;
   revoked_at: string | null;
+  limits: string | null;
 }
 
 function toKey(row: KeyRow): ApiKey {
@@ -70,7 +72,7 @@ export function listApiKeys(db: Database): ApiKey[] {
   return rows.map(toKey);
 }
 
-export function findApiKeyBySecret(db: Database, secret: string): ApiKey | undefined {
+function verifiedRow(db: Database, secret: string): KeyRow | undefined {
   const row = db
     .prepare('SELECT * FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL AND enabled = 1')
     .get(hashApiKey(secret)) as unknown as KeyRow | undefined;
@@ -78,7 +80,28 @@ export function findApiKeyBySecret(db: Database, secret: string): ApiKey | undef
   const expected = Buffer.from(row.key_hash, 'hex');
   const actual = Buffer.from(hashApiKey(secret), 'hex');
   if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return undefined;
-  return toKey(row);
+  return row;
+}
+
+export function findApiKeyBySecret(db: Database, secret: string): ApiKey | undefined {
+  const row = verifiedRow(db, secret);
+  return row ? toKey(row) : undefined;
+}
+
+/** The key plus its parsed per-key limits, for request-path enforcement. */
+export function findApiKeyWithLimits(db: Database, secret: string): { key: ApiKey; limits: KeyLimits } | undefined {
+  const row = verifiedRow(db, secret);
+  if (!row) return undefined;
+  return { key: toKey(row), limits: parseKeyLimits(row.limits) };
+}
+
+/** Parsed per-key limits for an already-authenticated `apiKeyId`. */
+export function findApiKeyLimitsById(db: Database, id: string | undefined): KeyLimits {
+  if (!id) return {};
+  const row = db.prepare('SELECT limits FROM api_keys WHERE id = ?').get(id) as unknown as
+    | { limits: string | null }
+    | undefined;
+  return parseKeyLimits(row?.limits);
 }
 
 export function revokeApiKey(db: Database, id: string): boolean {

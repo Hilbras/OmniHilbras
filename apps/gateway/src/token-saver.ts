@@ -474,13 +474,34 @@ type PrepareResult = {
   telemetry: CompressionTelemetry;
 };
 
+/** Hosts that are never a compression service: cloud metadata endpoints. */
+const HEADROOM_METADATA_HOSTS = new Set([
+  '169.254.169.254',
+  '100.100.100.200',
+  'metadata.google.internal',
+  'metadata',
+  'fd00:ec2::254',
+  '[fd00:ec2::254]',
+  '::ffff:169.254.169.254',
+  '[::ffff:169.254.169.254]',
+]);
+
+function isLoopbackHostname(host: string): boolean {
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+}
+
+/**
+ * The Headroom URL must be loopback unless an owner explicitly enabled `allowRemote`. Remote URLs
+ * must use https, and cloud metadata hosts are refused even with `allowRemote`.
+ */
 function headroomUrlAllowed(value: string, allowRemote: boolean): boolean {
   try {
     const url = new URL(value);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
-    if (allowRemote) return true;
-    const host = url.hostname;
-    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+    const host = url.hostname.toLowerCase();
+    if (HEADROOM_METADATA_HOSTS.has(host)) return false;
+    if (isLoopbackHostname(host)) return true;
+    return allowRemote && url.protocol === 'https:';
   } catch {
     return false;
   }

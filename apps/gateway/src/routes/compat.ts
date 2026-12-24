@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { ChatMessage, Connection } from '@omnihilbras/contract';
 import {
+  budgetPeriodStart,
   type CredentialVault,
   connectionModelIds,
   credentialBearer,
@@ -22,7 +23,7 @@ import type { GatewayConfig } from '../config.ts';
 import { VERSION } from '../config.ts';
 import type { AppEnv } from '../context.ts';
 import { splitCustomProviders } from '../custom-providers.ts';
-import { fail, isViewer, type Parsed } from '../http.ts';
+import { fail, isViewer, type Parsed, requireOwner } from '../http.ts';
 import { refreshConnectionCatalog } from '../kiro-catalog.ts';
 import { openMcpSecrets } from '../mcp-secrets.ts';
 import { persistModelMeta } from '../model-meta.ts';
@@ -89,7 +90,12 @@ function patchConnectionData(db: Database, id: string, patch: Loose): Connection
 function connectionApiKey(connection: Connection, vault: CredentialVault | undefined): string | undefined {
   const sealed = (connection as unknown as Loose).credential;
   if (typeof sealed !== 'string' || !vault) return undefined;
-  return credentialBearer(openConnectionCredential(vault, connection.id, sealed));
+  return credentialBearer(
+    openConnectionCredential(vault, connection.id, sealed, {
+      endpoint: (connection as unknown as Loose).endpoint,
+      endpointHash: (connection as unknown as Loose).credentialEndpointHash,
+    }),
+  );
 }
 
 /** Bound one account probe without leaving a live timer behind after it answers. */
@@ -273,6 +279,8 @@ export function registerCompatRoutes(
   );
 
   app.post('/v1/system/shutdown', (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     setTimeout(() => process.kill(process.pid, 'SIGTERM'), 50);
     return c.json({ stopping: true });
   });
@@ -436,6 +444,8 @@ export function registerCompatRoutes(
   app.get('/v1/virtual-models', (c) => c.json({ object: 'list' as const, data: readVirtualModels(db) }));
 
   app.post('/v1/virtual-models', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     const input = parsed.value;
@@ -470,6 +480,8 @@ export function registerCompatRoutes(
   });
 
   app.put('/v1/virtual-models/:id', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     const models = readVirtualModels(db);
@@ -503,6 +515,8 @@ export function registerCompatRoutes(
   });
 
   app.delete('/v1/virtual-models/:id', (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const models = readVirtualModels(db);
     const id = c.req.param('id');
     if (!models.some((model) => model.id === id)) return fail(c, 'NOT_FOUND', 'Virtual model not found.');
@@ -731,6 +745,8 @@ export function registerCompatRoutes(
   });
 
   app.post('/v1/skills', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     const id = typeof parsed.value.id === 'string' ? parsed.value.id.trim() : '';
@@ -754,6 +770,8 @@ export function registerCompatRoutes(
   });
 
   app.put('/v1/skills/:id', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     const id = c.req.param('id');
@@ -774,6 +792,8 @@ export function registerCompatRoutes(
   });
 
   app.delete('/v1/skills/:id', (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const id = c.req.param('id');
     const skills = readSkills();
     const existing = skills.find((item) => item.id === id);
@@ -955,9 +975,15 @@ export function registerCompatRoutes(
     throw error;
   };
   for (const [base, collection] of Object.entries(operatorCollections)) {
-    app.get(base, (c) => c.json({ object: 'list' as const, data: listOperatorRecords(db, vault, collection) }));
+    app.get(base, (c) => {
+      const denied = requireOwner(c);
+      if (denied) return denied;
+      return c.json({ object: 'list' as const, data: listOperatorRecords(db, vault, collection) });
+    });
 
     app.get(`${base}/:id`, (c) => {
+      const denied = requireOwner(c);
+      if (denied) return denied;
       const record = getOperatorRecord(db, vault, collection, c.req.param('id'));
       return record
         ? c.json({ [collection === 'proxyPools' ? 'proxyPool' : collection === 'tunnels' ? 'tunnel' : 'mitm']: record })
@@ -965,6 +991,8 @@ export function registerCompatRoutes(
     });
 
     app.post(base, async (c) => {
+      const denied = requireOwner(c);
+      if (denied) return denied;
       const parsed = await readBody(c);
       if (!parsed.ok) return parsed.response;
       try {
@@ -976,6 +1004,8 @@ export function registerCompatRoutes(
 
     for (const method of ['put', 'patch'] as const) {
       app[method](`${base}/:id`, async (c) => {
+        const denied = requireOwner(c);
+        if (denied) return denied;
         const parsed = await readBody(c);
         if (!parsed.ok) return parsed.response;
         try {
@@ -989,6 +1019,8 @@ export function registerCompatRoutes(
     }
 
     app.delete(`${base}/:id`, (c) => {
+      const denied = requireOwner(c);
+      if (denied) return denied;
       const id = c.req.param('id');
       return removeOperatorRecord(db, vault, collection, id)
         ? c.json({ deleted: true, id })
@@ -998,6 +1030,8 @@ export function registerCompatRoutes(
 
   // ── API-key enforcement ────────────────────────────────────────────────────
   app.put('/v1/settings/require-api-key', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     if (typeof parsed.value.requireApiKey !== 'boolean')
@@ -1011,10 +1045,29 @@ export function registerCompatRoutes(
     const scope = c.req.query('scope') === 'workspace' ? 'workspace' : 'key';
     const id = c.req.query('id') ?? '';
     const period = (c.req.query('period') as 'day' | 'week' | 'month' | 'total' | undefined) ?? 'month';
-    const days = period === 'day' ? 1 : period === 'week' ? 7 : period === 'month' ? 30 : 3650;
-    const since = new Date(Date.now() - days * 86_400_000).toISOString();
+    /**
+     * The same window `evaluateBudget` uses (finding 005): the budget gate sums `spend_entries`,
+     * the page sums `usage`, and both must agree. A key's stored `budget_period` wins over the
+     * query when the caller asks for the key's own period; the query still narrows the displayed
+     * spend window.
+     */
+    const keyBudget =
+      scope === 'key' && id
+        ? (db.prepare('SELECT budget_micro_usd, budget_period FROM api_keys WHERE id = ?').get(id) as unknown as
+            | { budget_micro_usd: number | null; budget_period: string | null }
+            | undefined)
+        : undefined;
+    const storedPeriod =
+      keyBudget?.budget_period === 'day' ||
+      keyBudget?.budget_period === 'week' ||
+      keyBudget?.budget_period === 'month' ||
+      keyBudget?.budget_period === 'total'
+        ? keyBudget.budget_period
+        : undefined;
+    const effectivePeriod = storedPeriod ?? period;
+    const sinceDay = budgetPeriodStart(effectivePeriod, new Date());
     const clauses = ['at >= ?'];
-    const params: string[] = [since];
+    const params: string[] = [sinceDay];
     if (scope === 'key' && id) {
       clauses.push('api_key_id = ?');
       params.push(id);
@@ -1028,14 +1081,7 @@ export function registerCompatRoutes(
          FROM usage WHERE ${clauses.join(' AND ')}`,
       )
       .get(...params) as unknown as { requests: number; tokens: number; cost: number; unpriced: number };
-    const budget =
-      scope === 'key' && id
-        ? (
-            db.prepare('SELECT budget_micro_usd FROM api_keys WHERE id = ?').get(id) as unknown as
-              | { budget_micro_usd: number | null }
-              | undefined
-          )?.budget_micro_usd
-        : null;
+    const budget = keyBudget?.budget_micro_usd ?? null;
     return c.json({
       ledger: true,
       scope,
@@ -1049,13 +1095,15 @@ export function registerCompatRoutes(
         unpricedRequests: Number(row.unpriced),
         heldUsd: 0,
       },
-      ...(budget === null || budget === undefined ? {} : { budget: { usd: Number(budget) / 1_000_000, period } }),
+      ...(budget === null || budget === undefined
+        ? {}
+        : { budget: { usd: Number(budget) / 1_000_000, period: effectivePeriod } }),
       status: {
         allowed: budget === null || budget === undefined ? true : Number(row.cost) < Number(budget),
         ...(budget === null || budget === undefined
           ? {}
           : { remainingUsd: Math.max(0, (Number(budget) - Number(row.cost)) / 1_000_000) }),
-        resetAt: new Date(Date.now() + days * 86_400_000).toISOString(),
+        resetAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
       },
     });
   });
@@ -1073,6 +1121,8 @@ export function registerCompatRoutes(
 
   // ── Backup ─────────────────────────────────────────────────────────────────
   app.post('/v1/backup/export', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     if (typeof parsed.value.passphrase !== 'string' || parsed.value.passphrase.length < 12) {
@@ -1097,7 +1147,7 @@ export function registerCompatRoutes(
     });
     const keys = db
       .prepare(
-        'SELECT id, name, key_hash, prefix, role, allowlist, enabled, limits, created_at, updated_at, revoked_at, budget_micro_usd FROM api_keys',
+        'SELECT id, name, key_hash, prefix, role, allowlist, enabled, limits, created_at, updated_at, revoked_at, budget_micro_usd, budget_period FROM api_keys',
       )
       .all() as unknown as Loose[];
     const settings = (db.prepare('SELECT key, value, updated_at FROM settings').all() as unknown as Loose[]).filter(
@@ -1164,6 +1214,8 @@ export function registerCompatRoutes(
   });
 
   app.post('/v1/backup/verify', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     if (
@@ -1206,6 +1258,8 @@ export function registerCompatRoutes(
   });
 
   app.post('/v1/backup/import', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     if (
@@ -1302,6 +1356,8 @@ export function registerCompatRoutes(
 
   /** The Add-account dialog's Check button: test a candidate key without saving it. */
   app.post('/v1/connections/:providerId/check', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     const providerId = c.req.param('providerId');
@@ -1347,6 +1403,8 @@ export function registerCompatRoutes(
   });
 
   app.post('/v1/connections/:id/models', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     const added = Array.isArray(parsed.value.modelIds) ? parsed.value.modelIds.map(String) : [];
@@ -1366,6 +1424,8 @@ export function registerCompatRoutes(
   });
 
   app.delete('/v1/connections/:id/models', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     const removed = new Set(Array.isArray(parsed.value.modelIds) ? parsed.value.modelIds.map(String) : []);
@@ -1383,6 +1443,8 @@ export function registerCompatRoutes(
   });
 
   app.post('/v1/connections/:id/models/refresh', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const existing = listConnections(db).find((item) => item.id === c.req.param('id'));
     if (!existing) return fail(c, 'NOT_FOUND', 'Connection not found.');
     const manifest = registry?.get(existing.providerId);
@@ -1448,6 +1510,8 @@ export function registerCompatRoutes(
   });
 
   app.put('/v1/connections/:id/enabled', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     if (typeof parsed.value.enabled !== 'boolean') return fail(c, 'INVALID_REQUEST', 'enabled must be a boolean.');
@@ -1459,6 +1523,8 @@ export function registerCompatRoutes(
   });
 
   app.put('/v1/connections/:id/responsibility', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     const responsibility = {
@@ -1470,6 +1536,8 @@ export function registerCompatRoutes(
   });
 
   app.put('/v1/connections/:id/resilience', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     const existing = listConnections(db).find((item) => item.id === c.req.param('id'));
@@ -1480,6 +1548,8 @@ export function registerCompatRoutes(
   });
 
   app.put('/v1/providers/:id/strategy', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     const strategy = parsed.value.strategy;
@@ -1493,6 +1563,8 @@ export function registerCompatRoutes(
   });
 
   app.get('/v1/connections/:id/quota', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     // A quota read calls the provider's meter with the stored credential: an operator action.
     if (isViewer(c)) return fail(c, 'FORBIDDEN', 'A viewer API key cannot read a live provider quota.');
     const connection = listConnections(db).find((item) => item.id === c.req.param('id'));

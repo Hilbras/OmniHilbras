@@ -4,6 +4,7 @@ export * from './cache.ts';
 export * from './connections.ts';
 export * from './guardrails.ts';
 export * from './ids.ts';
+export * from './key-limits.ts';
 export * from './keys.ts';
 export * from './mcp.ts';
 export * from './prompts.ts';

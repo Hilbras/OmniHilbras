@@ -10,10 +10,11 @@ from behavior — not imported.
 - Auto router (`oh/auto`): [docs/oh-auto.md](./docs/oh-auto.md)
 - Plan / execute switch (`oh/plan-exec`): [docs/plan-execute.md](./docs/plan-execute.md)
 - Design: the v4 tokens, layout and colours are frozen; modernisation stays under the skin.
+- API key roles and limits: [README](#api-keys-and-roles) · [docs/backup.md](apps/docs/src/content/docs/backup.md)
 
 ## Status
 
-Current: **5.7.1** (2026-12-24). Desktop installers are built under `apps/desktop/release`;
+Current: **5.8.0** (2026-12-24). Desktop installers are built under `apps/desktop/release`;
 signing is pending the items listed in [CHANGELOG.md](./CHANGELOG.md).
 
 | Phase | State |
@@ -143,6 +144,24 @@ dialog polls the gateway until the token is stored.
   against a fake EventStream upstream in the gateway tests.
 
 Tokens are sealed per connection with the vault and never return to the browser.
+
+## API keys and roles
+
+The dashboard token (printed by the launcher, written to `dashboard-token` in the data directory)
+is always an owner. API keys created in **Keys** have one of three roles:
+
+| Role | What it may do |
+|---|---|
+| `owner` | Everything: keys, connections, settings, backups, MCP servers, operator stores, OAuth sign-in, and inference |
+| `operator` | Inference only: `POST /v1/chat/completions`, `/v1/messages`, `/v1/responses`, `POST /v1/messages/count_tokens`, `GET /v1/models`, `GET /v1/providers*`, `GET /v1/translators`, and the read-only inbound MCP endpoint (`POST /v1/mcp`) |
+| `viewer` | Read-only observation (`usage`, `spend`, `logs`, `system`, `token-saver/stats`, redacted MCP list) plus `count_tokens` |
+
+`POST /v1/keys` with no `role` defaults to `operator` — the client key the dashboard hands to coding
+agents. Every route the gateway serves is classified in `ROUTE_POLICY` (`apps/gateway/src/auth.ts`);
+an unclassified route is owner-only, and a test fails when a new route is added without a policy
+entry. Per-key limits (`expiresAt`, `rpm`, `tpm`, `allowedModels`, `allowedProviders`,
+`allowedRoutes`, dollar `budget` with a `day`/`week`/`month`/`total` period) are enforced on the
+request path.
 
 ## Gateway configuration
 

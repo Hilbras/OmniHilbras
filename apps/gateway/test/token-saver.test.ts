@@ -452,6 +452,72 @@ describe('token saver request path', () => {
     }
   });
 
+  it('refuses a metadata host for Headroom even with allowRemote, and accepts the dedicated route', async () => {
+    const { db, app } = setup();
+    try {
+      const save = await app.request('http://localhost/v1/settings/token-saver', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          enabled: true,
+          headroom: {
+            enabled: true,
+            url: 'http://169.254.169.254/latest',
+            timeoutMs: 500,
+            compressUserMessages: false,
+            allowRemote: true,
+          },
+        }),
+      });
+      assert.equal(save.status, 200);
+      await saveConnection(app);
+      const messages = [
+        { role: 'user', content: 'inspect' },
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [{ id: 'c', type: 'function', function: { name: 'grep', arguments: '{}' } }],
+        },
+        { role: 'tool', tool_call_id: 'c', content: longToolOutput },
+        { role: 'user', content: 'continue' },
+        { role: 'assistant', content: 'working' },
+        { role: 'user', content: 'continue again' },
+      ];
+      const response = await app.request('http://localhost/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'acme/model-1', messages }),
+      });
+      assert.equal(response.status, 200);
+      // The metadata URL was rejected before any fetch; the turn still succeeds fail-open.
+      assert.notEqual(lastMessages.find((message) => message.role === 'tool')?.content, 'headroom-short');
+      const health = (await (await app.request('http://localhost/v1/token-saver/headroom/health')).json()) as {
+        ok: boolean;
+        reason?: string;
+      };
+      assert.equal(health.ok, false);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('rejects unknown settings keys on the generic settings route', async () => {
+    const { db, app } = setup();
+    try {
+      const response = await app.request('http://localhost/v1/settings', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sneakyKey: { anything: true } }),
+      });
+      assert.equal(response.status, 400);
+      const body = (await response.json()) as { error: { code: string; message: string } };
+      assert.equal(body.error.code, 'INVALID_REQUEST');
+      assert.match(body.error.message, /Unknown setting: sneakyKey/);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
   it('applies output-shaping prompts and history trimming when configured', async () => {
     const { db, app } = setup();
     try {

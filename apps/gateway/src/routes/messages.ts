@@ -12,6 +12,7 @@ import type { Database } from '@omnihilbras/state';
 import { applyAutoDecision } from '../auto-router.ts';
 import type { AppEnv } from '../context.ts';
 import { fail, readJson } from '../http.ts';
+import { checkKeyScope, recordKeyTokens } from '../key-scope.ts';
 import { completeWithMcp, type McpRuntime, streamWithMcp } from '../mcp.ts';
 import { usageCostFor } from '../model-cost.ts';
 import { proxyPoolFailure } from '../operator-stores.ts';
@@ -75,6 +76,13 @@ export function registerMessageRoutes(
 
     const principal = c.get('principal');
     const apiKeyId = principal?.kind === 'api-key' ? principal.apiKeyId : undefined;
+    const scopeDenied = checkKeyScope(c, db, {
+      route: ENDPOINT,
+      model: body.model,
+      providerId: target.providerId,
+      ...(target.upstreamModel ? { upstreamModel: target.upstreamModel } : {}),
+    });
+    if (scopeDenied) return scopeDenied;
     if (apiKeyId) {
       const decision = evaluateBudget(db, apiKeyId);
       if (!decision.allowed) return fail(c, 'BUDGET_EXCEEDED', 'The API key budget is exhausted.');
@@ -143,6 +151,7 @@ export function registerMessageRoutes(
           : {}),
         meta: { ...attemptMeta(target), ...(meta ?? {}), correlationId: requestId },
       });
+      recordKeyTokens(apiKeyId, prompt + completion);
     };
 
     if (!body.stream) {

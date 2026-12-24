@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:http';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { Connection } from '@omnihilbras/contract';
 import {
+  boundCredentialFields,
   type ConnectionCredential,
   type CredentialVault,
   createConnection,
@@ -47,7 +48,7 @@ import {
 import type { Database } from '@omnihilbras/state';
 import type { Context } from 'hono';
 import type { AppEnv } from '../context.ts';
-import { fail, type Parsed } from '../http.ts';
+import { fail, type Parsed, requireOwner } from '../http.ts';
 import type { OAuthSession, OAuthSessionStore } from '../oauth-sessions.ts';
 import { manifestProbeOptions, manifestProbeTarget } from '../probe-options.ts';
 import { v4Connection } from '../v4.ts';
@@ -118,7 +119,7 @@ export function registerOAuthRoutes(
     };
     const data = {
       endpoint: manifest.baseUrl,
-      credential: vault.seal(id, input.credential),
+      ...boundCredentialFields(vault, id, manifest.baseUrl, input.credential),
       credentialType: input.authType ?? 'oauth',
       probe,
       ...(typeof input.credential.expiresAt === 'string' ? { credentialExpiresAt: input.credential.expiresAt } : {}),
@@ -212,6 +213,8 @@ export function registerOAuthRoutes(
 
   // ── Kilo Code ─────────────────────────────────────────────────────────────
   app.post('/v1/oauth/kilocode/start', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     try {
@@ -236,6 +239,8 @@ export function registerOAuthRoutes(
   });
 
   app.get('/v1/oauth/kilocode/session/:id', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const session = sessions.get(c.req.param('id'));
     if (session?.providerId !== 'kilocode') return fail(c, 'NOT_FOUND', 'Unknown sign-in session.');
     if (session.status === 'pending' && Date.now() > session.expiresAt) {
@@ -287,6 +292,8 @@ export function registerOAuthRoutes(
 
   // ── Kiro ──────────────────────────────────────────────────────────────────
   app.post('/v1/oauth/kiro/start', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     try {
@@ -320,6 +327,8 @@ export function registerOAuthRoutes(
   });
 
   app.get('/v1/oauth/kiro/session/:id', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const session = sessions.get(c.req.param('id'));
     if (session?.providerId !== 'kiro') return fail(c, 'NOT_FOUND', 'Unknown sign-in session.');
     if (session.status === 'pending' && Date.now() > session.expiresAt) {
@@ -374,6 +383,8 @@ export function registerOAuthRoutes(
 
   /** A refresh token exported from Kiro. It is spent once for an access token, then stored. */
   app.post('/v1/oauth/kiro/import-token', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     const refreshToken = typeof parsed.value.refreshToken === 'string' ? parsed.value.refreshToken.trim() : '';
@@ -429,6 +440,8 @@ export function registerOAuthRoutes(
   });
 
   app.post('/v1/oauth/kiro/api-key', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     const apiKey = typeof parsed.value.apiKey === 'string' ? parsed.value.apiKey.trim() : '';
@@ -460,6 +473,8 @@ export function registerOAuthRoutes(
    * page, and the session polls Kiro until it is approved. No `kiro://` callback and no paste step.
    */
   app.post('/v1/oauth/kiro/social/start', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     const provider =
@@ -493,6 +508,8 @@ export function registerOAuthRoutes(
 
   // ── Nous Research (Portal device code) ────────────────────────────────────
   app.post('/v1/oauth/nous/start', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     try {
@@ -517,6 +534,8 @@ export function registerOAuthRoutes(
   });
 
   app.get('/v1/oauth/nous/session/:id', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const session = sessions.get(c.req.param('id'));
     if (session?.providerId !== 'nous') return fail(c, 'NOT_FOUND', 'Unknown sign-in session.');
     if (session.status === 'pending' && Date.now() > session.expiresAt) {
@@ -674,6 +693,8 @@ export function registerOAuthRoutes(
   }
 
   app.post('/v1/oauth/codex/start', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     const signIn = beginCodexSignIn();
@@ -712,6 +733,8 @@ export function registerOAuthRoutes(
   });
 
   app.get('/v1/oauth/codex/session/:id', (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const session = sessions.get(c.req.param('id'));
     if (session?.providerId !== 'codex') return fail(c, 'NOT_FOUND', 'Unknown sign-in session.');
     if (session.status === 'pending' && Date.now() > session.expiresAt) {
@@ -808,6 +831,8 @@ export function registerOAuthRoutes(
   >();
 
   app.post('/v1/oauth/zcode/start', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readBody(c);
     if (!parsed.ok) return parsed.response;
     const provider = parsed.value.provider === 'bigmodel' ? 'bigmodel' : 'zai';
@@ -832,6 +857,8 @@ export function registerOAuthRoutes(
   });
 
   app.get('/v1/oauth/zcode/session/:id', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const flowId = c.req.param('id');
     const flow = zcodeFlows.get(flowId);
     if (!flow) return c.json({ status: 'failed', message: 'Unknown or already-finished ZCode sign-in.' });
@@ -876,6 +903,8 @@ export function registerOAuthRoutes(
   });
 
   app.post('/v1/oauth/:provider/start', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const id = c.req.param('provider');
     const config = descriptor(id);
     if (!config)
@@ -1002,6 +1031,8 @@ export function registerOAuthRoutes(
   });
 
   app.get('/v1/oauth/:provider/session/:id', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const id = c.req.param('provider');
     const config = descriptor(id);
     if (!config) return fail(c, 'NOT_SUPPORTED', 'OAuth sign-in for this provider has no executor yet.');
@@ -1038,7 +1069,9 @@ export function registerOAuthRoutes(
   });
 
   // ── Everything else ───────────────────────────────────────────────────────
-  app.all('/v1/oauth/*', (c) =>
-    fail(c, 'NOT_SUPPORTED', 'OAuth sign-in for this provider has no executor yet; use an API key.'),
-  );
+  app.all('/v1/oauth/*', (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
+    return fail(c, 'NOT_SUPPORTED', 'OAuth sign-in for this provider has no executor yet; use an API key.');
+  });
 }

@@ -32,7 +32,12 @@ export function connectionCredential(
 ): ProviderOAuthCredential | undefined {
   const sealed = (connection as Record<string, unknown>).credential;
   if (typeof sealed !== 'string' || !vault) return undefined;
-  return providerCredential(openConnectionCredential(vault, connection.id, sealed));
+  return providerCredential(
+    openConnectionCredential(vault, connection.id, sealed, {
+      endpoint: (connection as Record<string, unknown>).endpoint,
+      endpointHash: (connection as Record<string, unknown>).credentialEndpointHash,
+    }),
+  );
 }
 
 function providerCredential(credential: ConnectionCredential | undefined): ProviderOAuthCredential | undefined {
@@ -192,7 +197,11 @@ export async function refreshConnectionCatalog(
         refreshed = true;
         const sealed = (connection as Record<string, unknown>).credential;
         if (vault && typeof sealed === 'string') {
-          const current = openConnectionCredential(vault, connection.id, sealed) ?? {};
+          const current =
+            openConnectionCredential(vault, connection.id, sealed, {
+              endpoint: (connection as Record<string, unknown>).endpoint,
+              endpointHash: (connection as Record<string, unknown>).credentialEndpointHash,
+            }) ?? {};
           setConnectionCredential(
             db,
             connection.id,
@@ -256,7 +265,11 @@ export async function refreshConnectionCatalog(
         if (!vault) return;
         const sealed = (connection as Record<string, unknown>).credential;
         if (typeof sealed !== 'string') return;
-        const current = openConnectionCredential(vault, connection.id, sealed) ?? {};
+        const current =
+          openConnectionCredential(vault, connection.id, sealed, {
+            endpoint: (connection as Record<string, unknown>).endpoint,
+            endpointHash: (connection as Record<string, unknown>).credentialEndpointHash,
+          }) ?? {};
         setConnectionCredential(
           db,
           connection.id,

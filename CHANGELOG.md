@@ -1,5 +1,49 @@
 # Changelog
 
+## 5.8.0 — 2026-12-24
+
+Security remediation for the 2026-12-24 audit (`artifacts/security-audit-2026-12-24/`). The audit
+found that `operator` — the default role for a key created in the dashboard — was treated as owner
+on every control-plane route except `/v1/keys` and `/v1/mcp/servers`, that stored key limits were
+never enforced, and that dollar budgets were checked against a spend ledger nothing wrote.
+
+- **The role model is enforced everywhere (findings 001, 002, 003, 006).** `ROUTE_POLICY` in
+  `apps/gateway/src/auth.ts` classifies every authenticated route: `owner` controls the workspace,
+  `operator` is the inference client key (chat/messages/responses, `count_tokens`, models, provider
+  metadata, read-only inbound `/v1/mcp`), `viewer` is read-only observation. An unclassified route
+  is owner-only by default, and `route-policy-coverage.test.ts` fails when a registered route is
+  missing from the table. Handler-level `requireOwner` is also on backup export/verify/import,
+  settings, shutdown, every connection mutation and model sub-route, OAuth sign-in, skills,
+  virtual-models, operator stores, prompts, guardrails, webhooks, batches and cache.
+  *Breaking:* operator keys created before this release can no longer edit connections, settings or
+  backups; mint an owner key for admin scripts. Inference is unchanged.
+- **Backup import cannot mint an owner or run a command from an operator key (finding 001).**
+  Export and import are owner-only. The import still downgrades keys to viewer and disables MCP
+  servers unless the owner passes `trustKeys` / `trustMcp`.
+- **Credentials are bound to their endpoint (finding 002).** A sealed credential carries the hash of
+  the endpoint it was saved for; opening checks it, and `PUT /v1/connections/:providerId` refuses an
+  endpoint change without a new key (`Re-enter the API key…`). Re-pointing an account no longer
+  carries its stored secret to the new host.
+- **Settings and Headroom (findings 003, 006).** `GET/PUT /v1/settings` and
+  `PUT /v1/settings/require-api-key` are owner-only; a dedicated `PUT /v1/settings/token-saver`
+  accepts only the validated token-saver config (the dashboard uses it), and the generic settings
+  route rejects unknown keys. A Headroom URL must be loopback unless `allowRemote` is set, remote
+  URLs must be https, and cloud metadata hosts are refused even with `allowRemote`.
+- **Per-key limits are enforced (finding 004).** `expiresAt` (403), `rpm` (429 + `Retry-After`),
+  `tpm` (429, rolling window on recorded usage), and `allowedModels` / `allowedProviders` /
+  `allowedRoutes` (403 `POLICY_DENIED`, glob patterns) apply on the request path. Invalid `expiresAt`
+  is rejected at PATCH time.
+- **Budgets are enforced against a settled ledger (finding 005).** `recordUsage` inserts a
+  `spend_entries` row for every priced request (idempotent on the request id), migration 12
+  backfills priced usage history and adds `api_keys.budget_period`; `evaluateBudget` and
+  `/v1/spend` now use the same period window (`day`/`week`/`month`/`total`), and the key's stored
+  period wins.
+- **Tests:** `role-policy.test.ts`, `route-policy-coverage.test.ts`, `key-limits.test.ts`, plus
+  additions to `core.test.ts`, `chat.test.ts`, `token-saver.test.ts`, `provider-actions.test.ts`,
+  `migrations.test.ts`. Full `pnpm verify` green.
+- **Also:** the credential-to-endpoint binding is stored as `credentialEndpointHash` next to the
+  sealed credential; legacy rows without it keep opening and gain the binding on their next save.
+
 ## 5.7.1 — 2026-12-24
 
 Two account-routing defects from the 5.7.0 release, plus account names are now unique per provider.

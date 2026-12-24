@@ -15,11 +15,18 @@ import { requireApiKeyEnabled, v4ApiKeys } from '../v4.ts';
  * from the same rows; `v4ApiKeys` is the projection and this file is where writes land.
  */
 
+const patternList = z.array(z.string().trim().min(1)).nullable().optional();
 const limitPatchSchema = z.object({
   name: z.string().min(1).optional(),
   enabled: z.boolean().optional(),
   rpm: z.number().int().nonnegative().nullable().optional(),
-  expiresAt: z.string().nullable().optional(),
+  expiresAt: z
+    .string()
+    .nullable()
+    .optional()
+    .refine((value) => value === undefined || value === null || Number.isFinite(Date.parse(value)), {
+      message: 'expiresAt must be an ISO date-time.',
+    }),
   tpm: z.number().int().nonnegative().nullable().optional(),
   budget: z
     .object({
@@ -29,9 +36,9 @@ const limitPatchSchema = z.object({
     })
     .nullable()
     .optional(),
-  allowedProviders: z.array(z.string()).nullable().optional(),
-  allowedModels: z.array(z.string()).nullable().optional(),
-  allowedRoutes: z.array(z.string()).nullable().optional(),
+  allowedProviders: patternList,
+  allowedModels: patternList,
+  allowedRoutes: patternList,
 });
 
 interface KeyRow {
@@ -46,6 +53,7 @@ interface KeyRow {
   updated_at: string | null;
   revoked_at: string | null;
   budget_micro_usd: number | null;
+  budget_period: string | null;
 }
 
 export function registerKeyRoutes(app: OpenAPIHono<AppEnv>, db: Database): void {
@@ -119,11 +127,13 @@ export function registerKeyRoutes(app: OpenAPIHono<AppEnv>, db: Database): void 
     }
     if (input.budget !== undefined) {
       // A v5 budget lives in its own column; a v4 `budget.usd` is the same guardrail in USD.
+      // The period is stored beside it and `evaluateBudget` sums spend over that window.
       if (input.budget === null) {
-        db.prepare('UPDATE api_keys SET budget_micro_usd = NULL WHERE id = ?').run(id);
+        db.prepare('UPDATE api_keys SET budget_micro_usd = NULL, budget_period = NULL WHERE id = ?').run(id);
       } else if (typeof input.budget.usd === 'number') {
-        db.prepare('UPDATE api_keys SET budget_micro_usd = ? WHERE id = ?').run(
+        db.prepare('UPDATE api_keys SET budget_micro_usd = ?, budget_period = ? WHERE id = ?').run(
           Math.round(input.budget.usd * 1_000_000),
+          input.budget.period,
           id,
         );
       }

@@ -6,7 +6,7 @@ import type { Database } from '@omnihilbras/state';
 import { streamSSE } from 'hono/streaming';
 import type { GatewayConfig } from '../config.ts';
 import type { AppEnv } from '../context.ts';
-import { fail, readJson, readQuery } from '../http.ts';
+import { fail, readJson, readQuery, requireOwner } from '../http.ts';
 import { resetTokenSaverSessions, resolveTokenSaverConfig, validateTokenSaverConfig } from '../token-saver.ts';
 import { DEFAULT_RESILIENCE, isKeylessManifest, readJsonSetting, v4Settings } from '../v4.ts';
 
@@ -24,6 +24,8 @@ export function registerManagementRoutes(
   router?: ModelRouter,
 ): void {
   app.get('/v1/settings', (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const rows = db
       .prepare('SELECT key, value, updated_at FROM settings ORDER BY key')
       .all() as unknown as SettingRow[];
@@ -47,9 +49,33 @@ export function registerManagementRoutes(
     });
   });
 
+  /**
+   * Keys a generic settings write may store. The schema used to be `.catchall(z.unknown())`, so
+   * any name could be written into the settings table; only the declared settings (plus the
+   * validated token-saver config) belong there.
+   */
+  const WRITABLE_SETTINGS = new Set([
+    'gatewayPort',
+    'dashboardPort',
+    'requireApiKey',
+    'theme',
+    'reduceMotion',
+    'logRequests',
+    'retention',
+    'tokenSaver',
+  ]);
+
   app.put('/v1/settings', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readJson(c, settingsSchema);
     if (!parsed.ok) return parsed.response;
+    const unknown = Object.keys(parsed.value).filter(
+      (key) => parsed.value[key] !== undefined && !WRITABLE_SETTINGS.has(key),
+    );
+    if (unknown.length > 0) {
+      return fail(c, 'INVALID_REQUEST', `Unknown setting: ${unknown.join(', ')}.`);
+    }
     const now = nowIso();
     for (const [key, raw] of Object.entries(parsed.value)) {
       if (raw === undefined) continue;
@@ -73,7 +99,37 @@ export function registerManagementRoutes(
     });
   });
 
+  /**
+   * The token-saver configuration on its own route (owner only). The dashboard calls this; the
+   * generic settings route also still accepts `tokenSaver` for older clients.
+   */
+  app.put('/v1/settings/token-saver', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return fail(c, 'INVALID_REQUEST', 'The request body must be valid JSON.');
+    }
+    const raw =
+      body && typeof body === 'object' && !Array.isArray(body) && 'tokenSaver' in body
+        ? (body as { tokenSaver: unknown }).tokenSaver
+        : body;
+    const value = validateTokenSaverConfig(raw);
+    if (value === undefined) return fail(c, 'INVALID_REQUEST', 'The tokenSaver settings object is not valid.');
+    resetTokenSaverSessions();
+    db.prepare('INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)').run(
+      'tokenSaver',
+      JSON.stringify(value),
+      nowIso(),
+    );
+    return c.json({ ok: true, saved: ['tokenSaver'], appliesAfterRestart: false });
+  });
+
   app.get('/v1/routing', (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const connections = listConnections(db);
     const data = connections.map((connection) => {
       const manifest = registry?.get(connection.providerId);

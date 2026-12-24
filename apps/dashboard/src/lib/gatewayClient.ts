@@ -2007,9 +2007,9 @@ export function getGatewayTokenSaverConfig(signal?: AbortSignal) {
 }
 
 export function saveGatewayTokenSaverConfig(config: GatewayTokenSaverConfig, signal?: AbortSignal) {
-  return requestJson<{ ok: true; saved: string[] }>('/v1/settings', {
+  return requestJson<{ ok: true; saved: string[] }>('/v1/settings/token-saver', {
     method: 'PUT',
-    body: JSON.stringify({ tokenSaver: config }),
+    body: JSON.stringify(config),
     signal,
   });
 }

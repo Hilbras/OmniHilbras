@@ -59,4 +59,7 @@ secrets vault and the installation keyfile. `OMNIHILBRAS_DATA_DIR` moves all of 
 moves the listener. Provider traffic is pooled and kept alive, and `/metrics` reports reuse.
 
 Set a budget on an API key (dashboard **Keys**) to cap spend; requests are refused with
-`BUDGET_EXCEEDED` when the key's recorded cost passes it.
+`BUDGET_EXCEEDED` (HTTP 402) once the key's settled, priced cost reaches the budget over its
+period (`day`, `week`, `month` or `total`). Unpriced models are not charged. The other key limits —
+expiry, requests per minute (`429 RATE_LIMITED`), tokens per minute (`429`), and the model / provider
+/ route allowlists (`403 POLICY_DENIED`) — are enforced on the request path too.

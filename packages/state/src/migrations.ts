@@ -217,6 +217,26 @@ export const MIGRATIONS: readonly Migration[] = [
       UPDATE connections SET provider_id = 'grok', updated_at = updated_at WHERE provider_id = 'xai';
     `,
   },
+  {
+    version: 12,
+    name: 'spend_ledger_and_budget_period',
+    // `recordUsage` used to write usage rows (what /v1/spend sums) without writing spend_entries
+    // (what evaluateBudget sums), so a dollar budget never triggered. Backfill the ledger from
+    // priced usage history once, make the (kind, ref) pair the idempotency guard, and store the
+    // budget period the dashboard already lets a user pick (day | week | month | total).
+    sql: `
+      INSERT INTO spend_entries (at, day, api_key_id, amount_micro_usd, kind, ref)
+      SELECT u.at, substr(u.at, 1, 10), u.api_key_id, u.cost_micro_usd, 'usage', u.request_id
+        FROM usage u
+       WHERE u.cost_micro_usd IS NOT NULL
+         AND u.cost_micro_usd > 0
+         AND NOT EXISTS (
+           SELECT 1 FROM spend_entries s WHERE s.kind = 'usage' AND s.ref = u.request_id
+         );
+      CREATE INDEX IF NOT EXISTS spend_kind_ref ON spend_entries(kind, ref);
+      ALTER TABLE api_keys ADD COLUMN budget_period TEXT;
+    `,
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

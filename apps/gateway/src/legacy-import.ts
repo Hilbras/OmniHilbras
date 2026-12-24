@@ -15,7 +15,7 @@ import { createDecipheriv, scryptSync } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { CredentialVault } from '@omnihilbras/core';
+import { boundCredentialFields, type CredentialVault } from '@omnihilbras/core';
 import { effectiveBaseUrl, type ProviderRegistry } from '@omnihilbras/providers';
 import type { Database } from '@omnihilbras/state';
 
@@ -246,7 +246,7 @@ export function importLegacyJson({
         ...(record.responsibility !== undefined ? { responsibility: record.responsibility } : {}),
         ...(typeof record.catalogRefreshedAt === 'string' ? { catalogRefreshedAt: record.catalogRefreshedAt } : {}),
         ...(typeof record.credentialType === 'string' ? { credentialType: record.credentialType } : {}),
-        ...(mapped ? { credential: vault.seal(record.id, mapped) } : {}),
+        ...(mapped ? boundCredentialFields(vault, record.id, endpoint, mapped) : {}),
       };
       const result = insertConnection.run(
         record.id,

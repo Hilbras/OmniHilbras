@@ -51,6 +51,21 @@ The response reports what happened per section: `added`, `skipped` and `updated`
 `applied`, `skipped` and `updated` totals. Nothing is removed, so there is no undo to offer and no
 confirmation of destructive replacement.
 
+## Roles and trust
+
+`POST /v1/backup/export`, `/v1/backup/verify` and `/v1/backup/import` are owner-only; a client
+(`operator`) key cannot export the vault or import a file. The export contains plaintext credentials
+inside the passphrase-encrypted envelope (it re-seals them for the destination), so the passphrase
+is the only barrier — treat the file as a credential store.
+
+A backup restores data, not trust: imported API keys arrive as `viewer` and imported MCP servers
+arrive disabled unless the owner passes `trustKeys: true` / `trustMcp: true` with the import. The
+dashboard's import dialog never sets those flags.
+
+Credentials are bound to the endpoint they were saved for; an immediate `PUT /v1/connections/:providerId`
+that changes the endpoint without a new key is refused, and a stored credential whose endpoint was
+changed some other way is ignored rather than sent to the new host.
+
 ## Passphrase
 
 The envelope is AES-256-GCM with a scrypt-derived key (N=32768). The passphrase must be at least 12

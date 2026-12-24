@@ -302,4 +302,44 @@ describe('provider model fetch, update, test and copy ids', () => {
       closeDatabase(db);
     }
   });
+
+  it('refuses an endpoint change that would carry the stored credential to a new host', async () => {
+    const { db, app } = setup();
+    try {
+      const saved = await app.request('http://localhost/v1/connections/nvidia', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'nim', endpoint: baseUrl, apiKey: 'good-key' }),
+      });
+      assert.equal(saved.status, 201);
+      const id = ((await saved.json()) as { connection: { id: string } }).connection.id;
+
+      // Re-point the endpoint with no key: refused, the stored secret must not follow.
+      const repointed = await app.request('http://localhost/v1/connections/nvidia', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id, name: 'nim', endpoint: 'http://127.0.0.1:9/v9' }),
+      });
+      assert.equal(repointed.status, 400);
+      const body = (await repointed.json()) as { error: { code: string; message: string } };
+      assert.equal(body.error.code, 'INVALID_REQUEST');
+      assert.match(body.error.message, /Re-enter the API key/);
+
+      // Supplying a new key accepts the new endpoint and rebinds the credential to it.
+      const rekeyed = await app.request('http://localhost/v1/connections/nvidia', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id, name: 'nim', endpoint: 'http://127.0.0.1:9/v9', apiKey: 'new-key' }),
+      });
+      assert.equal(rekeyed.status, 200);
+      const rows = listConnections(db).filter((connection) => connection.providerId === 'nvidia');
+      assert.equal((rows[0] as unknown as { endpoint: string }).endpoint, 'http://127.0.0.1:9/v9');
+      assert.equal(
+        (rows[0] as unknown as { credentialEndpointHash?: string }).credentialEndpointHash,
+        (await import('@omnihilbras/core')).credentialEndpointHash('http://127.0.0.1:9/v9'),
+      );
+    } finally {
+      closeDatabase(db);
+    }
+  });
 });

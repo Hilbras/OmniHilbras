@@ -66,6 +66,8 @@ function v4Prompts(rows: PromptRow[]): Array<Record<string, unknown>> {
 
 export function registerPromptRoutes(app: OpenAPIHono<AppEnv>, db: Database): void {
   app.get('/v1/prompts', (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const rows = listPrompts(db);
     return c.json({
       object: 'list' as const,
@@ -85,6 +87,8 @@ export function registerPromptRoutes(app: OpenAPIHono<AppEnv>, db: Database): vo
   });
 
   app.post('/v1/prompts', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readJson(c, v4PromptInput);
     if (!parsed.ok) return parsed.response;
     const name = parsed.value.name ?? parsed.value.id;
@@ -97,6 +101,8 @@ export function registerPromptRoutes(app: OpenAPIHono<AppEnv>, db: Database): vo
   });
 
   app.post('/v1/prompts/:id/activate', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const row = db.prepare('SELECT * FROM prompts WHERE id = ?').get(c.req.param('id')) as unknown as
       | PromptRow
       | undefined;
@@ -123,6 +129,8 @@ export function registerPromptRoutes(app: OpenAPIHono<AppEnv>, db: Database): vo
   });
 
   app.post('/v1/prompts/:id/render', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const row = db.prepare('SELECT * FROM prompts WHERE id = ?').get(c.req.param('id')) as unknown as
       | PromptRow
       | undefined;
@@ -141,6 +149,8 @@ export function registerPromptRoutes(app: OpenAPIHono<AppEnv>, db: Database): vo
   });
 
   app.delete('/v1/prompts/:id', (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     if (!deletePrompt(db, c.req.param('id'))) return fail(c, 'NOT_FOUND', 'Prompt not found.');
     return c.body(null, 204);
   });
@@ -343,15 +353,23 @@ export function registerMcpRoutes(
 }
 
 export function registerGuardrailRoutes(app: OpenAPIHono<AppEnv>, db: Database): void {
-  app.get('/v1/guardrails', (c) => c.json({ object: 'list' as const, data: listGuardrails(db) }));
+  app.get('/v1/guardrails', (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
+    return c.json({ object: 'list' as const, data: listGuardrails(db) });
+  });
 
   app.post('/v1/guardrails', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readJson(c, guardrailInputSchema);
     if (!parsed.ok) return parsed.response;
     return c.json(createGuardrail(db, parsed.value), 201);
   });
 
   app.patch('/v1/guardrails/:id', async (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     const parsed = await readJson(c, patchSchema);
     if (!parsed.ok) return parsed.response;
     if (!setGuardrailEnabled(db, c.req.param('id'), parsed.value.enabled)) {
@@ -361,6 +379,8 @@ export function registerGuardrailRoutes(app: OpenAPIHono<AppEnv>, db: Database):
   });
 
   app.delete('/v1/guardrails/:id', (c) => {
+    const denied = requireOwner(c);
+    if (denied) return denied;
     if (!deleteGuardrail(db, c.req.param('id'))) return fail(c, 'NOT_FOUND', 'Guardrail not found.');
     return c.body(null, 204);
   });

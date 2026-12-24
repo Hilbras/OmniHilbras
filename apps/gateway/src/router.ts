@@ -77,7 +77,10 @@ export function buildRouterFromConnections(
     let apiKey: string | undefined;
     let credential: ConnectionCredential | undefined;
     if (typeof sealed === 'string') {
-      credential = openConnectionCredential(vault, connection.id, sealed);
+      credential = openConnectionCredential(vault, connection.id, sealed, {
+        endpoint: (connection as Record<string, unknown>).endpoint,
+        endpointHash: (connection as Record<string, unknown>).credentialEndpointHash,
+      });
       if (!credential) continue;
       apiKey = credentialBearer(credential);
     }
