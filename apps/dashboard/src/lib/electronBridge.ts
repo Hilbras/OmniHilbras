@@ -183,6 +183,21 @@ type OmniDesktopBridge = {
     set: (patch: Partial<DesktopAppSettings>) => Promise<DesktopAppSettings>;
   };
   copy: (text: string) => Promise<boolean>;
+  appInfo?: () => Promise<{
+    version: string;
+    platform: string;
+    arch: string;
+    packaged: boolean;
+    electron?: string;
+    chrome?: string;
+    node?: string;
+  }>;
+  backup?: {
+    save: (content: string, filename: string) => Promise<{ saved: boolean; path?: string }>;
+  };
+  diagnostics?: {
+    export: () => Promise<{ path: string }>;
+  };
   restartGateway: () => Promise<boolean>;
   serverStatus: () => Promise<OmniDesktopServer>;
   startGateway: () => Promise<OmniDesktopServer>;
@@ -261,17 +276,35 @@ function adaptDesktop(desktop: OmniDesktopBridge): OmniBridge {
       isMaximized: () => desktop.windowControls.isMaximized(),
       onMaximized: (callback) => desktop.windowControls.onMaximized(callback),
     },
-    diagnostics: { export: async () => ({ path: '' }) },
-    backup: { save: async () => ({ saved: false }) },
-    appInfo: async () => ({
-      version: '',
-      platform: desktop.platform,
-      arch: '',
-      packaged: true,
-      electron: '',
-      chrome: '',
-      node: '',
-    }),
+    diagnostics: {
+      export: async () => (desktop.diagnostics ? desktop.diagnostics.export() : { path: '' }),
+    },
+    backup: {
+      save: async (content, filename) => (desktop.backup ? desktop.backup.save(content, filename) : { saved: false }),
+    },
+    appInfo: async () => {
+      if (desktop.appInfo) {
+        const info = await desktop.appInfo();
+        return {
+          version: info.version,
+          platform: info.platform,
+          arch: info.arch,
+          packaged: info.packaged,
+          electron: info.electron ?? '',
+          chrome: info.chrome ?? '',
+          node: info.node ?? '',
+        };
+      }
+      return {
+        version: '',
+        platform: desktop.platform,
+        arch: '',
+        packaged: true,
+        electron: '',
+        chrome: '',
+        node: '',
+      };
+    },
     clipboard: { writeText: (text) => desktop.copy(text) },
     openExternal: async (url) => {
       await desktop.openExternal(url);

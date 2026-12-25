@@ -4,8 +4,8 @@ Baseline: OmniHilbras **5.4.0** (`packages/providers/src/manifests`, 69 register
 vs 9router registry `/mnt/sda3/work/projects.old/9router/open-sse/providers/registry`
 (148 registry entries). The comparison is by registry `id`; names that differ but are the same
 product (e.g. `claude` vs `claude-code`, `xai` vs `grok`) are counted as missing and noted below.
-9router is a behaviour reference only — no code, tests or fixtures are imported (`PLAN.md` §6,
-`pnpm guard:no-9router` enforces it).
+9router is a behaviour reference only — no code, tests or fixtures are imported (`pnpm guard:no-9router`
+enforces the clean-room rule).
 
 Totals: **69 present**, **111 absent** (148 registry entries − 37 already covered by id).
 Note: some entries in 9router are non-LLM tools (audio, image, search, embeddings); they are

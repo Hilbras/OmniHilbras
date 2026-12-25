@@ -149,7 +149,8 @@ records a passing completion. No fixture exists for the ZCode coding-plan API-ke
 ## Not yet reimplemented
 
 The 9router-only provider families (OAuth/web-session executors and native protocols) are learned
-from behavior and rebuilt per `PLAN.md` §6, never imported. They are tracked here as they land.
+from behavior and rebuilt clean-room, never imported (no code, tests or fixtures; see
+`tools/oracle/guard-no-9router-imports.mjs`). They are tracked here as they land.
 
 ## Layout
 

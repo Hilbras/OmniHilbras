@@ -19,7 +19,7 @@ export default defineConfig({
       sidebar: [
         { label: 'Start', items: ['index', 'quickstart', 'operators'] },
         { label: 'Operating', items: ['backup'] },
-        { label: 'Prompting', items: ['token-saver', 'token-saver-plan'] },
+        { label: 'Prompting', items: ['token-saver'] },
       ],
     }),
   ],

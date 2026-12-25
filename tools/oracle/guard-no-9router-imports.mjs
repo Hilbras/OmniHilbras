@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Fails verify if the rebuild imports, vendors or depends on 9router.
- * 9router is a behavioral reference only; see PLAN.md section 6.
+ * 9router is a behavioral reference only: learn from behavior, rebuild clean-room.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';

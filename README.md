@@ -3,7 +3,7 @@
 Local AI gateway rebuilt from OmniHilbras v4.14.5, with 9router's provider breadth reimplemented
 from behavior — not imported.
 
-- Plan and phase log: [PLAN.md](./PLAN.md)
+- Plan and phase log: `.tmp/plans/` (local working notes, git-ignored — not shipped)
 - Provider coverage: [docs/provider-matrix.md](./docs/provider-matrix.md)
 - Portable backup (one file, merge import): [apps/docs/src/content/docs/backup.md](./apps/docs/src/content/docs/backup.md)
 - Token saver: [docs/token-saver.md](./docs/token-saver.md)
@@ -14,7 +14,7 @@ from behavior — not imported.
 
 ## Status
 
-Current: **5.8.0** (2026-12-24). Desktop installers are built under `apps/desktop/release`;
+Current: **5.8.1** (2026-12-25). Desktop installers are built under `apps/desktop/release`;
 signing is pending the items listed in [CHANGELOG.md](./CHANGELOG.md).
 
 | Phase | State |

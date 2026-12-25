@@ -26,12 +26,6 @@ const pages = [
       'What the gateway compresses before it sends a prompt, the per-request bypass, cache-safe sessions and the configuration surface.',
   },
   {
-    source: 'token-saver-plan.md',
-    target: 'token-saver-plan.md',
-    title: 'Token saver plan',
-    description: 'The design and build plan behind the token saver, what is implemented, and the deliberate deferrals.',
-  },
-  {
     source: 'provider-matrix.md',
     target: 'providers.md',
     title: 'Provider matrix',

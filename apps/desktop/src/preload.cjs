@@ -40,6 +40,13 @@ contextBridge.exposeInMainWorld('omniDesktop', {
     get: () => ipcRenderer.invoke('desktop:settings-get'),
     set: (patch) => ipcRenderer.invoke('desktop:settings-set', patch),
   },
+  appInfo: () => ipcRenderer.invoke('desktop:app-info'),
+  backup: {
+    save: (content, filename) => ipcRenderer.invoke('desktop:backup-save', content, filename),
+  },
+  diagnostics: {
+    export: () => ipcRenderer.invoke('desktop:diagnostics-export'),
+  },
   checkUpdates: () => ipcRenderer.invoke('desktop:check-updates'),
   updates: {
     getState: () => ipcRenderer.invoke('desktop:update-state'),

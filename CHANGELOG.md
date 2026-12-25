@@ -1,5 +1,43 @@
 # Changelog
 
+## 5.8.1 — 2026-12-25
+
+The desktop app's backup export and import now work. In 5.8.0 the dashboard exposed `backup.save`,
+`diagnostics.export` and `appInfo` on the preload bridge, but `main.mjs` registered no
+`ipcMain.handle` for `desktop:backup-save`, `desktop:diagnostics-export` or `desktop:app-info`. A
+click on **Export encrypted backup** in the desktop app reached the stubbed adapter and answered
+`{ saved: false }`, which the page reports as "Export cancelled." — the file was never written.
+Import was unaffected on the gateway side, but a backup exported in the desktop app could not be
+produced in the first place; the same missing handlers left **About → diagnostics** and the
+version card empty.
+
+- **Wired the three desktop handlers (`apps/desktop/src/ipc.mjs`, `updater.mjs`, `file-save.mjs`).**
+  `desktop:backup-save` writes the JSON through the native save dialog (or `OMNIHILBRAS_EXPORT_DIR`
+  when set, used by the smoke and end-to-end runs), owner-only (`0o600`), with the filename reduced to
+  a safe base name and a free name picked instead of clobbering an earlier export.
+  `desktop:diagnostics-export` writes the report (app/electron/node, server snapshot, settings,
+  updater state, data dir, gateway log tail) the same way. `desktop:app-info` returns the real
+  version, platform, arch and Electron/Chrome/Node versions.
+- **Renderer blob downloads get a path.** `session.defaultSession.on('will-download')` saves
+  renderer-initiated downloads (Request log Export) into the Downloads folder with a free name —
+  Electron's default save dialog could stay hidden behind the app on Wayland.
+- **The bridge adapter no longer stubs a missing capability silently.**
+  `apps/dashboard/src/lib/electronBridge.ts` calls the real preload methods when they exist and
+  keeps the old truthful fallback only for an older shell.
+- **Regression test: `apps/desktop/test/preload-parity.test.mjs`.** Every channel the preload calls
+  must have an `ipcMain` handler (and the main process must not handle a channel the preload never
+  exposes), plus a named check for the backup/diagnostics/app-info trio. It would have failed on
+  5.8.0's shipped snap and fails now if any of the three is dropped.
+- **Verified end-to-end in the real Electron app** (working tree, Xvfb + CDP): export wrote
+  `omnihilbras-backup-2026-12-25.json` (2,144 B) to the export dir; importing the live 46.8 MB
+  workspace backup through the same UI verified (56 connections, 4 keys, 31,674 usage rows,
+  29,741 spend entries) and merged it into a throwaway workspace with matching row counts.
+- **Also in this release (2026-12-25 housekeeping):** the 5.8.0 tree was split structurally so no
+  working file is a monolith (compat/oauth/mcp/token-saver/descriptor/kiro-conversation modules,
+  desktop `ipc.mjs` + `updater.mjs`, dashboard `lib/gateway/*` and `provider-detail/*`); all gates
+  green (`pnpm verify`), behaviour unchanged. `.tmp/` is git-ignored; plans live there; `AGENTS.md`
+  points at `.tmp/memory/` as the project memory. Version **5.8.1**.
+
 ## 5.8.0 — 2026-12-24
 
 Security remediation for the 2026-12-24 audit (`artifacts/security-audit-2026-12-24/`). The audit
