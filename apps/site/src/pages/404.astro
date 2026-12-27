@@ -1,16 +1,21 @@
 ---
 import Base from '../layouts/Base.astro';
+import PageShell from '../components/PageShell.astro';
 ---
-<Base title="Not found — OmniHilbras" description="The requested page does not exist. Start from the home page or open the quick-start documentation." noindex>
-  <section class="hero">
-    <div class="container">
-      <span class="eyebrow">404</span>
-      <h1>That page is not here.</h1>
-      <p class="lead">The link may be old. Start from the home page or the docs.</p>
-      <div class="grid grid-2" style="margin-top: 24px; max-width: 420px">
-        <a class="btn btn-gold" href="/">Home</a>
-        <a class="btn btn-ghost" href="/docs/">Docs</a>
-      </div>
+
+<Base
+  title="Page not found — OmniHilbras"
+  description="That page is not here. Start from the OmniHilbras home page or open the documentation to find what you need."
+  noindex
+>
+  <PageShell
+    eyebrow="404"
+    title="That page is not here."
+    lead="The route may have moved. Start from home, or open the documentation."
+  >
+    <div class="flex flex-wrap gap-3">
+      <a href="/" class="btn-gold">Back to home</a>
+      <a href="/docs/" class="btn-ghost">Documentation</a>
     </div>
-  </section>
+  </PageShell>
 </Base>

@@ -1,0 +1,57 @@
+---
+import Icon from './Icon.astro';
+
+const steps = [
+  {
+    number: '01',
+    icon: 'server',
+    title: 'Connect your providers',
+    body: 'Bring API keys for the services you already use, or start with a local Ollama endpoint.',
+  },
+  {
+    number: '02',
+    icon: 'workflow',
+    title: 'Define the policy',
+    body: 'Set a priority on each connection. The gateway serves them in order, skipping any that are unhealthy, rate-limited, or missing a credential.',
+  },
+  {
+    number: '03',
+    icon: 'code-2',
+    title: 'Ship one clean request',
+    body: 'Point your app at OmniHilbras and keep the same interface while the routing layer gets smarter.',
+  },
+];
+---
+
+<section id="how-it-works" class="border-y border-line bg-bg-soft/55">
+  <div class="mx-auto max-w-6xl px-5 py-16 sm:py-24">
+    <div class="mb-10 text-center">
+      <span class="eyebrow">How it works</span>
+      <h2 class="section-title mt-5">From provider sprawl to one clear path.</h2>
+      <p class="muted mx-auto mt-4 max-w-lg text-sm leading-relaxed">
+        OmniHilbras sits beside your app, not in the way of it. Start small and make the routing policy as expressive as
+        you need.
+      </p>
+    </div>
+
+    <div class="grid gap-4 md:grid-cols-3">
+      {
+        steps.map((step, index) => (
+          <article class="card lift relative p-6">
+            <div class="mb-8 flex items-center justify-between">
+              <span class="font-mono text-3xl font-bold text-gold/80">{step.number}</span>
+              <span class="grid h-9 w-9 place-items-center rounded-full border border-line-strong text-gold-text">
+                <Icon name={step.icon} className="h-4 w-4" />
+              </span>
+            </div>
+            <h3 class="font-semibold">{step.title}</h3>
+            <p class="muted mt-2.5 text-sm leading-relaxed">{step.body}</p>
+            {index < steps.length - 1 && (
+              <div aria-hidden="true" class="absolute -right-3 top-1/2 hidden h-px w-6 bg-gold/45 md:block" />
+            )}
+          </article>
+        ))
+      }
+    </div>
+  </div>
+</section>

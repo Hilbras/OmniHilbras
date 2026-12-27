@@ -1,82 +1,82 @@
 ---
 import Base from '../layouts/Base.astro';
+import ClosingCta from '../components/ClosingCta.astro';
+import DocsSection from '../components/DocsSection.astro';
+import HowItWorks from '../components/HowItWorks.astro';
+import Icon from '../components/Icon.astro';
+import LogoStrip from '../components/LogoStrip.astro';
+import ObservabilitySection from '../components/ObservabilitySection.astro';
+import ProductSection from '../components/ProductSection.astro';
+import RoutePreview from '../components/RoutePreview.astro';
+import site from '../../package.json';
 
-const features = [
-  {
-    title: 'Provider routing',
-    body: 'OpenAI, Anthropic, Gemini and OpenAI-compatible APIs behind one model namespace, with health and failover.',
-  },
-  {
-    title: 'Spend control',
-    body: 'Per-key monthly budgets and an append-only ledger; refusals happen before the provider is called.',
-  },
-  {
-    title: 'Encrypted state',
-    body: 'Argon2id keys, per-record AES-256-GCM envelopes and 0600 keyfiles. Credentials never sit in plaintext.',
-  },
-  {
-    title: 'Guardrails and MCP',
-    body: 'Request policies and outbound MCP tools with an explicit server registry and bounded results.',
-  },
-  {
-    title: 'Local dashboard',
-    body: 'The v4 design system, local-only and noindex, authenticated by a per-launch dashboard token.',
-  },
-  {
-    title: 'CLI and desktop',
-    body: 'A zero-dependency launcher and an Electron shell with a tray, autostart and update consent.',
-  },
-];
+const version = site.version;
 ---
+
 <Base
-  title="OmniHilbras — local AI gateway"
-  description="One OpenAI-compatible endpoint for many AI providers, with spend budgets, API keys, guardrails, MCP tools and encrypted local state."
+  title="OmniHilbras — One route to every model"
+  description="A self-hostable AI gateway for intelligent routing, automatic fallback, and one clean OpenAI-compatible API."
 >
-  <section class="hero">
-    <div class="container">
-      <span class="eyebrow">Local-first · v5</span>
-      <h1>Your AI gateway.<br />On your machine.</h1>
-      <p class="lead">
-        One OpenAI-compatible endpoint for every provider you use. Route, budget, encrypt and observe model
-        traffic without sending your prompts through a middleman.
-      </p>
-      <div class="grid grid-2" style="margin-top: 28px; max-width: 520px">
-        <a class="btn btn-gold" href="/download/">Install OmniHilbras</a>
-        <a class="btn btn-ghost" href="/docs/">Read the docs</a>
-      </div>
-    </div>
-  </section>
-
-  <section class="section">
-    <div class="container">
-      <h2>Everything between your client and the model</h2>
-      <p class="lead">The boring, important parts: routing, keys, budgets, encryption and observability.</p>
-      <div class="grid grid-3" style="margin-top: 24px">
-        {
-          features.map((feature) => (
-            <article class="card">
-              <h3>{feature.title}</h3>
-              <p class="muted">{feature.body}</p>
-            </article>
-          ))
-        }
-      </div>
-    </div>
-  </section>
-
-  <section class="section">
-    <div class="container grid grid-2">
-      <div>
-        <h2>One endpoint, no SDK</h2>
-        <p class="lead">
-          Point any OpenAI-compatible client at the local gateway. The same API key, budget and guardrail rules
-          apply to every model behind it.
+  <section class="relative overflow-hidden border-b border-line/70">
+    <div aria-hidden="true" class="bg-glow slow-drift absolute inset-x-0 top-0 h-[620px] opacity-70"></div>
+    <div aria-hidden="true" class="grid-wash absolute inset-x-0 top-0 h-[620px] opacity-35"></div>
+    <div class="relative mx-auto max-w-6xl px-5 pb-16 pt-16 sm:pb-24 sm:pt-24">
+      <div class="text-center">
+        <span class="eyebrow">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          Self-hosted AI infrastructure · v{version}
+        </span>
+        <h1
+          class="mx-auto mt-6 max-w-4xl text-[clamp(42px,8vw,76px)] font-extrabold leading-[0.98] tracking-[-0.055em]"
+        >
+          One route to <span class="gold-text">every model.</span>
+        </h1>
+        <p class="muted mx-auto mt-6 max-w-2xl text-base leading-relaxed sm:text-lg">
+          OmniHilbras is the intelligent gateway between your applications and the model providers you choose. One clean
+          endpoint, smarter routing, fewer surprises.
         </p>
+        <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
+          <a href="/download/" class="btn-gold">
+            Get started
+            <Icon name="arrow-right" className="h-4 w-4" />
+          </a>
+          <a href="#how-it-works" class="btn-ghost">See how it works</a>
+          <a
+            href="https://github.com/Hilbras/OmniHilbras"
+            target="_blank"
+            rel="noreferrer"
+            class="btn-ghost"
+          >
+            <Icon name="star" className="h-4 w-4" />
+            Star on GitHub
+          </a>
+        </div>
+        <div
+          class="muted mt-7 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 font-mono text-[10px] uppercase tracking-[0.12em]"
+        >
+          <span class="flex items-center gap-1.5">
+            <Icon name="check-circle-2" className="h-3 w-3 text-gold" />Provider agnostic
+          </span>
+          <span class="flex items-center gap-1.5">
+            <Icon name="check-circle-2" className="h-3 w-3 text-gold" />BYOK by default
+          </span>
+          <span class="flex items-center gap-1.5">
+            <Icon name="check-circle-2" className="h-3 w-3 text-gold" />Self-hostable
+          </span>
+        </div>
       </div>
-      <pre>curl http://127.0.0.1:20138/v1/chat/completions \
-  -H "Authorization: Bearer $OMNIHILBRAS_KEY" \
-  -H "Content-Type: application/json" \
-  -d '&#123;"model":"oh/gpt-4o","messages":[&#123;"role":"user","content":"hello"&#125;]&#125;'</pre>
+
+      <div class="mx-auto mt-12 max-w-4xl sm:mt-16">
+        <RoutePreview />
+      </div>
     </div>
+    <div class="hairline"></div>
   </section>
+
+  <LogoStrip />
+  <ProductSection />
+  <HowItWorks />
+  <DocsSection />
+  <ObservabilitySection />
+  <ClosingCta />
 </Base>

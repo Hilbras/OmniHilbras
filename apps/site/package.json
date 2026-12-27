@@ -13,5 +13,9 @@
     "@astrojs/starlight": "^0.43.2",
     "@omnihilbras/design": "workspace:*",
     "astro": "^5.18.2"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "tailwindcss": "^4.3.5"
   }
 }

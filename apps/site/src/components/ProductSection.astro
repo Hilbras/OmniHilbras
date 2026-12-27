@@ -1,0 +1,82 @@
+---
+import Icon from './Icon.astro';
+
+const features = [
+  {
+    icon: 'network',
+    label: 'Unified surface',
+    title: 'One endpoint. Every model.',
+    body: 'Keep your application code stable while providers, models, and regions change underneath it.',
+    detail: 'OpenAI-compatible by default',
+  },
+  {
+    icon: 'sliders-horizontal',
+    label: 'Priority routing',
+    title: 'You choose the order.',
+    body: 'Set a priority on each connection and the gateway serves them in that order, skipping any that are unhealthy, rate-limited, or missing a credential.',
+    detail: 'Deterministic, with health-aware failover',
+  },
+  {
+    icon: 'shield-check',
+    label: 'Resilient by design',
+    title: 'Fail over before users notice.',
+    body: 'Health checks, retries, and graceful fallback keep a slow provider from becoming a broken product.',
+    detail: 'Automatic recovery paths',
+  },
+];
+---
+
+<section id="product" class="mx-auto max-w-6xl px-5 py-16 sm:py-24">
+  <div class="text-center">
+    <span class="eyebrow">
+      <span class="eyebrow-dot" aria-hidden="true"></span>
+      A calmer model layer
+    </span>
+    <h2 class="section-title mx-auto mt-5 max-w-2xl">Keep control of the route.</h2>
+    <p class="muted mx-auto mt-4 max-w-xl text-sm leading-relaxed sm:text-base">
+      OmniHilbras turns provider choice into an intentional product decision—not a config file written in a hurry.
+    </p>
+  </div>
+
+  <div class="mt-10 grid gap-4 md:grid-cols-3">
+    {
+      features.map((feature) => (
+        <article class="card lift group relative overflow-hidden p-6">
+          <div class="mb-8 flex items-center justify-between">
+            <span class="grid h-10 w-10 place-items-center rounded-xl border border-gold/25 bg-gold-soft text-gold-text">
+              <Icon name={feature.icon} className="h-5 w-5" />
+            </span>
+            <span class="mono-label transition-colors group-hover:text-gold-text">{feature.label}</span>
+          </div>
+          <h3 class="text-lg font-semibold tracking-[-0.02em]">{feature.title}</h3>
+          <p class="muted mt-3 text-sm leading-relaxed">{feature.body}</p>
+          <div class="mt-6 flex items-center gap-2 border-t border-line pt-4 text-[11px] text-muted">
+            <Icon name="check-circle-2" className="h-3.5 w-3.5 text-gold" />
+            {feature.detail}
+          </div>
+          <div
+            aria-hidden="true"
+            class="absolute -right-12 -bottom-12 h-32 w-32 rounded-full bg-gold-soft opacity-0 blur-2xl transition-opacity group-hover:opacity-100"
+          >
+          </div>
+        </article>
+      ))
+    }
+  </div>
+
+  <div
+    class="mt-5 flex flex-col items-start justify-between gap-4 rounded-2xl border border-gold/25 bg-gold-soft/60 px-5 py-4 sm:flex-row sm:items-center sm:px-6"
+  >
+    <div class="flex items-start gap-3">
+      <Icon name="lock-keyhole" className="mt-0.5 h-4 w-4 shrink-0 text-gold-text" />
+      <div>
+        <p class="text-sm font-semibold">Your infrastructure stays yours.</p>
+        <p class="muted mt-1 text-xs">Self-host the gateway, keep your keys, and choose exactly where requests run.</p>
+      </div>
+    </div>
+    <a href="#start" class="btn-quiet shrink-0 text-gold-text">
+      See the principles
+      <Icon name="arrow-right" className="h-3.5 w-3.5" />
+    </a>
+  </div>
+</section>

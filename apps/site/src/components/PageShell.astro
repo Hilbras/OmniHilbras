@@ -1,0 +1,25 @@
+---
+interface Props {
+  eyebrow: string;
+  title: string;
+  lead: string;
+}
+
+const { eyebrow, title, lead } = Astro.props;
+---
+
+<div class="relative overflow-hidden border-b border-line/70">
+  <div aria-hidden="true" class="bg-glow slow-drift absolute inset-x-0 top-0 h-[460px] opacity-60"></div>
+  <div aria-hidden="true" class="grid-wash absolute inset-x-0 top-0 h-[460px] opacity-30"></div>
+  <div class="relative mx-auto max-w-4xl px-5 pb-16 pt-14 sm:pb-24 sm:pt-20">
+    <a href="/" class="muted inline-flex items-center gap-1.5 text-xs transition-colors hover:text-gold-text">
+      ← Back to home
+    </a>
+    <header class="mt-8 max-w-3xl">
+      <span class="eyebrow">{eyebrow}</span>
+      <h1 class="section-title mt-5">{title}</h1>
+      <p class="muted mt-4 max-w-2xl text-sm leading-relaxed sm:text-base">{lead}</p>
+    </header>
+    <div class="mt-10 space-y-5"><slot /></div>
+  </div>
+</div>

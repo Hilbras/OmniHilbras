@@ -1,0 +1,36 @@
+---
+const providers = ['OpenAI', 'Anthropic', 'Google', 'Mistral', 'Groq', 'Ollama', 'OpenRouter', 'DeepSeek'];
+const marquee = [...providers, ...providers];
+---
+
+<section class="overflow-hidden border-b border-line bg-bg-soft/60 py-8" aria-label="Supported providers">
+  <p class="muted text-center text-[10px] font-semibold tracking-[0.18em] uppercase">
+    Bring the providers you already trust
+  </p>
+  <div class="relative mt-5 overflow-hidden">
+    <div
+      aria-hidden="true"
+      class="pointer-events-none absolute inset-y-0 left-0 z-10 w-20"
+      style="background-image: linear-gradient(to right, var(--bg-soft), transparent)"
+    >
+    </div>
+    <div
+      aria-hidden="true"
+      class="pointer-events-none absolute inset-y-0 right-0 z-10 w-20"
+      style="background-image: linear-gradient(to left, var(--bg-soft), transparent)"
+    >
+    </div>
+    <div class="marquee flex w-max items-center gap-10 sm:gap-14">
+      {
+        marquee.map((provider, index) => (
+          <span class="muted flex items-center gap-2 text-sm font-semibold">
+            <span class="grid h-5 w-5 place-items-center rounded-md border border-line-strong bg-surface font-mono text-[9px] text-gold-text">
+              {provider.slice(0, 1)}
+            </span>
+            {provider}
+          </span>
+        ))
+      }
+    </div>
+  </div>
+</section>

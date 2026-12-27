@@ -1,16 +1,91 @@
-<footer>
-  <div class="container footer-grid">
-    <div>
-      <p class="brand">Omni<span class="muted">Hilbras</span></p>
-      <p class="muted">Local AI gateway. Your keys, your machine.</p>
+---
+const groups = [
+  {
+    title: 'Explore',
+    links: [
+      ['/', 'Home'],
+      ['/#product', 'Product'],
+      ['/docs/', 'Documentation'],
+      ['/download/', 'Download'],
+      ['/docs/quickstart/', 'Quick start'],
+    ],
+  },
+  {
+    title: 'Company',
+    links: [
+      ['/about/', 'About'],
+      ['/pricing/', 'Pricing'],
+      ['/changelog/', 'Changelog'],
+      ['/security/', 'Security'],
+      ['/privacy/', 'Privacy'],
+    ],
+  },
+  {
+    title: 'Build',
+    links: [
+      ['/download/', 'Get started'],
+      ['/docs/', 'API reference'],
+      ['/#observability', 'Observability'],
+      ['https://github.com/Hilbras/OmniHilbras', 'GitHub'],
+    ],
+  },
+];
+---
+
+<footer class="relative border-t border-line">
+  <div class="mx-auto grid max-w-6xl gap-10 px-5 py-12 sm:grid-cols-2 lg:grid-cols-4">
+    <div class="max-w-xs">
+      <a href="/" class="flex items-center gap-2.5 text-[15px] font-semibold tracking-tight">
+        <img src="/favicon.svg" alt="" width="28" height="28" class="h-7 w-7 shrink-0" />
+        <span>
+          Omni<span class="muted font-normal">Hilbras</span>
+        </span>
+      </a>
+      <p class="muted mt-3 text-[13px] leading-relaxed">
+        One intelligent route between your applications and every model provider.
+      </p>
+      <a href="/download/" class="btn-gold mt-5 !px-3.5 !py-2 !text-[13px]">
+        Start building
+      </a>
     </div>
-    <nav class="footer-links" aria-label="Footer">
-      <a href="/docs/">Docs</a>
-      <a href="/download/">Download</a>
-      <a href="/security/">Security</a>
-      <a href="/privacy/">Privacy</a>
-      <a href="/changelog/">Changelog</a>
-    </nav>
-    <p class="muted">© {new Date().getFullYear()} Hilbras</p>
+
+    {
+      groups.map((group) => (
+        <div>
+          <h2 class="mono-label">{group.title}</h2>
+          <ul class="mt-4 space-y-2.5 text-sm">
+            {group.links.map(([href, label]) => (
+              <li>
+                <a
+                  href={href}
+                  class="footer-link"
+                  {...(href.startsWith('http') ? { target: '_blank', rel: 'noreferrer' } : {})}
+                >
+                  {label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))
+    }
+
+    <div>
+      <h2 class="mono-label">Built for</h2>
+      <p class="muted mt-4 max-w-[190px] text-sm leading-relaxed">
+        Developers who want choice without operational chaos.
+      </p>
+      <div class="mt-4 flex items-center gap-2 text-gold-text">
+        <span class="h-1.5 w-1.5 rounded-full bg-gold" aria-hidden="true"></span>
+        <span class="font-mono text-[11px]">Local-first · BYOK</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="border-t border-line">
+    <div class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-5 py-5 text-xs sm:flex-row">
+      <span class="muted">© 2026 OmniHilbras</span>
+      <span class="muted font-mono">One route. Every model.</span>
+    </div>
   </div>
 </footer>

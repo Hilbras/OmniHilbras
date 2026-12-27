@@ -1,0 +1,41 @@
+---
+import Icon from './Icon.astro';
+---
+
+<section id="start" class="mx-auto max-w-6xl px-5 py-16 sm:py-24">
+  <div class="card relative overflow-hidden px-6 py-12 text-center sm:px-10 sm:py-16">
+    <div
+      aria-hidden="true"
+      class="pointer-events-none absolute inset-x-0 -top-32 h-64 opacity-60 blur-3xl"
+      style="background: radial-gradient(ellipse, var(--glow), transparent 70%)"
+    >
+    </div>
+    <div class="relative">
+      <span class="eyebrow">Local-first by design</span>
+      <h2 class="section-title mx-auto mt-5 max-w-2xl">
+        Keep your options <span class="gold-text">open.</span>
+      </h2>
+      <p class="muted mx-auto mt-4 max-w-lg text-sm leading-relaxed sm:text-base">
+        OmniHilbras is built for teams that want more leverage from every model without giving up control of the stack.
+      </p>
+      <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
+        <a href="#docs" class="btn-gold">
+          Explore the API shape
+          <Icon name="arrow-up-right" className="h-4 w-4" />
+        </a>
+        <a href="#how-it-works" class="btn-ghost">See how it works</a>
+      </div>
+      <div class="muted mt-7 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 font-mono text-[10px]">
+        <span class="flex items-center gap-1.5">
+          <Icon name="sparkles" className="h-3 w-3 text-gold" />Local-first
+        </span>
+        <span class="flex items-center gap-1.5">
+          <Icon name="lock-keyhole" className="h-3 w-3 text-gold" />BYOK
+        </span>
+        <span class="flex items-center gap-1.5">
+          <Icon name="braces" className="h-3 w-3 text-gold" />Developer-friendly
+        </span>
+      </div>
+    </div>
+  </div>
+</section>

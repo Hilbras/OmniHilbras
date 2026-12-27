@@ -1,0 +1,198 @@
+---
+import Icon from './Icon.astro';
+
+type Route = {
+  id: string;
+  label: string;
+  provider: string;
+  model: string;
+  color: string;
+  initial: string;
+  logo?: string;
+  tile?: string;
+};
+
+const routes: Route[] = [
+  {
+    id: 'auto',
+    label: 'Auto',
+    provider: 'Best available',
+    model: 'claude-sonnet-4 · gemini-2.5-pro',
+    color: '#e2bd52',
+    initial: 'A',
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic',
+    provider: 'Anthropic',
+    model: 'claude-sonnet-4',
+    color: '#d97757',
+    initial: 'C',
+    logo: '/providers/anthropic.png',
+    tile: '#15130e',
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    provider: 'OpenAI',
+    model: 'gpt-4.1-mini',
+    color: '#6fdb9b',
+    initial: 'O',
+    logo: '/providers/openai.png',
+    tile: '#15130e',
+  },
+  {
+    id: 'local',
+    label: 'Local',
+    provider: 'Ollama',
+    model: 'qwen3-coder',
+    color: '#83b7ff',
+    initial: 'L',
+    logo: '/providers/ollama.png',
+    tile: '#ffffff',
+  },
+];
+---
+
+<div class="route-panel overflow-hidden rounded-2xl border border-line">
+  <div class="flex items-center justify-between border-b border-line/80 px-4 py-3 sm:px-5">
+    <div class="flex min-w-0 items-center gap-2.5">
+      <span
+        class="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-gold/30 bg-gold-soft text-[13px] text-gold-text"
+        aria-hidden="true"
+      >
+        ◈
+      </span>
+      <div class="min-w-0">
+        <p class="truncate font-mono text-[11px] font-medium tracking-wide">omnihilbras / gateway</p>
+        <p class="muted mt-0.5 truncate text-[10px]">how a route is chosen</p>
+      </div>
+    </div>
+    <div
+      class="flex shrink-0 items-center gap-2 rounded-full border border-line-strong bg-surface-2 px-2.5 py-1 font-mono text-[10px] text-muted"
+    >
+      illustration
+    </div>
+  </div>
+
+  <div class="grid gap-5 p-4 sm:p-5 lg:grid-cols-[1fr_0.72fr_1fr] lg:items-center lg:gap-4">
+    <div class="rounded-xl border border-line bg-bg-soft/80 p-4">
+      <div class="mb-4 flex items-center justify-between">
+        <span class="mono-label">incoming request</span>
+      </div>
+      <div class="space-y-3 font-mono text-[11px] leading-relaxed">
+        <p>
+          <span class="code-muted">POST</span> <span class="text-gold-text">/v1/chat/completions</span>
+        </p>
+        <p>
+          <span class="code-muted">model</span> <span class="text-gold-text" data-active-model>auto</span>
+        </p>
+        <p>
+          <span class="code-muted">stream</span> <span class="text-gold-text">true</span>
+        </p>
+      </div>
+      <div class="mt-4 flex items-center gap-2 border-t border-line/70 pt-3 text-[11px] text-muted">
+        <Icon name="shield-check" className="h-3.5 w-3.5 text-success" />
+        <span>keys stay on your server</span>
+      </div>
+    </div>
+
+    <div class="relative hidden min-h-[170px] flex-col items-center justify-center lg:flex" aria-label="Routing path">
+      <div class="absolute left-1/2 top-5 h-[calc(100%-40px)] w-px -translate-x-1/2 bg-line-strong/70"></div>
+      <div class="relative z-10 grid h-8 w-8 place-items-center rounded-full border border-gold/40 bg-bg text-gold-text">
+        <Icon name="circle-dot" className="h-4 w-4" />
+      </div>
+      <div class="route-line absolute left-1/2 top-1/2 h-px w-[78%] -translate-x-1/2"></div>
+      <span class="route-dot absolute h-2.5 w-2.5 rounded-full bg-gold" style="left: 29%; top: 25%; animation-delay: 0ms"></span>
+      <span class="route-dot absolute h-2.5 w-2.5 rounded-full bg-gold" style="left: 50%; top: 49%; animation-delay: 420ms"></span>
+      <span class="route-dot absolute h-2.5 w-2.5 rounded-full bg-gold" style="left: 71%; top: 73%; animation-delay: 840ms"></span>
+      <span class="mono-label absolute bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap">priority order</span>
+    </div>
+
+    {
+      routes.map((route, index) => (
+        <div
+          class="route-panel-state rounded-xl border border-line bg-bg-soft/80 p-4"
+          data-route-panel={route.id}
+          aria-live={index === 0 ? 'polite' : undefined}
+          hidden={index !== 0}
+        >
+          <div class="mb-4 flex items-center justify-between">
+            <span class="mono-label">selected route</span>
+            <span class="hidden shrink-0 font-mono text-[10px] text-success min-[360px]:inline">200 OK</span>
+          </div>
+          <div class="flex items-center gap-3">
+            <span
+              class="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-full border text-xs font-bold"
+              style={{
+                borderColor: `${route.color}35`,
+                ...(route.tile ? { backgroundColor: route.tile } : {}),
+                color: route.color,
+              }}
+              aria-hidden="true"
+            >
+              {route.logo ? (
+                <img src={route.logo} alt="" class="h-[68%] w-[68%] object-contain" draggable="false" />
+              ) : (
+                route.initial
+              )}
+            </span>
+            <div class="min-w-0">
+              <p class="truncate text-sm font-semibold">{route.provider}</p>
+              <p class="truncate font-mono text-[10px] text-muted">{route.model}</p>
+            </div>
+            <Icon name="check" className="ml-auto h-4 w-4 shrink-0 text-success" />
+          </div>
+          <div class="mt-4 grid grid-cols-2 gap-2">
+            <div class="rounded-lg border border-line bg-surface px-3 py-2.5">
+              <span class="mono-label block">latency</span>
+              <strong class="mt-1 block font-mono text-xs">measured per request</strong>
+            </div>
+            <div class="rounded-lg border border-line bg-surface px-3 py-2.5">
+              <span class="mono-label block">policy</span>
+              <strong class="mt-1 block font-mono text-xs">pinned provider</strong>
+            </div>
+          </div>
+        </div>
+      ))
+    }
+  </div>
+
+  <div class="border-t border-line/80 px-4 py-3 sm:px-5">
+    <div class="mb-2 flex items-center justify-between gap-3">
+      <span class="mono-label">choose a policy to preview</span>
+      <span class="muted hidden font-mono text-[10px] sm:inline">click a provider</span>
+    </div>
+    <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      {
+        routes.map((route, index) => (
+          <button
+            type="button"
+            data-route-button={route.id}
+            data-model-label={route.id === 'auto' ? 'auto' : route.label.toLowerCase()}
+            aria-pressed={index === 0 ? 'true' : 'false'}
+            class="route-choice flex items-center gap-2 rounded-lg px-2.5 py-2 text-left"
+          >
+            <span
+              class="grid h-5 w-5 shrink-0 place-items-center overflow-hidden rounded-md border text-[8px] font-bold"
+              style={{
+                borderColor: `${route.color}35`,
+                ...(route.tile ? { backgroundColor: route.tile } : {}),
+                color: route.color,
+              }}
+              aria-hidden="true"
+            >
+              {route.logo ? (
+                <img src={route.logo} alt="" class="h-[68%] w-[68%] object-contain" draggable="false" />
+              ) : (
+                route.initial
+              )}
+            </span>
+            <span class="min-w-0 truncate text-[11px] font-medium">{route.label}</span>
+            <Icon name="chevron-right" className="route-check-icon ml-auto h-3 w-3 shrink-0" />
+          </button>
+        ))
+      }
+    </div>
+  </div>
+</div>

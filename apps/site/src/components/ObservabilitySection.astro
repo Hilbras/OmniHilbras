@@ -1,0 +1,48 @@
+---
+import Icon from './Icon.astro';
+
+const points = [
+  {
+    icon: 'fingerprint',
+    title: 'A request id on every response',
+    body: 'Every reply carries gateway.requestId, and the providers that were tried before it.',
+  },
+  {
+    icon: 'activity',
+    title: 'Named reasons, never generic errors',
+    body: 'A skip is one of unhealthy, rate-limited, no-credential, no-models or disabled — not a silent fallback.',
+  },
+  {
+    icon: 'gauge',
+    title: 'Health that changes routing',
+    body: 'Connections are polled; consecutive failures mark one unhealthy and routing stops choosing it, recording why.',
+  },
+];
+---
+
+<section id="observability" class="border-y border-line bg-bg-soft/55">
+  <div class="mx-auto grid max-w-6xl items-center gap-10 px-5 py-16 sm:py-24 lg:grid-cols-[0.78fr_1.22fr] lg:gap-16">
+    <div>
+      <span class="eyebrow">No black box</span>
+      <h2 class="section-title mt-5">See the decision, not just the answer.</h2>
+      <p class="muted mt-4 text-sm leading-relaxed sm:text-base">
+        Every response says which provider served it, under which request id, and what was tried before it. When a request
+        fails, the reason is named rather than swallowed — and when a provider is skipped, the skip has a reason too.
+        OmniHilbras makes routing observable by default.
+      </p>
+      <div class="mt-7 space-y-4">
+        {
+          points.map((point) => (
+            <div class="flex gap-3">
+              <Icon name={point.icon} className="mt-0.5 h-4 w-4 shrink-0 text-gold-text" />
+              <div>
+                <p class="text-sm font-semibold">{point.title}</p>
+                <p class="muted mt-1 text-xs leading-relaxed">{point.body}</p>
+              </div>
+            </div>
+          ))
+        }
+      </div>
+    </div>
+  </div>
+</section>

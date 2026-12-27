@@ -1,35 +1,81 @@
 ---
 import Base from '../layouts/Base.astro';
+import Icon from '../components/Icon.astro';
+import PageShell from '../components/PageShell.astro';
+
+const github = 'https://github.com/Hilbras/OmniHilbras';
+const pillars = [
+  {
+    icon: 'server',
+    title: 'Loopback',
+    body: 'The gateway binds to 127.0.0.1 by default. A non-loopback host is refused unless explicitly configured.',
+  },
+  {
+    icon: 'lock-keyhole',
+    title: 'Vault',
+    body: 'Provider credentials live in an encrypted local vault, never in localStorage or a cookie.',
+  },
+  {
+    icon: 'shield-check',
+    title: 'Honest failures',
+    body: 'A provider check that cannot run is reported as skipped, not as a successful verification.',
+  },
+];
 ---
+
 <Base
   title="Security — OmniHilbras"
-  description="How OmniHilbras protects credentials and traffic: loopback-only gateway, envelope encryption, hashed keys and a guarded supply chain."
+  description="How OmniHilbras protects credentials and traffic: a loopback gateway, an encrypted local vault, hashed API keys and explicit provider boundaries."
 >
-  <section class="hero">
-    <div class="container">
-      <span class="eyebrow">Security</span>
-      <h1>Credentials stay on your machine.</h1>
-      <p class="lead">The gateway binds loopback, signs dashboard calls with a per-launch token, and seals every stored credential before it touches SQLite.</p>
+  <PageShell
+    eyebrow="Security"
+    title="Local surface, narrow boundaries."
+    lead="The gateway is designed to run on loopback, keep credentials out of browser storage, and fail closed when a request cannot be verified."
+  >
+    <div class="grid gap-4 sm:grid-cols-3">
+      {
+        pillars.map((pillar) => (
+          <div class="card p-5">
+            <Icon name={pillar.icon} className="h-4 w-4 text-gold-text" />
+            <h2 class="mt-3 text-sm font-semibold">{pillar.title}</h2>
+            <p class="muted mt-1.5 text-xs leading-relaxed">{pillar.body}</p>
+          </div>
+        ))
+      }
     </div>
-  </section>
-  <section class="section">
-    <div class="container grid grid-2">
-      <article class="card">
-        <h2>At rest</h2>
-        <p class="muted">Argon2id (scrypt fallback) derives a KEK. Each record gets a random DEK wrapped by the KEK, and AES-256-GCM binds the record id as AAD.</p>
-      </article>
-      <article class="card">
-        <h2>In transit</h2>
-        <p class="muted">TLS to providers with certificate validation, host-header rebinding checks, exact CORS allowlists and SSRF guards on provider URLs.</p>
-      </article>
-      <article class="card">
-        <h2>API keys</h2>
-        <p class="muted">Random 32-byte keys are stored only as SHA-256 hashes. Viewer keys are read-only; budgets are enforced before dispatch.</p>
-      </article>
-      <article class="card">
-        <h2>Supply chain</h2>
-        <p class="muted">Frozen lockfile, allowlisted build scripts, dependency audit, SBOM and signed release artifacts (release phase).</p>
-      </article>
-    </div>
-  </section>
+
+    <section class="card p-6">
+      <h2 class="text-lg font-semibold tracking-[-0.02em]">Reporting a vulnerability</h2>
+      <div class="muted mt-3 space-y-3 text-sm leading-relaxed">
+        <p>
+          Do not open a public issue with a live key or an exploit. Use GitHub's private vulnerability reporting on the
+          repository, or read
+          <a
+            class="text-gold-text hover:underline"
+            href={`${github}/blob/main/SECURITY.md`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            SECURITY.md
+          </a>
+          for the current contact path.
+        </p>
+        <p>
+          Provider credentials and gateway keys belong in the local vault or a local environment variable. Never paste them
+          into an issue, a commit, or a chat message.
+        </p>
+      </div>
+    </section>
+
+    <section class="card p-6">
+      <h2 class="text-lg font-semibold tracking-[-0.02em]">What leaves the machine</h2>
+      <div class="muted mt-3 space-y-3 text-sm leading-relaxed">
+        <p>
+          Only the provider request you asked for. The dashboard and gateway do not send telemetry. The marketing site is
+          static and does not run analytics scripts. The hosting provider may keep standard access logs for the site
+          itself.
+        </p>
+      </div>
+    </section>
+  </PageShell>
 </Base>

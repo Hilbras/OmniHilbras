@@ -1,43 +1,100 @@
 ---
 import Base from '../layouts/Base.astro';
+import Icon from '../components/Icon.astro';
+import PageShell from '../components/PageShell.astro';
+import site from '../../package.json';
+
+const version = site.version;
+const github = 'https://github.com/Hilbras/OmniHilbras';
+const quickStart = `curl http://127.0.0.1:20138/v1/chat/completions \\
+  -H "Authorization: Bearer $OMNIHILBRAS_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "gpt-4o-mini",
+    "messages": [{ "role": "user", "content": "Hello" }]
+  }'`;
+const configuration = `OMNIHILBRAS_PORT=20138
+OMNIHILBRAS_TOKEN_SAVER=1
+OMNIHILBRAS_DATA_DIR=~/.config/omnihilbras`;
+const endpoints = [
+  ['POST /v1/chat/completions', 'chat, streaming and tool calls through the selected provider.'],
+  ['POST /v1/messages', 'Anthropic Messages compatibility on the same provider connections.'],
+  ['POST /v1/responses', 'OpenAI Responses compatibility with tool calls and streams.'],
+  ['GET /v1/models', 'the saved models of enabled, credentialed connections.'],
+  ['GET /v1/usage', 'one row per request: tokens, cache, latency and cost.'],
+  ['GET /health', 'gateway and provider health, with a reason for every unavailable provider.'],
+];
 ---
+
 <Base
-  title="OmniHilbras docs — quick start"
-  description="Install OmniHilbras, start the gateway, mint an API key and call the OpenAI-compatible endpoint in a few minutes."
+  title="Documentation — OmniHilbras"
+  description="OmniHilbras documentation: start the local gateway, call the OpenAI-compatible API, configure token saving and connect providers."
 >
-  <section class="hero">
-    <div class="container">
-      <span class="eyebrow">Docs</span>
-      <h1>Quick start</h1>
-      <p class="lead">One install, one gateway, one endpoint. The dashboard token and owner key are printed on first start.</p>
-    </div>
-  </section>
-  <section class="section">
-    <div class="container grid grid-2">
-      <div>
-        <h2>Install and start</h2>
-        <pre>npm install -g @hilbras/omnihilbras
-omnihilbras start
-omnihilbras status</pre>
+  <PageShell
+    eyebrow={`Documentation · v${version}`}
+    title="One local endpoint for every provider."
+    lead="The gateway speaks the OpenAI chat-completions shape and adds health-aware routing, failover and token accounting. Point an existing client at loopback and keep the interface it already knows."
+  >
+    <section class="card p-6">
+      <h2 class="text-lg font-semibold tracking-[-0.02em]">Quick start</h2>
+      <div class="muted mt-3 space-y-3 text-sm leading-relaxed">
+        <p>Start the desktop app or run the gateway on its own, then send an OpenAI-compatible request:</p>
+        <pre class="overflow-x-auto rounded-xl border border-line bg-bg-soft p-4 font-mono text-[11px] leading-relaxed text-text">
+          <code>{quickStart}</code>
+        </pre>
+        <p>
+          When API-key enforcement is off, the <code class="font-mono">Authorization</code> header is optional. When it is
+          on, the dashboard can mint and revoke keys.
+        </p>
       </div>
-      <div>
-        <h2>Call the gateway</h2>
-        <pre>curl http://127.0.0.1:20138/v1/models \
-  -H "Authorization: Bearer $OMNIHILBRAS_KEY"</pre>
+    </section>
+
+    <section class="card p-6">
+      <h2 class="text-lg font-semibold tracking-[-0.02em]">Core endpoints</h2>
+      <div class="muted mt-3 space-y-3 text-sm leading-relaxed">
+        <ul class="space-y-2">
+          {
+            endpoints.map(([endpoint, purpose]) => (
+              <li>
+                <code class="font-mono">{endpoint}</code> — {purpose}
+              </li>
+            ))
+          }
+        </ul>
+        <p>
+          <a class="text-gold-text hover:underline" href="/docs/quickstart/">
+            Read the full quick start <Icon name="external-link" className="inline h-3 w-3" />
+          </a>
+        </p>
       </div>
-    </div>
-  </section>
-  <section class="section">
-    <div class="container">
-      <h2>Endpoints</h2>
-      <div class="grid grid-2" style="margin-top: 20px">
-        <article class="card"><h3 class="mono">POST /v1/chat/completions</h3><p class="muted">OpenAI chat, JSON or SSE, with tools.</p></article>
-        <article class="card"><h3 class="mono">POST /v1/messages</h3><p class="muted">Anthropic Messages compatibility (next).</p></article>
-        <article class="card"><h3 class="mono">GET /v1/models</h3><p class="muted">Routed model ids and capabilities.</p></article>
-        <article class="card"><h3 class="mono">GET /v1/usage</h3><p class="muted">One row per request with tokens and latency.</p></article>
-        <article class="card"><h3 class="mono">GET /v1/providers</h3><p class="muted">Provider manifests and model catalogs.</p></article>
-        <article class="card"><h3 class="mono">GET /health</h3><p class="muted">Build, status and uptime.</p></article>
+    </section>
+
+    <section class="card p-6">
+      <h2 class="text-lg font-semibold tracking-[-0.02em]">Configuration</h2>
+      <div class="muted mt-3 space-y-3 text-sm leading-relaxed">
+        <p>The gateway is configured by environment variables. The ones you are most likely to change:</p>
+        <pre class="overflow-x-auto rounded-xl border border-line bg-bg-soft p-4 font-mono text-[11px] leading-relaxed text-text">
+          <code>{configuration}</code>
+        </pre>
+        <p>
+          Every value is local. No provider credential is sent to a browser store, and the vault lives under
+          <code class="font-mono">$XDG_CONFIG_HOME/omnihilbras</code>.
+        </p>
       </div>
-    </div>
-  </section>
+    </section>
+
+    <section class="card p-6">
+      <h2 class="text-lg font-semibold tracking-[-0.02em]">Clients</h2>
+      <div class="muted mt-3 space-y-3 text-sm leading-relaxed">
+        <p>
+          Any OpenAI-compatible client works: set the base URL to
+          <code class="font-mono">http://127.0.0.1:20138/v1</code> and choose a saved model.
+        </p>
+        <p>
+          <a class="text-gold-text hover:underline" href="/download/">Download the desktop app</a> or
+          <a class="text-gold-text hover:underline" href={github} target="_blank" rel="noreferrer">build from source</a>.
+        </p>
+      </div>
+    </section>
+  </PageShell>
 </Base>

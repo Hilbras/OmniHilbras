@@ -1,0 +1,129 @@
+---
+import Icon from './Icon.astro';
+
+const codeSamples = {
+  curl: `curl http://127.0.0.1:20138/v1/chat/completions \\
+  -H "Authorization: Bearer $OMNIHILBRAS_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "gpt-4o-mini",
+    "messages": [{ "role": "user", "content": "Hello" }]
+  }'`,
+  typescript: `const response = await fetch(
+  'http://127.0.0.1:20138/v1/chat/completions',
+  {
+    method: 'POST',
+    headers: {
+      Authorization: \`Bearer \${process.env.OMNIHILBRAS_KEY}\`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: 'Hello' }],
+    }),
+  },
+);`,
+};
+
+function lineClass(line: string): string {
+  if (line.includes('Authorization') || line.includes('model')) return 'text-[#83b7ff]';
+  if (line.includes('https') || line.includes('fetch')) return 'text-[#e6c768]';
+  return 'text-[#b5ad9d]';
+}
+
+const panels = [
+  { id: 'curl', label: 'cURL', code: codeSamples.curl, hidden: false },
+  { id: 'typescript', label: 'TypeScript', code: codeSamples.typescript, hidden: true },
+];
+---
+
+<section id="docs" class="mx-auto max-w-6xl px-5 py-16 sm:py-24">
+  <div class="grid items-center gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">
+    <div>
+      <span class="eyebrow">A familiar interface</span>
+      <h2 class="section-title mt-5">A better default, not a new abstraction.</h2>
+      <p class="muted mt-4 text-sm leading-relaxed sm:text-base">
+        Keep the request shape your team already knows. OmniHilbras handles provider selection behind the endpoint, so
+        your product can focus on the user.
+      </p>
+      <ul class="mt-7 space-y-3.5">
+        {
+          [
+            'OpenAI-compatible request and response shapes',
+            'Streaming passthrough for responsive interfaces',
+            'Per-request overrides when you need control',
+          ].map((item) => (
+            <li class="flex items-start gap-2.5 text-sm">
+              <Icon name="check-circle-2" className="mt-0.5 h-4 w-4 shrink-0 text-gold" />
+              <span class="muted">{item}</span>
+            </li>
+          ))
+        }
+      </ul>
+      <a href="/docs/" class="btn-ghost mt-8">
+        <Icon name="book-open" className="h-4 w-4" />
+        Read the getting started guide
+      </a>
+    </div>
+
+    <div class="overflow-hidden rounded-2xl border border-line bg-[#0d0c09] shadow-2xl">
+      <div class="flex items-center justify-between border-b border-white/10 px-4 py-3">
+        <div class="flex items-center gap-1.5" aria-hidden="true">
+          <span class="h-2.5 w-2.5 rounded-full bg-[#ff5f57]"></span>
+          <span class="h-2.5 w-2.5 rounded-full bg-[#febc2e]"></span>
+          <span class="h-2.5 w-2.5 rounded-full bg-[#28c840]"></span>
+        </div>
+        <div class="flex rounded-lg border border-white/10 bg-white/5 p-0.5" role="tablist" aria-label="Code language">
+          {
+            panels.map((panel) => (
+              <button
+                type="button"
+                role="tab"
+                data-code-tab={panel.id}
+                aria-selected={panel.hidden ? 'false' : 'true'}
+                class="code-tab rounded-md px-2.5 py-1 font-mono text-[10px] transition-colors"
+              >
+                {panel.label}
+              </button>
+            ))
+          }
+        </div>
+        <button
+          type="button"
+          data-copy-code
+          aria-label="Copy code"
+          class="grid h-7 w-7 place-items-center rounded-md text-[#8c8575] transition-colors hover:bg-white/10 hover:text-[#f3d789]"
+        >
+          <Icon name="copy" className="copy-idle h-3.5 w-3.5" />
+          <Icon name="check" className="copy-done hidden h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {
+        panels.map((panel) => (
+          <div class="code-panel overflow-x-auto px-4 py-5 sm:px-6" data-code-panel={panel.id} data-raw-code={panel.code} hidden={panel.hidden}>
+            <pre class="min-w-[560px] font-mono text-[11px] leading-[1.85] sm:text-xs">
+              <code>
+                {panel.code.split('\n').map((line, index) => (
+                  <span class="flex">
+                    <span class="mr-5 w-5 shrink-0 select-none text-right text-[#8c8575]">
+                      {String(index + 1).padStart(2, '0')}
+                    </span>
+                    <span class={lineClass(line)}>{line || ' '}</span>
+                  </span>
+                ))}
+              </code>
+            </pre>
+          </div>
+        ))
+      }
+
+      <div class="flex items-center justify-between border-t border-white/10 px-4 py-3 font-mono text-[10px] text-[#8c8575] sm:px-6">
+        <span>omnihilbras-client.ts</span>
+        <span class="flex items-center gap-1.5 text-[#7fd88f]">
+          <span class="h-1.5 w-1.5 rounded-full bg-[#7fd88f]"></span>ready to route
+        </span>
+      </div>
+    </div>
+  </div>
+</section>

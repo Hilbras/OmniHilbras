@@ -1,23 +1,53 @@
 ---
 import Base from '../layouts/Base.astro';
+import Icon from '../components/Icon.astro';
+import PageShell from '../components/PageShell.astro';
+import site from '../../package.json';
+
+const version = site.version;
+const github = 'https://github.com/Hilbras/OmniHilbras';
+const releases = `${github}/releases`;
+const highlights = [
+  'Selective backup export and import across 13 workspace sections, with a dry-run conflict preview, integrity checks and scheduled local backups.',
+  'Streamed provider failures before the first event answer with the real provider HTTP status; rate-limited 429s retry briefly before the error is surfaced.',
+  'Large-file splits across the dashboard and provider router, enforced by a 600-line size gate.',
+  'Desktop installers for Windows, Linux and macOS plus the zero-dependency CLI launcher.',
+];
 ---
+
 <Base
-  title="Changelog — OmniHilbras v5"
-  description="The v5 rebuild progress: contract, encrypted state, Hono gateway, providers, dashboard, CLI, desktop and resource surfaces."
+  title="Changelog — OmniHilbras"
+  description="What changed in OmniHilbras, in releases: advanced backup, provider resilience and the v5 rebuild from v4.14.5."
 >
-  <section class="hero">
-    <div class="container">
-      <span class="eyebrow">Changelog</span>
-      <h1>v5 rebuild</h1>
-      <p class="lead">A rebuild from v4.14.5 with the design frozen and the implementation modernised.</p>
-    </div>
-  </section>
-  <section class="section">
-    <div class="container grid grid-2">
-      <article class="card"><h2>Foundation</h2><p class="muted">Zod contract and OpenAPI surface, SQLite WAL migrations, Hono gateway with host/origin/CORS guards.</p></article>
-      <article class="card"><h2>Core</h2><p class="muted">Envelope encryption, API keys, connections, usage, spend, budgets, prompts, MCP and guardrails.</p></article>
-      <article class="card"><h2>Providers</h2><p class="muted">OpenAI-compatible adapter, SSE parser, model router and an eight-provider starter catalog.</p></article>
-      <article class="card"><h2>Surfaces</h2><p class="muted">Dashboard shell and pages, zero-dependency CLI with a bundled gateway, Electron desktop shell.</p></article>
-    </div>
-  </section>
+  <PageShell
+    eyebrow="Changelog"
+    title="What changed, in releases."
+    lead="Release notes live on GitHub so every version has one canonical page. The desktop app checks the same feed for updates."
+  >
+    <section class="card p-6">
+      <h2 class="text-lg font-semibold tracking-[-0.02em]">v{version} — advanced backup and provider resilience</h2>
+      <ul class="muted mt-3 space-y-2 text-sm leading-relaxed">
+        {
+          highlights.map((item) => (
+            <li>{item}</li>
+          ))
+        }
+      </ul>
+      <p class="muted mt-3 text-sm leading-relaxed">
+        <a class="text-gold-text hover:underline" href={releases} target="_blank" rel="noreferrer">
+          All releases and checksums <Icon name="external-link" className="inline h-3 w-3" />
+        </a>
+      </p>
+    </section>
+
+    <section class="card p-6">
+      <h2 class="text-lg font-semibold tracking-[-0.02em]">Earlier versions</h2>
+      <div class="muted mt-3 space-y-3 text-sm leading-relaxed">
+        <p>
+          The repository history and release feed carry the full trail. A version is only listed here when it has a
+          release page, so this page never invents a changelog entry.
+        </p>
+      </div>
+    </section>
+  </PageShell>
 </Base>

@@ -1,0 +1,23 @@
+---
+// The theme icon flips purely from `html[data-theme]`; the shared script only toggles the attribute.
+---
+
+<button
+  type="button"
+  data-theme-toggle
+  aria-label="Switch to dark theme"
+  title="Switch to dark theme"
+  class="theme-toggle relative grid h-9 w-9 place-items-center rounded-full"
+>
+  <svg class="theme-icon-moon inline-flex h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+    <path d="m20 2 1.1 1.9L23 5l-1.9 1.1L20 8l-1.1-1.9L17 5l1.9-1.1L20 2Z"></path>
+  </svg>
+  <svg class="theme-icon-sun inline-flex h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <circle cx="12" cy="12" r="3.6"></circle>
+    <path d="m12 1.6 1.6 3L12 7.6l-1.6-3 1.6-3Z"></path>
+    <path d="m12 16.4 1.6 3-1.6 3-1.6-3 1.6-3Z"></path>
+    <path d="m1.6 12 3-1.6 3 1.6-3 1.6-3-1.6Z"></path>
+    <path d="m16.4 12 3-1.6 3 1.6-3 1.6-3-1.6Z"></path>
+  </svg>
+</button>

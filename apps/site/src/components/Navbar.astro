@@ -1,0 +1,109 @@
+---
+import Icon from './Icon.astro';
+import ThemeToggle from './ThemeToggle.astro';
+
+const links = [
+  { href: '/', label: 'Home' },
+  { href: '/#product', label: 'Product' },
+  { href: '/docs/', label: 'Docs' },
+  { href: '/pricing/', label: 'Pricing' },
+  { href: '/about/', label: 'About' },
+];
+
+const path = Astro.url.pathname.replace(/\/+$/, '') || '/';
+const normalized = (href: string) => href.replace(/\/+$/, '') || '/';
+const isActive = (href: string) => !href.includes('#') && normalized(href) === path;
+---
+
+<header class="nav-blur sticky top-0 z-50 border-b border-line/70">
+  <nav class="relative mx-auto flex h-16 max-w-6xl items-center gap-6 px-5" aria-label="Main navigation">
+    <a href="#main" class="skip-link btn-gold">Skip to content</a>
+    <a href="/" class="flex shrink-0 items-center gap-2.5 text-[15px] font-semibold tracking-tight">
+      <img src="/favicon.svg" alt="" width="28" height="28" class="h-7 w-7 shrink-0" />
+      <span>
+        Omni<span class="muted font-normal">Hilbras</span>
+      </span>
+    </a>
+
+    <div class="absolute top-1/2 left-1/2 hidden -translate-x-1/2 -translate-y-1/2 items-center gap-1 whitespace-nowrap lg:flex">
+      {
+        links.map((link) => (
+          <a
+            href={link.href}
+            aria-current={isActive(link.href) ? 'page' : undefined}
+            class={`rounded-lg px-2.5 py-1.5 text-sm transition-colors hover:text-gold-text ${
+              isActive(link.href) ? 'text-gold-text' : 'text-muted'
+            }`}
+          >
+            {link.label}
+          </a>
+        ))
+      }
+    </div>
+
+    <div class="ml-auto flex items-center gap-2.5">
+      <a
+        href="https://github.com/Hilbras/OmniHilbras"
+        target="_blank"
+        rel="noreferrer"
+        aria-label="Star OmniHilbras on GitHub"
+        class="btn-ghost hidden sm:inline-flex"
+      >
+        <Icon name="star" className="h-4 w-4" />
+        <span class="hidden md:inline">Star</span>
+      </a>
+      <a href="/download/" class="btn-gold hidden sm:inline-flex">
+        Get started
+        <Icon name="arrow-up-right" className="h-4 w-4" />
+      </a>
+      <ThemeToggle />
+      <button
+        type="button"
+        data-menu-toggle
+        aria-label="Open navigation menu"
+        aria-expanded="false"
+        class="muted grid h-9 w-9 place-items-center rounded-lg transition-colors hover:bg-bg-soft hover:text-gold-text lg:hidden"
+      >
+        <Icon name="menu" className="menu-open-icon h-5 w-5" />
+        <Icon name="x" className="menu-close-icon h-5 w-5" />
+      </button>
+    </div>
+  </nav>
+
+  <div data-menu-backdrop hidden aria-hidden="true" class="site-backdrop fixed inset-x-0 top-16 bottom-0 z-40 bg-black/50 lg:hidden"></div>
+  <div
+    data-menu-panel
+    hidden
+    class="site-mobile-panel absolute inset-x-0 top-full z-50 max-h-[calc(100dvh-4rem)] overflow-y-auto border-b border-line bg-bg shadow-2xl lg:hidden"
+  >
+    <div class="mx-auto flex max-w-6xl flex-col px-5 py-3">
+      {
+        links.map((link) => (
+          <a
+            href={link.href}
+            data-menu-link
+            aria-current={isActive(link.href) ? 'page' : undefined}
+            class={`rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-surface hover:text-gold-text ${
+              isActive(link.href) ? 'text-gold-text' : 'text-muted'
+            }`}
+          >
+            {link.label}
+          </a>
+        ))
+      }
+      <a href="/download/" data-menu-link class="btn-gold mt-3 w-full">
+        Get started
+        <Icon name="arrow-up-right" className="h-4 w-4" />
+      </a>
+      <a
+        href="https://github.com/Hilbras/OmniHilbras"
+        target="_blank"
+        rel="noreferrer"
+        class="btn-ghost mt-2 w-full"
+      >
+        <Icon name="star" className="h-4 w-4" />
+        Star on GitHub
+      </a>
+    </div>
+  </div>
+</header>

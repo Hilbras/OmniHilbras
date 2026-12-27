@@ -1,27 +1,49 @@
 ---
 import Base from '../layouts/Base.astro';
+import PageShell from '../components/PageShell.astro';
 ---
+
 <Base
   title="Privacy — OmniHilbras"
-  description="OmniHilbras runs locally, keeps state in your data directory and sends no telemetry. This site uses no cookies or third-party analytics."
+  description="OmniHilbras runs locally, keeps state in your data directory and sends no telemetry. The site is static with no account cookies or analytics."
 >
-  <section class="hero">
-    <div class="container">
-      <span class="eyebrow">Privacy</span>
-      <h1>No account. No telemetry.</h1>
-      <p class="lead">Prompts, responses, keys and usage stay in your data directory. The gateway does not phone home.</p>
-    </div>
-  </section>
-  <section class="section">
-    <div class="container grid grid-2">
-      <article class="card">
-        <h2>Your data</h2>
-        <p class="muted">State lives under ~/.config/omnihilbras (or OMNIHILBRAS_DATA_DIR). Usage retention is bounded and configurable.</p>
-      </article>
-      <article class="card">
-        <h2>This website</h2>
-        <p class="muted">Static pages, no cookies, no third-party analytics and no tracking pixels. Fonts load from Google Fonts.</p>
-      </article>
-    </div>
-  </section>
+  <PageShell
+    eyebrow="Privacy"
+    title="Your prompts stay between you and your provider."
+    lead="OmniHilbras has no account system and no telemetry pipeline. The gateway runs on your machine; the dashboard reads local state."
+  >
+    <section class="card p-6">
+      <h2 class="text-lg font-semibold tracking-[-0.02em]">What the app stores</h2>
+      <div class="muted mt-3 space-y-3 text-sm leading-relaxed">
+        <p>
+          Connection metadata, an encrypted credential vault, usage records, API-key hashes and settings are stored in your
+          local data directory. Usage records contain counts and routing metadata, not prompt text or credentials.
+        </p>
+        <p>
+          You can export an encrypted backup and import it on another machine. The passphrase is not stored; a lost
+          passphrase cannot be recovered.
+        </p>
+      </div>
+    </section>
+
+    <section class="card p-6">
+      <h2 class="text-lg font-semibold tracking-[-0.02em]">What the site stores</h2>
+      <div class="muted mt-3 space-y-3 text-sm leading-relaxed">
+        <p>
+          The marketing site is static. It does not set an account cookie and does not run an analytics script. The hosting
+          provider may keep standard request logs (IP, path, user agent) to operate the service.
+        </p>
+      </div>
+    </section>
+
+    <section class="card p-6">
+      <h2 class="text-lg font-semibold tracking-[-0.02em]">What your provider receives</h2>
+      <div class="muted mt-3 space-y-3 text-sm leading-relaxed">
+        <p>
+          Only the request the gateway sends on your behalf, to the provider you connected. That provider's terms and
+          privacy policy apply to it. OmniHilbras does not add a second data collector in the middle.
+        </p>
+      </div>
+    </section>
+  </PageShell>
 </Base>
