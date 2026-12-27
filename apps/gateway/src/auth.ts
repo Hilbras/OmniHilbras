@@ -104,6 +104,10 @@ export const ROUTE_POLICY: readonly RouteRule[] = [
   rule('POST', '/v1/backup/export', OWNER),
   rule('POST', '/v1/backup/import', OWNER),
   rule('POST', '/v1/backup/verify', OWNER),
+  rule('POST', '/v1/backup/preview', OWNER),
+  rule('GET', '/v1/backup/schedule', OWNER),
+  rule('PUT', '/v1/backup/schedule', OWNER),
+  rule('POST', '/v1/backup/schedule/run', OWNER),
   // MCP servers (GET is redacted for a viewer by the route itself)
   rule('GET', '/v1/mcp/servers', VIEWER),
   rule('POST', '/v1/mcp/servers', OWNER),

@@ -123,6 +123,36 @@ describe('v4 dashboard compatibility', () => {
     }
   });
 
+  it('exposes and updates an API key role', async () => {
+    const { db, app } = setup();
+    try {
+      const listed = await app.request('http://localhost/v1/keys');
+      const list = (await listed.json()) as { keys: Array<{ id: string; role: string }> };
+      const id = list.keys[0]?.id;
+      assert.ok(id);
+      assert.equal(list.keys[0]?.role, 'owner');
+
+      const patched = await app.request(`http://localhost/v1/keys/${id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ role: 'operator' }),
+      });
+      assert.equal(patched.status, 200);
+      assert.equal(((await patched.json()) as { apiKey: { role: string } }).apiKey.role, 'operator');
+
+      const invalid = await app.request(`http://localhost/v1/keys/${id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ role: 'superuser' }),
+      });
+      assert.equal(invalid.status, 400);
+      const row = db.prepare('SELECT role FROM api_keys WHERE id = ?').get(id) as { role: string };
+      assert.equal(row.role, 'operator');
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
   it('projects connections and routing into the v4 shapes', async () => {
     const { db, app } = setup();
     try {

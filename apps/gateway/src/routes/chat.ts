@@ -20,6 +20,7 @@ import { usageCostFor } from '../model-cost.ts';
 import { modelsDevCatalog } from '../model-prices.ts';
 import { proxyPoolFailure } from '../operator-stores.ts';
 import { noRouteMessage, resolveRequestedTarget } from '../route-target.ts';
+import { openProviderStream } from '../stream-open.ts';
 import {
   conversationIdFrom,
   newCompressionTelemetry,
@@ -34,6 +35,7 @@ import {
   internalFailureMeta,
   providerFailure,
   providerFailureMeta,
+  providerStreamFailureStatus,
 } from '../upstream-error.ts';
 import { readVirtualModels } from '../virtual-models.ts';
 
@@ -335,11 +337,41 @@ export function registerChatRoutes(
     }
 
     const encoder = new TextEncoder();
+    const source = mcp
+      ? streamWithMcp(mcp, executor, body, target, target.upstreamModel, signal)
+      : executor.streamChat(body, target, target.upstreamModel, signal);
+    const opened = await openProviderStream(source, { signal });
+    if (!opened.ok) {
+      const status = providerStreamFailureStatus(opened.error, signal?.aborted === true);
+      applyAutoDecision(target);
+      record(
+        status,
+        undefined,
+        signal?.aborted
+          ? cancelledMeta()
+          : opened.error instanceof ProviderRequestError
+            ? providerFailureMeta(opened.error)
+            : internalFailureMeta(opened.error, status),
+      );
+      const envelope =
+        opened.error instanceof ProviderRequestError
+          ? providerFailure('The provider stream failed.', opened.error, { requestId, provider: target.providerId })
+          : errorEnvelope(
+              'STREAM_ERROR',
+              `The provider stream failed: ${opened.error instanceof Error ? opened.error.message : 'unknown error'}.`,
+              { requestId },
+            );
+      return c.json(envelope, status as 400);
+    }
+    const streamSource = opened.stream;
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         let usage: Usage | undefined;
         let status = 200;
         let failureMeta: Record<string, unknown> | undefined;
+        // The bounded header wait is over; a comment resets the client's idle timer before the
+        // first provider chunk arrives.
+        controller.enqueue(encoder.encode(': keep-alive\n\n'));
         // A Kiro tool turn is buffered until its ending is validated; comments keep proxies and
         // clients from treating the silence as a dead connection.
         const heartbeat = setInterval(() => {
@@ -350,10 +382,7 @@ export function registerChatRoutes(
           }
         }, 10_000);
         try {
-          const source = mcp
-            ? streamWithMcp(mcp, executor, body, target, target.upstreamModel, signal)
-            : executor.streamChat(body, target, target.upstreamModel, signal);
-          for await (const chunk of source) {
+          for await (const chunk of streamSource) {
             if (chunk.usage) usage = chunk.usage;
             controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`));
           }

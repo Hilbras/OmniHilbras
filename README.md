@@ -14,7 +14,7 @@ from behavior — not imported.
 
 ## Status
 
-Current: **5.8.1** (2026-12-25). Desktop installers are built under `apps/desktop/release`;
+Current: **5.10.0** (2026-12-26). Desktop installers are built under `apps/desktop/release`;
 signing is pending the items listed in [CHANGELOG.md](./CHANGELOG.md).
 
 | Phase | State |

@@ -1,0 +1,18 @@
+{
+  "apps/dashboard/src/components/AddProviderModal.tsx": 641,
+  "apps/dashboard/src/components/DashboardShell.tsx": 640,
+  "apps/dashboard/src/components/KiroConnectDialog.tsx": 615,
+  "apps/dashboard/src/components/OauthConnectDialog.tsx": 830,
+  "apps/dashboard/src/components/WebCookieConnectDialog.tsx": 744,
+  "apps/dashboard/src/index.css": 1096,
+  "apps/dashboard/src/lib/gateway/core.ts": 652,
+  "apps/dashboard/src/pages/LogsPage.tsx": 650,
+  "apps/dashboard/src/pages/McpPage.tsx": 612,
+  "apps/dashboard/src/pages/SettingsPage.tsx": 646,
+  "apps/gateway/src/auto-router.ts": 715,
+  "apps/gateway/src/routes/connections.ts": 650,
+  "apps/gateway/src/v4.ts": 619,
+  "apps/gateway/test/auto-router.test.ts": 604,
+  "apps/gateway/test/token-saver.test.ts": 722,
+  "packages/providers/test/kiro.test.ts": 635
+}

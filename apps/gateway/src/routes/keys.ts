@@ -18,6 +18,8 @@ import { requireApiKeyEnabled, v4ApiKeys } from '../v4.ts';
 const patternList = z.array(z.string().trim().min(1)).nullable().optional();
 const limitPatchSchema = z.object({
   name: z.string().min(1).optional(),
+  /** Changing the role changes what the key may do (owner controls, operator infers, viewer reads). */
+  role: z.enum(['owner', 'operator', 'viewer']).optional(),
   enabled: z.boolean().optional(),
   rpm: z.number().int().nonnegative().nullable().optional(),
   expiresAt: z
@@ -100,6 +102,9 @@ export function registerKeyRoutes(app: OpenAPIHono<AppEnv>, db: Database): void 
     }
     if (input.enabled !== undefined) {
       db.prepare('UPDATE api_keys SET enabled = ? WHERE id = ?').run(input.enabled ? 1 : 0, id);
+    }
+    if (input.role !== undefined) {
+      db.prepare('UPDATE api_keys SET role = ? WHERE id = ?').run(input.role, id);
     }
 
     let limits: Record<string, unknown> = {};

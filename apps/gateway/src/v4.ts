@@ -218,6 +218,7 @@ export function v4ApiKeys(db: Database): Loose[] {
     return {
       id: row.id,
       name: row.name,
+      role: row.role,
       prefix: row.prefix,
       enabled: row.enabled !== 0 && row.revoked_at === null,
       createdAt: row.created_at,

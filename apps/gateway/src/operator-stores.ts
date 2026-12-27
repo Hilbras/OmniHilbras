@@ -428,6 +428,7 @@ export function mergeOperatorRecords(
   db: Database,
   vault: CredentialVault | undefined,
   snapshot: unknown,
+  notify?: (outcome: 'added' | 'skipped', identity: string, name?: string) => void,
 ): OperatorMergeCounts {
   const result: OperatorMergeCounts = {
     added: 0,
@@ -449,6 +450,7 @@ export function mergeOperatorRecords(
       if (!isRecord(candidate)) {
         result.skipped += 1;
         result.collections[collection].skipped += 1;
+        notify?.('skipped', 'malformed operator record');
         continue;
       }
       let record: Loose;
@@ -458,18 +460,26 @@ export function mergeOperatorRecords(
         // A malformed record from an older file is skipped; the rest of the file still merges.
         result.skipped += 1;
         result.collections[collection].skipped += 1;
+        notify?.(
+          'skipped',
+          `${collection}:${String(candidate.id ?? 'malformed')}`,
+          String(candidate.id ?? '') || undefined,
+        );
         continue;
       }
       const id = String(record.id);
+      const label = `${collection}:${id}`;
       if (known.has(id)) {
         result.skipped += 1;
         result.collections[collection].skipped += 1;
+        notify?.('skipped', label, typeof record.name === 'string' ? record.name : id);
         continue;
       }
       known.add(id);
       additions.push(record);
       result.added += 1;
       result.collections[collection].added += 1;
+      notify?.('added', label, typeof record.name === 'string' ? record.name : id);
     }
     if (additions.length > 0) persist(db, vault, collection, [...existing, ...additions]);
   }

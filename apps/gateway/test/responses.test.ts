@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { ChatCompletionRequest } from '@omnihilbras/contract';
 import { createApiKey, listUsage } from '@omnihilbras/core';
-import { MapModelRouter, type ProviderAdapter } from '@omnihilbras/providers';
+import { MapModelRouter, type ProviderAdapter, ProviderRequestError } from '@omnihilbras/providers';
 import { closeDatabase, migrate, openDatabase } from '@omnihilbras/state';
 import { createApp } from '../src/app.ts';
 
@@ -108,6 +108,34 @@ function setup(selected: ProviderAdapter = adapter) {
 
 const setupWith = setup;
 
+const rateLimited: ProviderAdapter = {
+  id: 'rate-limited',
+  async chat() {
+    throw new ProviderRequestError(
+      'fake',
+      429,
+      '{"error":{"message":"Too many requests"}}',
+      new Headers({ 'retry-after': '60' }),
+    );
+  },
+  streamChat() {
+    return {
+      [Symbol.asyncIterator]() {
+        return {
+          next: async () => {
+            throw new ProviderRequestError(
+              'fake',
+              429,
+              '{"error":{"message":"Too many requests"}}',
+              new Headers({ 'retry-after': '60' }),
+            );
+          },
+        };
+      },
+    };
+  },
+};
+
 function body(stream: boolean) {
   return JSON.stringify({ model, input: 'hi', instructions: 'sys', stream });
 }
@@ -212,6 +240,28 @@ describe('responses lane', () => {
       assert.match(text, /"type":"function_call"/);
       assert.match(text, /"name":"weather"/);
       assert.match(text, /"arguments":"\{\\"city\\":\\"Cairo\\"\}"/);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('answers a pre-first-event stream failure with the provider HTTP status', async () => {
+    const { db, app, key } = setup(rateLimited);
+    try {
+      const response = await app.request('http://localhost/v1/responses', {
+        method: 'POST',
+        headers: { ...auth(key.secret), 'content-type': 'application/json' },
+        body: body(true),
+      });
+      assert.equal(response.status, 429);
+      const json = (await response.json()) as {
+        error: { code: string; status?: number; providerCode?: string; retryAfterMs?: number };
+      };
+      assert.equal(json.error.code, 'PROVIDER_ERROR');
+      assert.equal(json.error.status, 429);
+      assert.equal(json.error.providerCode, 'rate_limit');
+      assert.equal(json.error.retryAfterMs, 60000);
+      assert.equal(listUsage(db, { limit: 5 })[0]?.status, 429);
     } finally {
       closeDatabase(db);
     }

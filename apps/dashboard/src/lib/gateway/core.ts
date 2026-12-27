@@ -193,6 +193,8 @@ export type OpenRouterConnectionInput = {
 export type GatewayApiKey = {
   id: string;
   name: string;
+  /** What the key may do: owner controls the workspace, operator runs inference, viewer reads. */
+  role?: 'owner' | 'operator' | 'viewer';
   prefix: string;
   enabled: boolean;
   createdAt: string;

@@ -1,5 +1,119 @@
 # Changelog
 
+## 5.10.0 — 2026-12-26
+
+The portable backup becomes selective, previewable, checked and scheduled: you can choose which
+sections travel, see exactly what an import would change before it writes, catch a damaged file
+before decrypting, and let the gateway write encrypted backups to a local folder on a schedule.
+
+- **Selective export and import.** `POST /v1/backup/export` accepts `sections` (the 13 names in
+  `backup/sections.ts`: connections, apiKeys, settings, operatorRecords, prompts, mcpServers, usage,
+  spend_entries, budgets, guardrails, webhooks, batches, cache_entries). Unknown names are refused
+  with 400 rather than dropped; an absent list keeps the whole-workspace behaviour. The payload
+  records `includedSections` so "not selected" is distinct from "selected but empty", and
+  `POST /v1/backup/import` accepts `sections` to apply only a subset of what the file carries. The
+  Backup page's Export and Import panels each have a section checklist with *Everything*, *Without
+  history* and *Clear* presets; **Import selected sections** appears when the choice is partial.
+- **Pre-import conflict diff.** `POST /v1/backup/preview` (and `diff: true` on `/v1/backup/verify`)
+  runs the real merge inside a transaction that is always rolled back, returning per-section
+  `added` / `skipped` / `updated` counts and up to 25 sample records each (identity, name, outcome;
+  capped at 400 per response, with `truncated`), plus `isNoop`. The merge modules now take an
+  `observer` so every record outcome is reported from the same code the import runs.
+  **Preview changes** on the Import panel shows the result; nothing is written.
+- **Integrity and recovery.** New envelopes carry a `checksum` (SHA-256 of the ciphertext, checked
+  before the expensive key derivation) and payload version 3. Every export is decrypted again with
+  the same derived key before it is returned (`integrity.verified`), so a corrupt export is caught
+  at export time. The payload carries a `manifest` (exportedAt, gatewayVersion, includedSections,
+  counts, totalRecords); the preview compares it with the actual rows and reports a mismatch. The
+  preview adds `integrity` (`ok` / `missing` for pre-checksum files / `mismatch` refused) and a
+  `warnings` list: connections without a credential, API keys with an invalid hash or unknown role,
+  owner/operator roles that will be downgraded to viewer, revoked keys, MCP servers that arrive
+  disabled, empty sections, and manifest mismatches. `WarningsPanel` shows them under the preview.
+- **Scheduled local backups.** `GET/PUT /v1/backup/schedule` and `POST /v1/backup/schedule/run`
+  store `{enabled, intervalHours (1–720), folder (absolute), retention (1–100)}` and a passphrase
+  sealed with the credential vault under `v5.backupSchedule` (excluded from exported settings).
+  `BackupScheduler` wakes every minute in `index.ts`, runs when `nextRunAt` is due (serialised,
+  async scrypt so it does not stall requests), writes `omnihilbras-backup-<ISO>.json` owner-only
+  into the folder, keeps the newest `retention` files and removes older ones it wrote, and records
+  `lastRunAt`, `lastStatus`, `lastError`, `lastFile`, `lastBytes`. A new **Scheduled local backups**
+  card shows the folder, interval, retention, next and last run, with **Back up now** and **Forget
+  passphrase**.
+- **Routes and policy:** `/v1/backup/preview`, `/v1/backup/schedule` (GET/PUT) and
+  `/v1/backup/schedule/run` are owner-only in `ROUTE_POLICY`; `role-policy.test.ts` covers them via
+  the policy table and `route-policy-coverage.test.ts` passes.
+- **Modules:** `backup/envelope.ts` (envelope, KDF clamp, read-back, async seal), `backup/sections.ts`,
+  `backup/manifest.ts`, `backup/payload.ts`, `backup/diff.ts`, `backup/schedule.ts`,
+  `backup/scheduler.ts`, `routes/compat/backup-view.ts`; `routes/compat/backup.ts` is now 222 lines
+  (was 387).
+- **Docs:** `apps/docs/src/content/docs/backup.md` covers selective export/import, preview/diff,
+  integrity and warnings, and the schedule. **Tests:** `apps/gateway/test/backup-advanced.test.ts`
+  (8 tests: selective round trip, unknown section 400, dry-run diff rolled back, checksum mismatch,
+  schedule passphrase never exported, schedule store/run/prune, validation/forget, scheduler tick)
+  and `apps/dashboard/test/backup-sections.test.ts`. `pnpm verify` green.
+
+- **Provider 429 retries and real stream error statuses.** A rate-limited request (HTTP 429) that
+  produced no output is now retried: up to two short backoffs (500 ms, 1.5 s) when the provider sent
+  no `Retry-After`, or one retry honouring an explicit `Retry-After` up to 2 s (a longer reset is
+  surfaced). Only the accounts that answered 429 are retried, a retry cannot outlive a cancelled
+  request, and a success clears that account's cooldown. On `/v1/chat/completions`, `/v1/messages`
+  and `/v1/responses` a streaming request now waits up to 10 s for the provider's first event
+  before committing to SSE headers: a refusal inside that window (429, quota, bad request) answers
+  with the provider's real HTTP status and the normal error envelope, which clients retry like a
+  direct call; a failure after the first event or after the budget stays an SSE error frame. The
+  bounded wait keeps `: keep-alive` comments for slow or buffered (Kiro) turns. Rotation moved to
+  `packages/providers/src/rotation.ts` (router.ts 569→333 lines); the stream opener is
+  `apps/gateway/src/stream-open.ts`.
+
+## 5.9.0 — 2026-12-25
+
+The backup page is rebuilt so export and import are self-service: each flow has its own passphrase
+field, errors appear next to the action that caused them, and imported API keys no longer silently
+lose their roles.
+
+- **Export and import are separate panels.** They used to share one passphrase pair and one status
+  line, so a passphrase typed for an export could sit in the import form and an import failure was
+  easy to miss below the fold. Export now has its own Passphrase + Confirm passphrase fields
+  (12-character minimum); Import has a single passphrase field that accepts any non-empty value
+  (older backups may use a shorter one). Both have a show/hide toggle, and every error is rendered
+  directly under the button that produced it.
+- **Wrong passphrase is explained.** A failed decrypt or check says "The backup could not be opened
+  with that passphrase." with a hint about Caps Lock, the keyboard layout and stray spaces.
+  Envelopes that are not this format, use another KDF, or come from a newer payload version keep
+  their own explanation: a backup whose `version` is above 2 answers "This backup was written by a
+  newer version of OmniHilbras (format N). Update OmniHilbras and import it again." instead of
+  blaming the passphrase.
+- **Import is a file drop zone with visible options.** Choose or drop the `.json` file; *Check
+  backup* decrypts it and shows the date, source workspace and section counts without writing.
+  Two opt-in checkboxes map to the gateway's existing trust flags: *Restore API key roles from the
+  backup* (`trustKeys`) and *Enable imported MCP servers* (`trustMcp`). Both default off, so
+  imported keys stay read-only viewers and MCP servers stay disabled; an unrecognised role in a
+  trusted file is stored as `viewer`.
+- **The merge report stays on screen.** A successful import lists the records added per section,
+  rows already present, and any API keys saved as viewers, with *View providers* and *Import
+  another file* actions. It no longer shows the summary for 1.2 seconds and then forces a reload.
+  Disabled actions say what is missing ("Choose a backup file first" / "Enter the backup passphrase
+  first").
+- **Keys page can change a role.** `GET /v1/keys` includes each key's `role`, and
+  `PATCH /v1/keys/:id` accepts `role: "owner" | "operator" | "viewer"` (owner-only; invalid values
+  are refused with 400). Each key row has a role selector with an explanation of what each role
+  may do, so a key imported as a viewer can be restored without touching SQLite.
+- **Docs:** `apps/docs/src/content/docs/backup.md` covers checking before importing, the two trust
+  options, role changes, and the current scrypt parameters (N=131072; the old 32768 figure was
+  stale).
+- **Tests:** `backup-merge.test.ts` (viewer/MCP defaults, trusted import restoring roles and
+  enabled flags, unknown role fails closed to viewer), `compat.test.ts` (role exposed and
+  PATCH-able, invalid role 400), and a new `apps/dashboard/test/backup-helpers.test.ts` (envelope
+  parsing, section ordering, added-count extraction, passphrase hint). `pnpm verify` green.
+- **Smaller modules and a size gate.** The largest pages were split structurally (same JSX/copy/
+  classes): `ProviderDetailPage` 2002→246 + `pages/provider-detail/*` (4 hooks, sections),
+  `ModelsPage` 1262→261 + `pages/models/*` (10), `UsagePage` 1205→394 + `pages/usage/*` (10),
+  `ProvidersPage` 911→542 + `pages/providers-page/*` (8), `ApiKeysPage` 956→421 +
+  `components/keys/*` (13), and `backup-merge.ts` 783→63 + `backup-merge/{types,connections,
+  records,tables}.ts`. New `pnpm quality:sizes` (`tools/quality/check-file-sizes.mjs`) reads
+  `tools/quality/file-size-baseline.json`: a new tracked source file over 600 lines fails and a
+  baselined file cannot grow past its recorded count (17 remain on the baseline; shrinking is
+  allowed and `--write` refreshes it). Wired into `pnpm verify`.
+
 ## 5.8.1 — 2026-12-25
 
 The desktop app's backup export and import now work. In 5.8.0 the dashboard exposed `backup.save`,

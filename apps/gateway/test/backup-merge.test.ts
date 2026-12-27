@@ -11,6 +11,7 @@ import {
 import { createProviderRegistry } from '@omnihilbras/providers';
 import { closeDatabase, migrate, openDatabase } from '@omnihilbras/state';
 import { createApp } from '../src/app.ts';
+import { mergeBackupPayload } from '../src/backup-merge.ts';
 import { saveOperatorRecord } from '../src/operator-stores.ts';
 
 /**
@@ -308,6 +309,92 @@ describe('portable backup merge', () => {
       });
     } finally {
       closeDatabase(source.db);
+      closeDatabase(destination.db);
+    }
+  });
+
+  it('keeps imported API keys as viewers and MCP servers disabled unless the owner trusts the file', async () => {
+    const source = setup('source');
+    const untrusted = setup('destination');
+    const trusted = setup('destination');
+    try {
+      const ownerKey = createApiKey(source.db, { name: 'owner-key', role: 'owner' });
+      const operatorKey = createApiKey(source.db, { name: 'operator-key', role: 'operator' });
+      source.db
+        .prepare('INSERT INTO mcp_servers (id, name, transport, config, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(
+          'mcp-role-test',
+          'role-test-mcp',
+          'stdio',
+          JSON.stringify({ command: 'node', args: [] }),
+          1,
+          new Date().toISOString(),
+        );
+      const backup = await exportBackup(source.app, passphrase);
+
+      const untrustedResponse = await post(untrusted.app, '/v1/backup/import', { passphrase, backup });
+      assert.equal(untrustedResponse.status, 200);
+      const untrustedBody = (await untrustedResponse.json()) as {
+        safety: { importedKeysAreViewers: boolean; importedMcpDisabled: boolean };
+      };
+      assert.deepEqual(untrustedBody.safety, { importedKeysAreViewers: true, importedMcpDisabled: true });
+      const roleIn = (db: typeof untrusted.db, id: string): string =>
+        (db.prepare('SELECT role FROM api_keys WHERE id = ?').get(id) as { role: string }).role;
+      const mcpEnabled = (db: typeof untrusted.db): number =>
+        (db.prepare("SELECT enabled FROM mcp_servers WHERE name = 'role-test-mcp'").get() as { enabled: number })
+          .enabled;
+      assert.equal(roleIn(untrusted.db, ownerKey.key.id), 'viewer');
+      assert.equal(roleIn(untrusted.db, operatorKey.key.id), 'viewer');
+      assert.equal(mcpEnabled(untrusted.db), 0);
+
+      const trustedResponse = await post(trusted.app, '/v1/backup/import', {
+        passphrase,
+        backup,
+        trustKeys: true,
+        trustMcp: true,
+      });
+      assert.equal(trustedResponse.status, 200);
+      const trustedBody = (await trustedResponse.json()) as {
+        safety: { importedKeysAreViewers: boolean; importedMcpDisabled: boolean };
+      };
+      assert.deepEqual(trustedBody.safety, { importedKeysAreViewers: false, importedMcpDisabled: false });
+      assert.equal(roleIn(trusted.db, ownerKey.key.id), 'owner');
+      assert.equal(roleIn(trusted.db, operatorKey.key.id), 'operator');
+      assert.equal(mcpEnabled(trusted.db), 1);
+    } finally {
+      closeDatabase(source.db);
+      closeDatabase(untrusted.db);
+      closeDatabase(trusted.db);
+    }
+  });
+
+  it('never stores a trusted key role it does not recognise', () => {
+    const destination = setup('destination');
+    try {
+      const report = mergeBackupPayload(
+        destination.db,
+        destination.vault,
+        {
+          keys: [
+            {
+              id: 'key_unknown_role',
+              name: 'unknown-role',
+              key_hash: 'hash-unknown-role',
+              prefix: 'oh_x',
+              role: 'superuser',
+              enabled: 1,
+              created_at: new Date().toISOString(),
+            },
+          ],
+        },
+        { trustKeys: true },
+      );
+      assert.equal(report.apiKeys.added, 1);
+      const row = destination.db.prepare('SELECT role FROM api_keys WHERE id = ?').get('key_unknown_role') as {
+        role: string;
+      };
+      assert.equal(row.role, 'viewer');
+    } finally {
       closeDatabase(destination.db);
     }
   });

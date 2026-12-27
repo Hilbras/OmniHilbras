@@ -13,6 +13,7 @@ import {
 } from '@omnihilbras/providers';
 import { closeDatabase, migrate, openDatabase } from '@omnihilbras/state';
 import { createApp } from './app.ts';
+import { BackupScheduler } from './backup/scheduler.ts';
 import { VERSION } from './config.ts';
 import { repriceUsageCosts } from './cost-backfill.ts';
 import { splitCustomProviders } from './custom-providers.ts';
@@ -172,6 +173,19 @@ const server = serve({ fetch: app.fetch, hostname, port }, (info) => {
   if (!requireApiKey) console.log('Auth     disabled (OMNIHILBRAS_REQUIRE_API_KEY=0)');
 });
 
+// Scheduled local backups: the timer reads the schedule record each minute and writes when due.
+const backupScheduler = new BackupScheduler({
+  db,
+  vault,
+  version: VERSION,
+  dataDir: dir,
+  onRun: (outcome) => {
+    if (outcome.ok) console.log(`Backup   wrote ${outcome.file ?? 'backup'} (scheduled)`);
+    else console.log(`Backup   scheduled run failed: ${outcome.message ?? 'unknown error'}`);
+  },
+});
+backupScheduler.start();
+
 // `serve` types its result as the HTTP/1.1-or-HTTP/2 union; this server is the HTTP/1.1 one.
 configureInboundTimeouts(server as unknown as TimeoutServer);
 
@@ -193,6 +207,7 @@ if (modelsDevCacheStale()) {
 
 function shutdown(signal: string): void {
   console.log(`\n${signal}: stopping gateway`);
+  backupScheduler.stop();
   server.close(() => {
     mcp.close();
     closeDatabase(db);

@@ -101,7 +101,7 @@ describe('single-account retry', () => {
     assert.equal(calls.count, 2);
   });
 
-  it('does not retry a 429 with only the local default Retry-After hint', async () => {
+  it('retries a 429 without an explicit Retry-After a couple of times before giving up', async () => {
     const calls = { count: 0 };
     const limited: ProviderAdapter = {
       id: 'limited',
@@ -127,15 +127,15 @@ describe('single-account retry', () => {
     const target = router.resolve('m');
     assert.ok(target);
     await assert.rejects(() => target.adapter.chat({} as never, target, 'm'));
-    assert.equal(calls.count, 1);
+    assert.equal(calls.count, 3);
+    assert.equal(target.attempts, 3);
   });
 
-  it('does not retry a 429 with no safe Retry-After delay', async () => {
+  it('retries a pre-first-chunk stream 429 with the same bounded attempts', async () => {
     const calls = { count: 0 };
     const limited: ProviderAdapter = {
       id: 'limited',
       async chat() {
-        calls.count += 1;
         throw new ProviderRequestError('acme', 429, 'slow down');
       },
       streamChat() {
@@ -155,8 +155,12 @@ describe('single-account retry', () => {
     router.set('m', { providerId: 'acme', baseUrl: 'https://acme.test', adapter: limited });
     const target = router.resolve('m');
     assert.ok(target);
-    await assert.rejects(() => target.adapter.chat({} as never, target, 'm'));
-    assert.equal(calls.count, 1);
+    const chunks: unknown[] = [];
+    await assert.rejects(async () => {
+      for await (const chunk of target.adapter.streamChat({} as never, target, 'm')) chunks.push(chunk);
+    });
+    assert.equal(chunks.length, 0);
+    assert.equal(calls.count, 3);
   });
 
   it('does not retry a stream 429 after any chunk is visible', async () => {
@@ -235,6 +239,46 @@ describe('single-account retry', () => {
     assert.ok(target);
     await assert.rejects(() => target.adapter.chat({} as never, target, 'm'));
     assert.equal(first.count, 1);
+    assert.equal(second.count, 1);
+  });
+
+  it('retries only the accounts that answered 429, then returns the first success', async () => {
+    const first = { count: 0 };
+    const second = { count: 0 };
+    const rateLimited = (calls: { count: number }, succeedOn: number): ProviderAdapter => ({
+      id: 'limited',
+      async chat() {
+        calls.count += 1;
+        if (calls.count < succeedOn) {
+          throw new ProviderRequestError('acme', 429, 'slow down', new Headers({ 'retry-after-ms': '1' }));
+        }
+        return { id: 'c', object: 'chat.completion', model: 'm', choices: [] } as never;
+      },
+      async *streamChat() {
+        calls.count += 1;
+        if (calls.count < succeedOn) {
+          throw new ProviderRequestError('acme', 429, 'slow down', new Headers({ 'retry-after-ms': '1' }));
+        }
+        yield oneChunk();
+      },
+    });
+    const router = new MapModelRouter();
+    router.set('m', {
+      providerId: 'acme',
+      baseUrl: 'https://acme.test',
+      connectionId: 'first',
+      adapter: rateLimited(first, 2),
+    });
+    router.add('m', {
+      providerId: 'acme',
+      baseUrl: 'https://acme.test',
+      connectionId: 'second',
+      adapter: rateLimited(second, 99),
+    });
+    const target = router.resolve('m');
+    assert.ok(target);
+    await target.adapter.chat({} as never, target, 'm');
+    assert.equal(first.count, 2);
     assert.equal(second.count, 1);
   });
 });

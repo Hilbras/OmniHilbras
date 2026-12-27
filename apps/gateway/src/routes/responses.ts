@@ -17,6 +17,7 @@ import { completeWithMcp, type McpRuntime, streamWithMcp } from '../mcp.ts';
 import { usageCostFor } from '../model-cost.ts';
 import { proxyPoolFailure } from '../operator-stores.ts';
 import { noRouteMessage, resolveRequestedTarget } from '../route-target.ts';
+import { openProviderStream } from '../stream-open.ts';
 import {
   conversationIdFrom,
   newCompressionTelemetry,
@@ -31,6 +32,7 @@ import {
   providerFailure,
   providerFailureMessage,
   providerFailureMeta,
+  providerStreamFailureStatus,
 } from '../upstream-error.ts';
 
 const ENDPOINT = '/v1/responses';
@@ -177,6 +179,37 @@ export function registerResponseRoutes(
       controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
     };
 
+    const source = mcp
+      ? streamWithMcp(mcp, executor, chat, target, target.upstreamModel, signal)
+      : executor.streamChat(chat, target, target.upstreamModel, signal);
+    const opened = await openProviderStream(source, { signal });
+    if (!opened.ok) {
+      const status = providerStreamFailureStatus(opened.error, signal?.aborted === true);
+      applyAutoDecision(target);
+      record(
+        status,
+        undefined,
+        signal?.aborted
+          ? cancelledMeta()
+          : opened.error instanceof ProviderRequestError
+            ? providerFailureMeta(opened.error)
+            : internalFailureMeta(opened.error, status),
+      );
+      if (opened.error instanceof ProviderRequestError) {
+        return c.json(
+          providerFailure('The provider stream failed.', opened.error, { requestId, provider: target.providerId }),
+          status as 400,
+        );
+      }
+      return fail(
+        c,
+        'STREAM_ERROR',
+        `The provider stream failed: ${opened.error instanceof Error ? opened.error.message : 'unknown error'}.`,
+        { provider: target.providerId },
+      );
+    }
+    const streamSource = opened.stream;
+
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         let usage: Usage | undefined;
@@ -244,10 +277,7 @@ export function registerResponseRoutes(
           }
         }, 10_000);
         try {
-          const source = mcp
-            ? streamWithMcp(mcp, executor, chat, target, target.upstreamModel, signal)
-            : executor.streamChat(chat, target, target.upstreamModel, signal);
-          for await (const chunk of source) {
+          for await (const chunk of streamSource) {
             if (chunk.usage) usage = chunk.usage;
             const delta = chunk.choices[0]?.delta;
             if (!delta) continue;

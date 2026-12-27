@@ -1,6 +1,6 @@
 import type { ErrorEnvelope } from '@omnihilbras/contract';
 import { errorEnvelope } from '@omnihilbras/contract';
-import { classifyProviderError, type ProviderRequestError, providerErrorMessage } from '@omnihilbras/providers';
+import { classifyProviderError, ProviderRequestError, providerErrorMessage } from '@omnihilbras/providers';
 
 export interface ProviderFailureContext {
   requestId?: string;
@@ -44,6 +44,19 @@ export function providerFailureMessage(summary: string, error: ProviderRequestEr
   const detail = providerErrorMessage(error.status, error.body);
   const reason = `${error.status} ${classification.code}`;
   return detail ? `${summary} (${reason}): ${detail}` : `${summary} (${reason}).`;
+}
+
+/**
+ * The HTTP status a streaming route answers when the provider failed before its first event.
+ *
+ * A refusal that arrived before any output keeps the provider's own status (429, 402, …) so an
+ * OpenAI/Anthropic client retries it the way it would a direct call; a transport failure (status 0)
+ * or an internal throw has no provider status and becomes 502.
+ */
+export function providerStreamFailureStatus(error: unknown, aborted: boolean): number {
+  if (aborted) return 499;
+  if (error instanceof ProviderRequestError && error.status >= 400 && error.status <= 599) return error.status;
+  return 502;
 }
 
 /** What the usage row keeps about a failed request, so Requests/Reliability show the real cause. */

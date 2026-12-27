@@ -37,6 +37,16 @@ export function renameGatewayApiKey(id: string, name: string, signal?: AbortSign
   }).then((body) => body.apiKey);
 }
 
+/** Changes what a key may do. v4 never exposed the role; this is the owner's control over it. */
+export function setGatewayApiKeyRole(id: string, role: 'owner' | 'operator' | 'viewer', signal?: AbortSignal) {
+  return requestJson<{ apiKey: GatewayApiKey }>(`/v1/keys/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ role }),
+    ...(signal ? { signal } : {}),
+  }).then((body) => body.apiKey);
+}
+
 /**
  * Sets or clears a key's limits.
  *
