@@ -1,0 +1,86 @@
+---
+title: MCP servers and client
+description: Connect outbound stdio or HTTP MCP tool servers to your models, and expose the gateway itself as a read-only MCP server for coding agents.
+---
+
+OmniHilbras works in both MCP directions: it consumes tools from MCP servers you configure, and it
+serves its own read-only tools to any MCP client that connects to it.
+
+## Outbound: tools for your models
+
+Saved servers at `/v1/mcp/servers` are connected on demand. Their tools are exposed to the model as
+`mcp__<server>__<tool>`, executed by the gateway, and returned as tool results before the next
+round — in JSON, `/v1/messages` and `/v1/responses` streams alike.
+
+A server record:
+
+```json
+{
+  "name": "filesystem",
+  "transport": "stdio",
+  "enabled": true,
+  "config": {
+    "command": "npx",
+    "args": ["-y", "@modelcontextprotocol/server-filesystem", "/workspace"],
+    "env": { "API_TOKEN": "..." },
+    "tools": { "allow": ["read_file", "list_directory"], "deny": [] },
+    "timeoutMs": 30000
+  }
+}
+```
+
+- **Transports:** `stdio` (`command`, `args`, `cwd`, `env`) and Streamable `http` (`url`,
+  `headers`). `env` and `headers` are credentials: the vault seals them before the row is written,
+  responses redact them, and editing another field keeps the stored secret unless you resend it.
+- **Tool filter:** `tools.allow` / `tools.deny` narrow what is exposed to the model. Results are
+  capped at 64 KiB.
+- **Lifecycle:** `POST /v1/mcp/servers` creates, `PUT/PATCH /v1/mcp/servers/:id` edits or enables,
+  `DELETE` removes, and `POST /v1/mcp/servers/:id/test` performs the MCP handshake and records
+  observed tools, last error and test timestamp on the record.
+- **Imports:** backup imports keep imported MCP servers disabled unless the import explicitly
+  trusts them (`trustMcp`), because a stdio server starts a process.
+
+There is no mutation tool for gateway state in the inbound MCP surface; spending, deleting or
+re-keying is never driven by tool output alone.
+
+## Inbound: the gateway as an MCP server
+
+`POST /v1/mcp` is a Streamable HTTP MCP endpoint using JSON-RPC 2.0. It speaks protocol version
+`2025-06-18`, supports `initialize`, `notifications/*`, `ping`, `tools/list` and `tools/call`, and
+uses normal API-key authentication (an `operator` key is enough; `viewer` also has read-only
+access).
+
+It exposes five read-only tools:
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `skills_list` | — | Gateway built-in and operator skills (id, name, description, enabled, builtin) |
+| `skills_get` | `id` | One enabled skill including its operating instructions |
+| `gateway_models` | `provider?` | Provider manifests with id, name, group, wire and model ids |
+| `gateway_connections` | `provider?` | Saved accounts with health, credential state and model count |
+| `gateway_usage` | `period?` (`today`, `24h`, `7d`, `30d`, `60d`, `all`) | Usage totals and cost |
+
+Add it to a coding agent as one server:
+
+```json
+{
+  "mcpServers": {
+    "omnihilbras": {
+      "type": "http",
+      "url": "http://127.0.0.1:20138/v1/mcp",
+      "headers": { "Authorization": "Bearer oh_..." }
+    }
+  }
+}
+```
+
+The agent can then inspect the gateway's own operating knowledge without scraping the dashboard or
+guessing at a provider failure. Six read-only built-in skills ship with the gateway; operator
+skills are managed through `/v1/skills`.
+
+## Related
+
+- [Resources](/docs/resources/) — prompt versions, skills, guardrails and stored records.
+- [Security model](/docs/security/) — why outbound server env/headers are sealed and imports
+  default to disabled.
+- [Provider matrix](/docs/providers/) — which wires carry tool calls.

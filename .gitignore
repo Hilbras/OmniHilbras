@@ -21,6 +21,9 @@ artifacts/
 apps/docs/.astro/
 apps/docs/src/content/docs/token-saver.md
 apps/docs/src/content/docs/providers.md
+apps/docs/src/content/docs/auto-router.md
+apps/docs/src/content/docs/plan-execute.md
+apps/docs/src/content/docs/zcode-protocol.md
 
 # Local Lighthouse run output
 .lighthouseci/

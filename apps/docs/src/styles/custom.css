@@ -1,0 +1,86 @@
+/*
+ * Starlight theme for the OmniHilbras documentation.
+ *
+ * The marketing site and the dashboard use the frozen v4 tokens from
+ * `@omnihilbras/design/tokens.css`; Starlight has its own variable namespace, so this file maps the
+ * same gold-on-ink palette onto Starlight's grays and accent. Values stay in sync with the tokens by
+ * hand because Starlight expects OKLCH-like gray steps rather than our semantic names.
+ */
+
+:root {
+  --sl-color-accent-low: #3a2f10;
+  --sl-color-accent: #e2bd52;
+  --sl-color-accent-high: #f6e2a8;
+  --sl-color-white: #f2efe6;
+  --sl-color-gray-1: #e6e2d6;
+  --sl-color-gray-2: #c3bdae;
+  --sl-color-gray-3: #9c9584;
+  --sl-color-gray-4: #5f584a;
+  --sl-color-gray-5: #353021;
+  --sl-color-gray-6: #1b1812;
+  --sl-color-black: #0c0b09;
+  --sl-color-bg: #0c0b09;
+  --sl-color-bg-nav: #0e0d0a;
+  --sl-color-bg-sidebar: #0e0d0a;
+  --sl-color-hairline: #262117;
+  --sl-color-hairline-light: #353021;
+  --sl-color-hairline-shade: #1b1812;
+  --sl-font: 'Geist', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --sl-font-mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #f3e7c4;
+  --sl-color-accent: #8a6c14;
+  --sl-color-accent-high: #4b3a08;
+  --sl-color-white: #17150f;
+  --sl-color-gray-1: #2b271e;
+  --sl-color-gray-2: #4b4538;
+  --sl-color-gray-3: #5f584a;
+  --sl-color-gray-4: #8c8575;
+  --sl-color-gray-5: #d8d0bb;
+  --sl-color-gray-6: #f3f0e7;
+  --sl-color-gray-7: #faf9f5;
+  --sl-color-black: #ffffff;
+  --sl-color-bg: #faf9f5;
+  --sl-color-bg-nav: #faf9f5;
+  --sl-color-bg-sidebar: #f3f0e7;
+  --sl-color-hairline: #e7e1d1;
+  --sl-color-hairline-light: #d8d0bb;
+  --sl-color-hairline-shade: #e7e1d1;
+}
+
+.site-title {
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.sl-markdown-content :is(h1, h2, h3, h4):not(:where(.not-content *)) {
+  letter-spacing: -0.02em;
+}
+
+.sl-markdown-content a:not(:where(.not-content *)) {
+  text-underline-offset: 3px;
+}
+
+.sl-markdown-content code:not(:where(.not-content *)) {
+  border-radius: 5px;
+}
+
+.sl-markdown-content table:not(:where(.not-content *)) {
+  border: 1px solid var(--sl-color-hairline);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.sl-markdown-content th:not(:where(.not-content *)) {
+  background: var(--sl-color-bg-sidebar);
+}
+
+.card {
+  border-radius: 14px;
+}
+
+.expressive-code {
+  --ec-brdRad: 12px;
+}

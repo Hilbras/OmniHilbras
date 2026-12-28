@@ -32,6 +32,27 @@ const pages = [
     description:
       'Every provider manifest, its authentication, where its model catalog comes from and which chat and streaming lanes it supports.',
   },
+  {
+    source: 'oh-auto.md',
+    target: 'auto-router.md',
+    title: 'Auto router (oh/auto)',
+    description:
+      'How oh/auto spends one small, capped brain call to choose a specialist role, then streams the answer from the chosen target.',
+  },
+  {
+    source: 'plan-execute.md',
+    target: 'plan-execute.md',
+    title: 'Plan and execute (oh/plan-exec)',
+    description:
+      'How oh/plan-exec routes a request deterministically to a plan or execute target, with no classifier call and no router tokens.',
+  },
+  {
+    source: 'zcode-4-protocol.md',
+    target: 'zcode-protocol.md',
+    title: 'ZCode signing protocol',
+    description:
+      'Reference notes for the ZCode client-signing v4 handshake, proof of work and Ed25519 signed request headers used by ZCode API keys.',
+  },
 ];
 
 for (const page of pages) {

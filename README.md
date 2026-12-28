@@ -1,239 +1,322 @@
-# OmniHilbras 5
+<p align="center">
+  <a href="https://omnihilbras.hilbras.com">
+    <img src="apps/site/public/og-image.png" alt="OmniHilbras — one local gateway for every AI provider" width="760">
+  </a>
+</p>
 
-Local AI gateway rebuilt from OmniHilbras v4.14.5, with 9router's provider breadth reimplemented
-from behavior — not imported.
+<h3 align="center">One local gateway for every AI provider.</h3>
 
-- Plan and phase log: `.tmp/plans/` (local working notes, git-ignored — not shipped)
-- Provider coverage: [docs/provider-matrix.md](./docs/provider-matrix.md)
-- Portable backup (one file, merge import): [apps/docs/src/content/docs/backup.md](./apps/docs/src/content/docs/backup.md)
-- Token saver: [docs/token-saver.md](./docs/token-saver.md)
-- Auto router (`oh/auto`): [docs/oh-auto.md](./docs/oh-auto.md)
-- Plan / execute switch (`oh/plan-exec`): [docs/plan-execute.md](./docs/plan-execute.md)
-- Design: the v4 tokens, layout and colours are frozen; modernisation stays under the skin.
-- API key roles and limits: [README](#api-keys-and-roles) · [docs/backup.md](apps/docs/src/content/docs/backup.md)
+<p align="center">
+  Route OpenAI Chat Completions, Anthropic Messages and OpenAI Responses through one loopback
+  endpoint — with health-aware failover, token saving, scoped keys, encrypted backups and a full
+  operator dashboard. Runs on your machine; credentials stay sealed in a local vault.
+</p>
 
-## Status
+<p align="center">
+  <a href="https://github.com/Hilbras/OmniHilbras/releases"><img src="https://img.shields.io/github/v/release/Hilbras/OmniHilbras?style=flat-square&color=e2bd52&label=release" alt="Latest release"></a>
+  <a href="https://github.com/Hilbras/OmniHilbras/actions/workflows/verify.yml"><img src="https://img.shields.io/github/actions/workflow/status/Hilbras/OmniHilbras/verify.yml?branch=main&style=flat-square&label=verify" alt="Verify workflow"></a>
+  <a href="https://omnihilbras.hilbras.com/docs/"><img src="https://img.shields.io/badge/docs-omnihilbras.hilbras.com%2Fdocs-e2bd52?style=flat-square" alt="Documentation"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-e2bd52?style=flat-square" alt="MIT license"></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/node-%E2%89%A524-e2bd52?style=flat-square" alt="Node 24 or newer"></a>
+  <a href="https://snapcraft.io/omnihilbras"><img src="https://img.shields.io/badge/snap-latest%2Fstable-e2bd52?style=flat-square&logo=snapcraft" alt="Snap Store"></a>
+</p>
 
-Current: **5.10.0** (2026-12-26). Desktop installers are built under `apps/desktop/release`;
-signing is pending the items listed in [CHANGELOG.md](./CHANGELOG.md).
+<p align="center">
+  <a href="https://omnihilbras.hilbras.com/docs/quickstart/">Quick start</a> ·
+  <a href="https://omnihilbras.hilbras.com/docs/providers/">Provider matrix</a> ·
+  <a href="https://omnihilbras.hilbras.com/docs/api-reference/">API reference</a> ·
+  <a href="https://omnihilbras.hilbras.com/docs/troubleshooting/">Troubleshooting</a> ·
+  <a href="https://github.com/Hilbras/OmniHilbras/releases">Releases</a>
+</p>
 
-| Phase | State |
-|---|---|
-| P0 foundation | done — contract, SQLite, design tokens, Hono skeleton, gates |
-| P1 core | done — envelope encryption, keys, connections, usage, spend, budgets, chat JSON/SSE |
-| P2 providers | started — 69 manifests (API-key, local + OAuth), native Anthropic/Gemini/Responses/Codex wires, `/v1/messages`, `/v1/responses`; **sign-in for Kilo Code, Kiro, OpenAI Codex, Nous, Cline, ClinePass, CodeBuddy ×2, MiniMax Code ×2, Kimi Code ×2, OpenCode Console, Claude Code and ZCode**; provider failures carry a normalized `providerCode`/`hint` (auth, quota, rate limit, context length, …) |
-| P3 dashboard | done — the **full v4 frontend lifted** (19 routes, v4 markup/styles/assets) and wired to the v5 gateway |
-| P4 resources | done — prompts, **outbound MCP tools**, guardrails, webhooks, batches, cache |
-| P5 CLI/desktop | done — CLI, Electron shell, packaging/fuses/updater (signing needs certificates) |
-| P6 site/SEO | done — 9 Astro pages, sitemap, SEO and static size gates, Starlight docs merged at `/docs` |
-| P7 migration | done — v4 + 9router importers, dual-run 11/11; cutover rehearsal documented |
+---
 
-### Agent tools and attachments
+## Why OmniHilbras
 
-The gateway also **serves MCP** at `POST /v1/mcp` (Streamable HTTP, normal API-key auth). It exposes
-`skills_list`, `skills_get`, `gateway_models`, `gateway_connections` and `gateway_usage`, with six
-read-only built-in skills beside the operator's own. Any connected coding agent can add it as one
-MCP server and read the gateway's operating knowledge without scraping the dashboard.
+- **One endpoint, three client shapes.** Keep the SDK or coding agent you already use — OpenAI
+  Chat Completions, Anthropic Messages and OpenAI Responses all route to the same saved providers.
+- **95 provider manifests, 7 wire families.** API-key, OAuth and keyless providers, from hosted
+  APIs to local Ollama, with native wires for Anthropic, Gemini, Responses, Codex, Kiro and Qoder.
+- **Failover that tells the truth.** Multiple accounts per model are ranked by quota tier,
+  priority and strategy; 429s get bounded pre-output retries, and stream failures before the first
+  event return the provider's real HTTP status instead of a misleading 200 SSE stream.
+- **Token saving on the request path.** Tool-output compression, reversible retrieval, history
+  trimming and cache-safe conversation sessions, with a per-request bypass.
+- **Operator controls that actually enforce.** Owner/operator/viewer roles, per-key RPM/TPM,
+  budgets, expiry and provider/model/route allowlists are checked before any provider call.
+- **Backup you can trust.** One passphrase-encrypted file with 13 selectable sections, a SHA-256
+  ciphertext checksum, dry-run merge preview, optional scheduled local backups and trust opt-ins.
+- **Local-first security.** Loopback bind, origin checks, AES-256-GCM vault for credentials, and
+  redacted provider errors. Nothing phones home.
 
-Every wire family translates tool definitions, results and `tool_choice` (Kiro expresses the choice
-as a prompt policy because its wire has none). MCP servers saved at `/v1/mcp/servers` are connected
-on demand: their tools are exposed to the model as `mcp__<server>__<tool>`, executed by the gateway,
-and returned as tool results before the next round — in JSON, `/v1/messages` and `/v1/responses`
-streams alike. stdio and Streamable HTTP transports are supported; `tools.allow`/`tools.deny`
-narrows what is exposed and results are capped at 64 KiB.
+## Architecture
 
-Chat messages accept mixed content parts: `text`, `image_url`, `file` (PDFs/documents as a data URL,
-HTTP URL or provider file id), `input_audio` (base64 + format) and `video_url` (URL or data URL).
-OpenAI-compatible providers receive them unchanged (OpenRouter accepts all five shapes); the native
-Anthropic, Gemini and Responses translators map them to `document`/`inlineData`/`input_file`/… and
-turn media a wire cannot carry into a visible text placeholder instead of dropping it.
+```mermaid
+flowchart LR
+  subgraph Clients
+    SDK[OpenAI / Anthropic SDKs]
+    Agent[Coding agents]
+  end
+
+  SDK --> GW
+  Agent --> GW
+
+  subgraph GW[OmniHilbras gateway]
+    Auth[Auth, ROUTE_POLICY, key limits] --> Router[Model router]
+    Router --> Virtual[Virtual models: oh/auto · oh/plan-exec]
+    Router --> Rotation[Account rotation & failover]
+    Rotation --> Saver[Token saver] --> Usage[Usage & spend ledger]
+  end
+
+  Rotation --> Wires[7 wire families]
+  Wires --> Providers[95 provider manifests]
+
+  subgraph Surfaces
+    Dash[Dashboard]
+    Desk[Desktop app]
+    CLI[omnihilbras CLI]
+  end
+
+  Surfaces --> GW
+  GW --- DB[(SQLite state.db + vault)]
+```
+
+The gateway is one Node 24 process (Hono + `node:sqlite` WAL). The dashboard, desktop shell and
+CLI are separate surfaces over the same API. See [Architecture](https://omnihilbras.hilbras.com/docs/architecture/)
+for the package layout and request lifecycle.
 
 ## Quick start
 
+### CLI
+
+```bash
+npm install -g @hilbras/omnihilbras
+omnihilbras start
+omnihilbras status
+omnihilbras token          # dashboard / owner token
+```
+
+The gateway listens on `http://127.0.0.1:20138`; open `http://127.0.0.1:20138/dashboard`. Connect a
+provider on **Providers**, mint an operator key on **Keys**, then call it from any client:
+
+```bash
+curl http://127.0.0.1:20138/v1/chat/completions \
+  -H "Authorization: Bearer $OMNIHILBRAS_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gpt-4o-mini",
+    "messages": [{ "role": "user", "content": "Hello" }]
+  }'
+```
+
+The same key works for `POST /v1/messages`, `POST /v1/responses`, `GET /v1/models` and
+`POST /v1/messages/count_tokens`.
+
+### Desktop app
+
+Download the installer for your platform from the [releases page](https://github.com/Hilbras/OmniHilbras/releases)
+or [omnihilbras.hilbras.com/download](https://omnihilbras.hilbras.com/download/):
+
+| Platform | Artifacts |
+|---|---|
+| Windows | NSIS installer (`.exe`), Windows Store AppX (x64 / arm64) |
+| macOS | `.dmg` and `.zip` for Apple silicon and Intel |
+| Linux | AppImage, Debian package (`.deb`), [Snap Store](https://snapcraft.io/omnihilbras) |
+
+The packaged app owns the gateway on `127.0.0.1:20198`, lives in the system tray and updates from
+GitHub releases. See [Desktop app](https://omnihilbras.hilbras.com/docs/desktop/).
+
+### From source
+
 ```bash
 pnpm install
-pnpm verify                 # typecheck, dashboard build, tests, lint, site+SEO, design hash, no-9router guard
-pnpm oracle:dual            # v4/v5 public-contract differential
-pnpm bench:gateway          # autocannon against the bundled gateway
-
-pnpm build:cli              # bundle the gateway for the launcher
+pnpm build:cli
 node apps/cli/bin/omnihilbras.mjs start
-node apps/cli/bin/omnihilbras.mjs status
-node apps/cli/bin/omnihilbras.mjs token
-node apps/cli/bin/omnihilbras.mjs stop
+pnpm verify     # full gate: typecheck, builds, tests, lint, docs/site SEO & budgets, guards
 ```
 
-Dashboard (the ported v4 UI) against a running v5 gateway:
+Requires Node 24+ and pnpm 12.
 
-```bash
-pnpm dashboard:dev          # Vite dev server on 20337, proxies /v1 to 20238
-# or the built assets:
-pnpm dashboard:build
-pnpm dashboard:serve        # http://127.0.0.1:20337/dashboard
-```
+## What's inside
 
-The dashboard server attaches the gateway's published token, so API-key enforcement stays on and
-the browser never holds the secret. `OMNIHILBRAS_GATEWAY_URL` and `OMNIHILBRAS_DASHBOARD_PORT`
-override the defaults.
+### Providers and wire families
 
-Verification for the ported UI (headless Chromium over CDP, no Playwright dependency):
+Providers are declarative manifests in [`packages/providers/src/manifests/`](packages/providers/src/manifests/).
+Every manifest supports the OpenAI-compatible wire; dedicated adapters exist where a protocol
+differs:
 
-```bash
-node tools/dashboard/smoke.mjs --base http://127.0.0.1:20337            # all 19 routes, zero errors
-node tools/dashboard/flows.mjs --base http://127.0.0.1:20339            # add-account + key flows
-```
-
-Desktop smoke (Linux, Xvfb + Electron 45):
-
-```bash
-OMNIHILBRAS_SMOKE=1 OMNIHILBRAS_PORT=20271 \
-  xvfb-run -a apps/desktop/node_modules/electron/dist/electron \
-  --no-sandbox --disable-gpu --user-data-dir=/tmp/oh-desktop apps/desktop
-```
-
-## The ported dashboard
-
-`apps/dashboard` is the v4 frontend, lifted: the same 19 pages, components, stylesheet, provider
-catalogue (78 cards, 312 logos) and router, built with React 19 / Vite 8 / Tailwind 4. The client
-keeps v4's function names and page contracts; `apps/gateway/src/v4.ts` projects the v5 SQLite rows
-into the envelopes those pages read (`GatewayUsage`, `GatewayConnection`, `GatewayRoutingState`,
-`GatewayApiKey`, `GatewaySettings`). `apps/gateway/src/routes/compat.ts` carries the routes v4 had and
-v5 did not: events, virtual models, backup, token-saver telemetry, operator stores, connection
-sub-routes and the OAuth refusal.
-
-Two design decisions worth knowing:
-
-- The dashboard is served same-origin behind a small proxy (`tools/dashboard/serve.mjs`) that attaches
-  the per-launch token. The gateway's allowlist now includes its own origin, because the proxy
-  rewrites `Origin` so the CSRF guard keeps its meaning.
-- A keyless provider (Ollama, vLLM) stores no credential in v5, but v4 wrote `{ type: 'none' }` and
-  counted it as an account. The projection reports `hasCredential: true, credentialType: 'none'` so
-  the ported detail page lists the account; it does not claim a secret exists.
-
-Provider actions are real, not placeholders: saving an API key probes the provider and stores the
-catalog it returns; **Update models** re-reads that catalog (and says so when the provider refuses);
-**Test account** performs a probe now; a model's **Test** sends one real turn and shows the provider's
-own reason when it fails; and **Copy** copies the `nv/<model>` id, which the router resolves. The
-router is rebuilt in place after every connection change, so a new key routes without a restart.
-
-Provider traffic shares one keep-alive HTTP/2 pool (`packages/providers/src/http.ts`). Measured
-against NVIDIA: a cold TLS+request is ~585 ms, the same request on a reused connection ~190 ms, so
-probes after the first are ~330–470 ms instead of ~740 ms, and opening a provider page inside the
-30-second check window does no provider call at all (~2 ms).
-
-## OAuth providers
-
-Two providers sign in with a device code; the browser opens the provider's approval page and the
-dialog polls the gateway until the token is stored.
-
-- **Kilo Code** — `POST /v1/oauth/kilocode/start` returns a code; the gateway polls
-  `api.kilo.ai/api/device-auth/codes/<code>` (202 pending, 403 denied, 410 expired, 200 approved),
-  reads `/api/gateway/models`, and stores the token plus the organisation header. Chat then uses
-  Kilo's OpenAI-compatible `/api/openrouter/chat/completions`.
-- **Kiro** — `POST /v1/oauth/kiro/start` registers an AWS OIDC client and starts IAM Identity Center's
-  device grant; the poll reads `/token`, resolves the account's `profileArn` through
-  `ListAvailableProfiles`, and fetches the live `ListAvailableModels` catalog. Chat runs through
-  CodeWhisperer's AWS EventStream: the request builder produces `conversationState` with alternating
-  turns and one-to-one tool pairing, the response mapper turns frames into OpenAI chunks (thinking
-  tags, tool fragments, stop reasons, usage), and tokens refresh once on 401. Kiro gates on the client
-  version carried in `KiroIDE-<version>`; it is read from Kiro's update feed (cached six hours, with
-  `OMNIHILBRAS_KIRO_IDE_VERSION` as an override) rather than pinned in code. `q.*` is tried first,
-  then `codewhisperer.*`, then the deprecated `runtime.*`; a 400 is terminal. Pasting a refresh token
-  (`/v1/oauth/kiro/import-token`) and an API key (`/v1/oauth/kiro/api-key`, validated against Amazon Q)
-  use the same save path. Live verification still needs a real account; the adapter is exercised
-  against a fake EventStream upstream in the gateway tests.
-
-Tokens are sealed per connection with the vault and never return to the browser.
-
-## API keys and roles
-
-The dashboard token (printed by the launcher, written to `dashboard-token` in the data directory)
-is always an owner. API keys created in **Keys** have one of three roles:
-
-| Role | What it may do |
+| Wire family | Providers |
 |---|---|
-| `owner` | Everything: keys, connections, settings, backups, MCP servers, operator stores, OAuth sign-in, and inference |
-| `operator` | Inference only: `POST /v1/chat/completions`, `/v1/messages`, `/v1/responses`, `POST /v1/messages/count_tokens`, `GET /v1/models`, `GET /v1/providers*`, `GET /v1/translators`, and the read-only inbound MCP endpoint (`POST /v1/mcp`) |
-| `viewer` | Read-only observation (`usage`, `spend`, `logs`, `system`, `token-saver/stats`, redacted MCP list) plus `count_tokens` |
+| `openai-compatible` | 83 |
+| `anthropic-messages` | 7 |
+| `responses` | 1 |
+| `codex` | 1 |
+| `gemini` | 1 |
+| `kiro` | 1 |
+| `qoder` | 1 |
 
-`POST /v1/keys` with no `role` defaults to `operator` — the client key the dashboard hands to coding
-agents. Every route the gateway serves is classified in `ROUTE_POLICY` (`apps/gateway/src/auth.ts`);
-an unclassified route is owner-only, and a test fails when a new route is added without a policy
-entry. Per-key limits (`expiresAt`, `rpm`, `tpm`, `allowedModels`, `allowedProviders`,
-`allowedRoutes`, dollar `budget` with a `day`/`week`/`month`/`total` period) are enforced on the
-request path.
+Saving an API key probes the provider and stores the catalog it returns — OmniHilbras does not ship
+seeded model lists. A second account of the same provider becomes another route for the same model
+ids. OAuth device flows include Kilo Code and Kiro; sign-in availability, model catalogs, tool
+support and live verification status for every provider are tracked in the
+[provider matrix](docs/provider-matrix.md).
 
-## Gateway configuration
+### Routing, failover and error fidelity
+
+- **Resolution:** alias → exact id → pinned provider route/wildcard → `prefix/*` → `*`.
+- **Account order:** quota tier (paid → cheap → free), then saved priority, then the provider
+  strategy (`priority`, `round-robin`, `fastest` by measured latency).
+- **Failover:** rotates before the first streamed chunk across accounts on network failures,
+  timeouts, auth refusals, 429s and spent allowances. Accounts cool down after account-level
+  failures (60s for 429, 300s for 401/403, 30s otherwise).
+- **429 handling:** up to two short pre-output retries (500ms, 1500ms), or one retry honouring an
+  explicit `Retry-After` ≤2s; longer waits are surfaced to the client.
+- **Real HTTP errors:** if a provider fails before its first event (10s grace), the gateway returns
+  the provider's HTTP status and a structured error envelope; errors after output begins stay SSE
+  error frames.
+- **Virtual models:** `oh/auto` spends one capped brain call to pick a specialist role;
+  `oh/plan-exec` switches deterministically between plan and execute targets.
+
+Read [Routing and failover](https://omnihilbras.hilbras.com/docs/routing/),
+[Auto router](docs/oh-auto.md) and [Plan/execute](docs/plan-execute.md).
+
+### Token saver
+
+The token saver compresses what is sent upstream: tool-output shortening, RTK and reversible
+JSON/log/prose compression, history trimming, caveman/ponytail/custom system prompts, optional
+Headroom, and cache-safe conversation sessions. Replaced content stays retrievable so the model can
+ask for the original. Bypass one request with `x-omnihilbras-token-saver: off`. See the
+[token saver guide](https://omnihilbras.hilbras.com/docs/token-saver/).
+
+### Keys, roles, limits and budgets
+
+| Role | Capability |
+|---|---|
+| `owner` | Everything, including keys, connections, settings, backups, MCP servers, operator stores and OAuth |
+| `operator` | Inference lanes, model/provider listing, translators and read-only inbound MCP |
+| `viewer` | Read-only usage, spend, logs, system, token-saver stats and token counting |
+
+Every route is classified in `ROUTE_POLICY`; an unclassified route is owner-only and a test guards
+it. Per-key limits cover `rpm`, `tpm`, `expiresAt`, `allowedProviders`, `allowedModels`,
+`allowedRoutes` and dollar `budget` with `day`/`week`/`month`/`total` periods. New keys default to
+`operator`. Details: [API keys, roles and limits](https://omnihilbras.hilbras.com/docs/api-keys/).
+
+### Backup, recovery and schedules
+
+**System → Backup** exports one passphrase-encrypted `.json` file that moves between the dashboard,
+desktop app, `.deb` and snap without the master key:
+
+- choose from 13 sections or use **Everything** / **Without history** presets;
+- preview the exact merge result with a rolled-back dry run before importing;
+- verify the SHA-256 ciphertext checksum and manifest warnings before decryption;
+- opt in to trusting key roles and enabling imported MCP servers;
+- schedule local backups with retention, keeping the passphrase vault-sealed.
+
+See [Portable backup and merge](https://omnihilbras.hilbras.com/docs/backup/).
+
+### MCP, resources and operator surfaces
+
+- **Outbound MCP:** connect stdio or Streamable HTTP servers at `/v1/mcp/servers`; tools appear to
+  the model as `mcp__<server>__<tool>`, scoped by `tools.allow`/`tools.deny`, results capped at
+  64 KiB, and server `env`/`headers` sealed in the vault.
+- **Inbound MCP:** `POST /v1/mcp` serves a read-only Streamable HTTP MCP endpoint with five tools —
+  `skills_list`, `skills_get`, `gateway_models`, `gateway_connections` and `gateway_usage`.
+- **Resources:** versioned prompts with render, built-in and operator skills, guardrail records,
+  HTTPS webhook destinations with sealed secrets, batch records and a TTL cache.
+- **Operator surfaces:** proxy pools applied to provider egress (HTTP/HTTPS CONNECT), plus stored
+  tunnel and MITM profiles. SOCKS entries are stored but refused until a dispatcher exists.
+
+See [MCP](https://omnihilbras.hilbras.com/docs/mcp/) and
+[Operator surfaces](https://omnihilbras.hilbras.com/docs/operators/).
+
+### Security
+
+- Loopback bind and Host-header allowlist, with origin/CSRF checks and JSON-only write routes.
+- Credentials sealed with AES-256-GCM; backup passphrases use scrypt or argon2id; scheduled backup
+  passphrases stay vault-sealed and are excluded from exports.
+- Provider error normalization and redaction keeps credentials out of error bodies.
+- Optional `OMNIHILBRAS_REQUIRE_API_KEY` forces key enforcement.
+
+Full threat model and assumptions: [Security model](https://omnihilbras.hilbras.com/docs/security/).
+
+## Documentation
+
+| Start | Operate | Reference |
+|---|---|---|
+| [Quick start](https://omnihilbras.hilbras.com/docs/quickstart/) | [Routing and failover](https://omnihilbras.hilbras.com/docs/routing/) | [API reference](https://omnihilbras.hilbras.com/docs/api-reference/) |
+| [CLI reference](https://omnihilbras.hilbras.com/docs/cli/) | [Token saver](https://omnihilbras.hilbras.com/docs/token-saver/) | [Configuration](https://omnihilbras.hilbras.com/docs/configuration/) |
+| [Desktop app](https://omnihilbras.hilbras.com/docs/desktop/) | [Portable backup](https://omnihilbras.hilbras.com/docs/backup/) | [Provider matrix](https://omnihilbras.hilbras.com/docs/providers/) |
+| [Architecture](https://omnihilbras.hilbras.com/docs/architecture/) | [Troubleshooting](https://omnihilbras.hilbras.com/docs/troubleshooting/) | [ZCode signing protocol](https://omnihilbras.hilbras.com/docs/zcode-protocol/) |
+
+Canonical Markdown sources also live in [`docs/`](docs/): the
+[provider matrix](docs/provider-matrix.md), [token saver](docs/token-saver.md),
+[auto router](docs/oh-auto.md), [plan/execute](docs/plan-execute.md),
+[cutover runbook](docs/cutover-runbook.md), [desktop updater](docs/desktop-updater.md),
+[Microsoft Store notes](docs/microsoft-store.md) and [ZCode protocol](docs/zcode-4-protocol.md).
+
+### Common environment variables
 
 ```bash
-OMNIHILBRAS_DATA_DIR=~/.config/omnihilbras   # state.db, kek, dashboard-token, bootstrap-key
-OMNIHILBRAS_PORT=20138
+OMNIHILBRAS_DATA_DIR=~/.config/omnihilbras   # state.db, vault, dashboard token, logs
+OMNIHILBRAS_PORT=20138                       # CLI/gateway listener
+OMNIHILBRAS_REQUIRE_API_KEY=1                # force API-key enforcement
 OMNIHILBRAS_PROVIDER_URL=https://api.example.com/v1
 OMNIHILBRAS_PROVIDER_KEY=...
 OMNIHILBRAS_MODEL=oh/example                 # public model id; omit to route "*"
-OMNIHILBRAS_UPSTREAM_MODEL=example-model     # optional upstream id
-OMNIHILBRAS_PROVIDER_WIRE=anthropic-messages # optional: anthropic-messages | gemini | responses
-OMNIHILBRAS_PROVIDER_HTTP2=0            # optional: force HTTP/1.1 for a provider that mishandles h2
+OMNIHILBRAS_PROVIDER_WIRE=anthropic-messages # openai-compatible | anthropic-messages | gemini | responses
+OMNIHILBRAS_PROVIDER_HTTP2=0                 # force HTTP/1.1 for providers that mishandle h2
 ```
 
-## Desktop package
+All variables, token-saver overrides and provider-specific settings are listed in
+[Configuration](https://omnihilbras.hilbras.com/docs/configuration/).
+
+## Development
 
 ```bash
-pnpm --dir apps/desktop dist      # unpacked app under apps/desktop/release
-pnpm --dir apps/desktop package   # installers for the current platform
+pnpm install
+pnpm verify                 # full gate (see below)
+pnpm dashboard:dev          # Vite dashboard on 20337, proxies /v1 to the dev gateway on 20238
+pnpm dashboard:serve        # built dashboard on http://127.0.0.1:20337/dashboard
+pnpm site:build             # Astro site + Starlight docs merged under /docs
+pnpm --dir apps/desktop dist
 ```
 
-## Migrations
+`pnpm verify` runs, in order: workspace typecheck, dashboard build, CLI server bundle, all package
+tests, migration tests, Biome lint, site + docs build, SEO check, static size budgets, public
+contract check, design-token hash, no-9router import guard and the 600-line file-size gate.
 
-```bash
-node tools/migrate/v4.mjs --source ~/.config/omnihilbras --target ~/.config/omnihilbras-v5 --dry-run
-node tools/migrate/9router.mjs --db ~/.9router/db/data.sqlite --target ~/.config/omnihilbras-v5 --dry-run
-```
+Handy development entry points:
 
-v4 credentials are decrypted (scrypt + AES-256-GCM, AAD `omnihilbras-credentials-v1`) and re-sealed
-with the v5 KEK. 9router credentials are sealed on import; plaintext is never written.
+| Area | Path |
+|---|---|
+| Gateway routes | [`apps/gateway/src/routes/`](apps/gateway/src/routes/) |
+| Provider manifests & adapters | [`packages/providers/src/`](packages/providers/src/) |
+| Router & rotation | [`packages/providers/src/router.ts`](packages/providers/src/router.ts), [`rotation.ts`](packages/providers/src/rotation.ts) |
+| SQLite schema | [`packages/state/src/`](packages/state/src/) |
+| Docs site | [`apps/docs/`](apps/docs/) |
+| Public site | [`apps/site/`](apps/site/) |
+| Migrations (v4 / 9router) | [`tools/migrate/`](tools/migrate/) |
 
-## Layout
+## Project status
 
-```
-apps/       gateway, dashboard, cli, desktop, site, docs (Starlight, merged into the site)
-packages/   contract, design, state, crypto, core, providers, token-saver
-tools/      oracle, visual, migrate, dashboard (server, smoke, flows), release (SBOM, size gate, Lighthouse)
-docs/       provider matrix and reports
-```
+- **Latest release:** `5.10.0` — GitHub Releases carry Windows, macOS (arm64 + x64) and Linux
+  (AppImage + `.deb`) builds; Snap Store has `5.10.0` on `latest/stable`.
+- **Distribution notes:** the npm registry currently serves `5.8.1` while the npm account hold is
+  resolved; Microsoft Store AppX packages are built by CI and submitted manually through Partner
+  Center; Windows and macOS desktop builds are unsigned.
+- **Known limits:** live verification for OAuth providers that need real accounts (Kiro, ZCode,
+  etc.) depends on those accounts; SOCKS proxy pools are stored but not dispatched; guardrails,
+  webhooks and batches are stored operator records in this version (behaviour noted in
+  [Resources](https://omnihilbras.hilbras.com/docs/resources/)). See [CHANGELOG.md](CHANGELOG.md)
+  for what changed in each release.
 
-## Not done yet
+## License
 
-- **Kiro live verification.** Done: a real `POST /v1/chat/completions` against a Google-signed-in
-  Kiro account returned `pong`, then a request with a `lookup` tool returned a real `tool_calls`
-  (`{"q":"x"}`, `finish_reason:"tool_calls"`), and replaying that call plus a `value-42` tool result
-  answered `value-42`. The CodeWhisperer EventStream adapter, live catalog, profile ARN, refresh, the
-  client-version gate and the six sign-in methods are in place.
-- The remaining OAuth/web cards still answer a named `NOT_SUPPORTED` from `/v1/oauth/*`; Kilo Code
-  and Kiro have executors. Kiro supports Builder ID, IAM Identity Center, Google/GitHub through
-  Kiro's own device grant, refresh-token import and API keys. CLIProxyAPI external-IdP import is not
-  exposed yet.
-- **Token saver is implemented** (2026-12-11): tool-output shortener + RTK + reversible JSON/log/prose,
-  history trim, caveman/ponytail/custom prompts, cache-safe conversation sessions, optional Headroom,
-  live stats/analyse/retrieval. See [docs/token-saver.md](./docs/token-saver.md). Skills, MITM,
-  proxy pools and tunnels are real settings-backed stores; proxy pools and tunnels are sealed and
-  their credentials are never returned. HTTP(S) proxy pools are applied to provider egress
-  (SOCKS entries are stored but refused clearly); see [docs/operators](/docs/operators/).
-- 9router-only provider families (OAuth/web-session/native protocols); new providers stay manifest-only
-  unless their wire differs.
-- Desktop signing/notarization (needs certificates). Packaging, fuses and the updater are wired;
-  hardened-runtime entitlements and `apps/desktop/SIGNING.md` record the release environment.
-- ZCode sign-in: the live start and poll were recorded against `zcode.z.ai`; completing a sign-in
-  needs an account. The remaining OAuth/web cards answer a named `NOT_SUPPORTED` from `/v1/oauth/*`.
-- Lighthouse CI is configured (`lighthouserc.json`, `pnpm site:lighthouse`) and runs where Chrome is
-  installed; `pnpm site:budget` is the Chrome-free size gate in `pnpm verify`. `pnpm release:sbom`
-  writes a CycloneDX SBOM, and the Starlight docs build is part of `pnpm site:build`.
-- Snap release: `pnpm release:snap <snap>` uploads a revision to `stable` **and** refreshes the
-  Snap Store listing metadata (`snapcraft upload-metadata --force`) — the listing icon is a
-  separate store record from the package's `meta/gui/icon.png`, so both steps are required.
-- Provider parity: see `docs/reports/provider-parity-2026-12-22.md` for the 9router gap list
-  (Tier 1 manifest-only providers first).
-- Live provider verification: `pnpm verify:providers` (local only; needs real accounts) sends one
-  tiny completion per saved connection, pinned with the provider and connection headers, and writes
-  redacted fixtures plus a summary under `docs/reports/providers-verified/<date>/`. That is the
-  evidence a provider needs before `docs/provider-matrix.md` marks it **live verified**.
+[MIT](LICENSE) © 2026 Hilbras
+
+<p align="center">
+  <a href="https://omnihilbras.hilbras.com">Website</a> ·
+  <a href="https://omnihilbras.hilbras.com/docs/">Documentation</a> ·
+  <a href="https://github.com/Hilbras/OmniHilbras/issues">Issues</a> ·
+  <a href="https://github.com/Hilbras/OmniHilbras/releases">Releases</a>
+</p>

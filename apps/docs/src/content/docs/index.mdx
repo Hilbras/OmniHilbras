@@ -1,21 +1,114 @@
 ---
-title: OmniHilbras
-description: Operator documentation for the OmniHilbras gateway — providers, routing, the token saver and the surfaces behind the dashboard.
+title: Documentation
+description: Install, operate and troubleshoot OmniHilbras — route across 95 provider manifests, save tokens, secure keys and back up a workspace.
 template: splash
 hero:
-  tagline: One local gateway for every provider, with the prompt compression and the operator surfaces in one place.
+  tagline: One local gateway for every provider, with routing, failover, token saving and full operator visibility.
   actions:
     - text: Quick start
       link: /docs/quickstart/
       icon: right-arrow
-    - text: Token saver
-      link: /docs/token-saver/
-      icon: document
+    - text: CLI reference
+      link: /docs/cli/
+      icon: open-book
 ---
 
-The gateway accepts the OpenAI, Anthropic Messages and Responses request shapes and routes them to
-the provider connection you saved. Every request is recorded — tokens, cache reads, cost and what
-the token saver removed — and the dashboard reads the same rows the API serves.
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
-These pages are for operators: installing, connecting providers, understanding what the gateway
-does to a prompt, and what the stored proxy-pool, tunnel and interception records do.
+## Start here
+
+<CardGrid>
+  <LinkCard
+    title="Quick start"
+    description="Install the CLI or desktop app, connect a provider, mint a key and send the first request."
+    href="/docs/quickstart/"
+  />
+  <LinkCard
+    title="CLI reference"
+    description="Start, stop, inspect and log the background gateway with the zero-dependency launcher."
+    href="/docs/cli/"
+  />
+  <LinkCard
+    title="Desktop app"
+    description="What the Electron shell owns: its fixed port, tray behaviour, update channel and data location."
+    href="/docs/desktop/"
+  />
+  <LinkCard
+    title="Provider matrix"
+    description="All 95 manifests with their authentication, model catalogs, wire families and streaming lanes."
+    href="/docs/providers/"
+  />
+</CardGrid>
+
+## How it fits together
+
+OmniHilbras is a local HTTP gateway that speaks three client shapes — OpenAI Chat Completions,
+Anthropic Messages and OpenAI Responses — and forwards each request over one of seven provider wire
+families. A request is matched to a model route, ordered accounts are tried until one answers, and
+the result is streamed back while tokens, cache reads and cost are recorded in SQLite.
+
+<Card title="Three layers, one process">
+  - **Surfaces:** browser dashboard, desktop app and `omnihilbras` CLI all talk to the same gateway.
+  - **Routing:** explicit models, provider wildcards and virtual models (`oh/auto`, `oh/plan-exec`).
+  - **Providers:** declarative manifests, credentials sealed in the local vault, catalog probing.
+</Card>
+
+## Core concepts
+
+<CardGrid>
+  <LinkCard
+    title="Architecture"
+    description="Monorepo packages, request lifecycle, SQLite state, vault and the verification gates."
+    href="/docs/architecture/"
+  />
+  <LinkCard
+    title="Routing and failover"
+    description="Route precedence, account ordering, cooldowns, 429 retries and stream failure semantics."
+    href="/docs/routing/"
+  />
+  <LinkCard
+    title="API keys, roles and limits"
+    description="Owner, operator and viewer roles, per-key RPM/TPM, budgets and provider/model allowlists."
+    href="/docs/api-keys/"
+  />
+  <LinkCard
+    title="Security model"
+    description="Loopback binding, origin allowlist, vault encryption and what leaves your machine."
+    href="/docs/security/"
+  />
+</CardGrid>
+
+## Operator guides
+
+<CardGrid>
+  <LinkCard
+    title="API reference"
+    description="Inference lanes, response headers, provider error envelopes and streaming failure rules."
+    href="/docs/api-reference/"
+  />
+  <LinkCard
+    title="Token saver"
+    description="Tool-output compression, history trimming, cache-safe sessions and the bypass switch."
+    href="/docs/token-saver/"
+  />
+  <LinkCard
+    title="Portable backup"
+    description="Selective encrypted export, dry-run diff, scheduled backups and merge import."
+    href="/docs/backup/"
+  />
+  <LinkCard
+    title="MCP servers"
+    description="Connect outbound stdio or HTTP tool servers and serve the gateway to coding agents over MCP."
+    href="/docs/mcp/"
+  />
+  <LinkCard
+    title="Prompts, guardrails and resources"
+    description="Prompt versioning, policy records, webhooks, batches, cache entries and tool skills."
+    href="/docs/resources/"
+  />
+  <LinkCard
+    title="Troubleshooting"
+    description="Diagnose auth failures, 429s, bad provider credentials, port conflicts and backup errors."
+    href="/docs/troubleshooting/"
+  />
+</CardGrid>

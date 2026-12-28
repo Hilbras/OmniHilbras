@@ -15,11 +15,42 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'OmniHilbras',
-      description: 'Operator documentation for the OmniHilbras gateway, providers and token saver.',
+      description:
+        'Documentation for the OmniHilbras local AI gateway: routing, providers, token saving, keys, backup and the desktop app.',
+      logo: { src: './src/assets/logo.svg', alt: 'OmniHilbras' },
+      favicon: '/favicon.svg',
+      customCss: ['./src/styles/custom.css'],
+      social: [
+        {
+          icon: 'github',
+          label: 'GitHub',
+          href: 'https://github.com/Hilbras/OmniHilbras',
+        },
+      ],
+      editLink: {
+        baseUrl: 'https://github.com/Hilbras/OmniHilbras/edit/main/apps/docs/src/content/docs/',
+      },
       sidebar: [
-        { label: 'Start', items: ['index', 'quickstart', 'operators'] },
-        { label: 'Operating', items: ['backup'] },
-        { label: 'Prompting', items: ['token-saver'] },
+        { label: 'Start here', items: ['index', 'quickstart', 'cli', 'desktop'] },
+        {
+          label: 'Core concepts',
+          items: ['architecture', 'routing', 'virtual-models', 'api-keys', 'security'],
+        },
+        {
+          label: 'Guides',
+          items: [
+            'api-reference',
+            'token-saver',
+            'backup',
+            'mcp',
+            'resources',
+            'operators',
+            'migration',
+            'troubleshooting',
+          ],
+        },
+        { label: 'Providers', items: ['providers', 'zcode-protocol'] },
+        { label: 'Reference', items: ['configuration'] },
       ],
     }),
   ],

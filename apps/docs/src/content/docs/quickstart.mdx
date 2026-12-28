@@ -1,0 +1,103 @@
+---
+title: Quick start
+description: Install OmniHilbras, start the gateway, save a provider, mint a key and call the OpenAI-compatible endpoint.
+---
+
+import { Aside, Steps, Tabs, TabItem, Code } from '@astrojs/starlight/components';
+
+This walks you from a clean machine to a routed request. Every surface — CLI, desktop app and web
+dashboard — talks to the same local gateway and the same SQLite state.
+
+<Steps>
+
+1. **Install a surface.** Pick the CLI (any platform with Node 24+), a desktop installer, the Snap
+   package, or build from source.
+
+   <Tabs>
+     <TabItem label="npm CLI">
+       ```bash
+       npm install -g @hilbras/omnihilbras
+       omnihilbras --version
+       ```
+     </TabItem>
+     <TabItem label="Desktop">
+       Download the installer for Windows, macOS or Linux from the
+       [releases page](https://github.com/Hilbras/OmniHilbras/releases) or the
+       [download page](https://omnihilbras.hilbras.com/download/). The packaged app listens on
+       `127.0.0.1:20198`.
+     </TabItem>
+     <TabItem label="Snap (Linux)">
+       ```bash
+       sudo snap install omnihilbras
+       ```
+     </TabItem>
+     <TabItem label="From source">
+       ```bash
+       pnpm install
+       pnpm build:cli
+       node apps/cli/bin/omnihilbras.mjs start
+       ```
+     </TabItem>
+   </Tabs>
+
+2. **Start the gateway and note the token.**
+
+   ```bash
+   omnihilbras start
+   omnihilbras status
+   omnihilbras token
+   ```
+
+   The gateway listens on `127.0.0.1:20138` by default. `start` creates the data directory
+   (`~/.config/omnihilbras`), the SQLite database, the vault and the dashboard token. The dashboard
+   is served at `http://127.0.0.1:20138/dashboard` and the token is the owner credential.
+
+3. **Connect a provider.** Open **Providers** in the dashboard. API-key providers ask for the key
+   once; saving it probes the provider and stores the catalog it returns. OAuth providers start a
+   device-code or browser sign-in; the token is sealed in the vault and never returned to the
+   browser. Keyless local providers such as Ollama need only a base URL.
+
+   <Aside type="tip">
+     A second account of the same provider becomes another route for the same model ids, so a
+     rate-limited account fails over to the next one automatically.
+   </Aside>
+
+4. **Mint a client key.** Open **Keys** and create a key. New keys default to the `operator` role —
+   enough for inference without owner controls. The full role and limits model is covered in
+   [API keys, roles and limits](/docs/api-keys/).
+
+5. **Send a request.** Point any OpenAI-compatible client at
+   `http://127.0.0.1:20138/v1` and use one of the model ids returned by `GET /v1/models`.
+
+   ```bash
+   export OMNIHILBRAS_KEY="oh_..."   # the key you minted
+
+   curl http://127.0.0.1:20138/v1/chat/completions \
+     -H "Authorization: Bearer $OMNIHILBRAS_KEY" \
+     -H "Content-Type: application/json" \
+     -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hello"}]}'
+   ```
+
+   The same key works against `POST /v1/messages` (Anthropic Messages) and `POST /v1/responses`;
+   the gateway translates those shapes to whatever wire the chosen provider uses.
+
+</Steps>
+
+## Verify the install
+
+```bash
+curl http://127.0.0.1:20138/health
+curl http://127.0.0.1:20138/v1/models -H "Authorization: Bearer $OMNIHILBRAS_KEY"
+curl http://127.0.0.1:20138/metrics
+```
+
+`/health` reports the build, uptime and per-provider status with a reason for every unavailable
+provider. `/metrics` exposes Prometheus counters including token-saver savings.
+
+## Where to go next
+
+- [CLI reference](/docs/cli/) — commands, flags, data directory and environment overrides.
+- [Routing and failover](/docs/routing/) — how a model id becomes a provider account.
+- [API reference](/docs/api-reference/) — headers, errors and streaming behaviour.
+- [Provider matrix](/docs/providers/) — all 95 manifests and their wire families.
+- [Troubleshooting](/docs/troubleshooting/) — when a request does not route or a provider refuses.
