@@ -204,9 +204,12 @@ while tool-capable rows (qwen, llama, laguna, deepseek) keep their published fac
 
 ## NVIDIA NIM
 
-- `reasoning_effort` is normalized to the variants NIM's validator accepts (`enabled`/`on`/`auto` →
-  `medium`, `disabled`/`off` → `none`, an unmappable value dropped) in `quirks.ts`, because a
-  client's own picker value (`enabled`) came back as `400 unknown variant 'enabled'`.
+- `reasoning_effort` is normalized onto the per-model variants NIM's validator accepts: qwen accepts
+  `none`/`low`/`high`/`xhigh`/`ultra` (it answers `400 Invalid request` for `minimal`, `medium`,
+  `max`) while the nemotron rows take the full enum. A client picker value (`enabled`/`on`/`auto` →
+  `high` for qwen, `medium` for nemotron; `disabled`/`off` → `none`) maps to the nearest accepted
+  variant, and nested `reasoning`/`thinking` objects collapse into the top-level field (qwen rejects
+  the nested objects with 422).
 - A `400 ... DEGRADED function cannot be invoked` rotates to a sibling account and cools only that
   model on the reporting account for 15 minutes; the account stays healthy for other models.
 - A bare `nvidia/<model>` id belongs to the NVIDIA connection even when a relay listed the same

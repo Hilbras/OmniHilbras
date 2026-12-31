@@ -1,5 +1,18 @@
 # Changelog
 
+## 5.11.1 — 2027-01-01
+
+Fix for NVIDIA `qwen/qwen4-35b-a3b` failing through the gateway while answering directly.
+
+- **Per-model `reasoning_effort`.** NIM validates the value against a per-model enum: qwen answers
+  `400 Invalid request` for `minimal`, `medium` and `max` (it accepts `none`/`low`/`high`/`xhigh`/
+  `ultra`), while the nemotron rows accept the full enum. 5.11.0 mapped a client's `enabled` picker
+  value to `medium`, which qwen rejects — every ZCode agent turn on qwen came back
+  `400 Invalid request`. The quirk now maps onto the nearest variant the model accepts (`enabled` →
+  `high` for qwen, `medium` for nemotron) and collapses nested `reasoning`/`thinking` objects into
+  the one top-level field (NIM rejects the nested objects on qwen with 422).
+- Tests: quirks (per-model mapping); providers 216, gateway 211 green.
+
 ## 5.11.0 — 2026-12-31
 
 NVIDIA NIM works as an agent, not only as chat: the request quirks, per-model capabilities, the

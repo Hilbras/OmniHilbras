@@ -85,14 +85,42 @@ describe('provider request quirks', () => {
       adaptProviderRequestBody('nvidia', request({ reasoning_effort: 'turbo' }), 'm', false).reasoning_effort,
       undefined,
     );
-    // The nested reasoning object carries the same value and is normalized the same way.
+    // The nested reasoning object carries the same value and is normalized the same way; NIM
+    // rejects the nested object itself (qwen answers 422), so it collapses to the top-level field.
     const nested = adaptProviderRequestBody('nvidia', request({ reasoning: { effort: 'enabled' } }), 'm', false);
-    assert.deepEqual(nested.reasoning, { effort: 'medium' });
+    assert.equal(nested.reasoning_effort, 'medium');
+    assert.equal(nested.reasoning, undefined);
+    const thinking = adaptProviderRequestBody('nvidia', request({ thinking: { type: 'enabled' } }), 'm', false);
+    assert.equal(thinking.reasoning_effort, 'medium');
+    assert.equal(thinking.thinking, undefined);
     // Another provider keeps the value it was sent.
     assert.equal(
       adaptProviderRequestBody('openai', request({ reasoning_effort: 'enabled' }), 'm', false).reasoning_effort,
       'enabled',
     );
+  });
+
+  it('maps reasoning_effort onto the per-model variants NVIDIA actually accepts', () => {
+    const request = (extra: Record<string, unknown>) =>
+      ({
+        model: 'x',
+        messages: [{ role: 'user', content: 'hi' }],
+        stream: false,
+        ...extra,
+      }) as ChatCompletionRequest;
+    const effort = (model: string, value: string) =>
+      adaptProviderRequestBody('nvidia', request({ reasoning_effort: value }), model, false).reasoning_effort;
+    // qwen/qwen4-35b-a3b rejects `minimal`, `medium` and `max` with `400 Invalid request`; the
+    // picker's `enabled` must land on an accepted variant (high), not `medium`.
+    assert.equal(effort('qwen/qwen4-35b-a3b', 'enabled'), 'high');
+    assert.equal(effort('qwen/qwen4-35b-a3b', 'medium'), 'high');
+    assert.equal(effort('qwen/qwen4-35b-a3b', 'minimal'), 'low');
+    // `max` is one step from both `xhigh` and `ultra`; the higher variant wins the tie.
+    assert.equal(effort('qwen/qwen4-35b-a3b', 'max'), 'ultra');
+    assert.equal(effort('qwen/qwen4-35b-a3b', 'high'), 'high');
+    // The nemotron rows accept the full enum, so `enabled` keeps mapping to `medium`.
+    assert.equal(effort('nvidia/nemotron-3-ultra-550b-a55b', 'enabled'), 'medium');
+    assert.equal(effort('nvidia/nemotron-3-ultra-550b-a55b', 'max'), 'max');
   });
 
   it('forwards the request headers on the wire and streams a CodeBuddy non-stream ask', async () => {

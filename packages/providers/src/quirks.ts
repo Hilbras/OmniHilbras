@@ -115,37 +115,72 @@ function codebuddyMessages(messages: ChatMessage[]): ChatMessage[] {
 /**
  * The effort variants NVIDIA NIM's validator accepts. A client that sends its own picker value
  * (`enabled`, `on`, …) gets `400 unknown variant 'enabled'` and loses the turn; the gateway maps
- * the value onto this set instead of forwarding it verbatim.
+ * the value onto a variant the model accepts instead of forwarding it verbatim.
+ *
+ * NIM validates the value against a **per-model** enum: qwen/qwen4-35b-a3b answers
+ * `400 Invalid request` for `minimal`, `medium` and `max`, while the nemotron rows accept all of
+ * `none..max`. A value the model does not accept is mapped to the nearest accepted one.
  */
-const NVIDIA_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+const NVIDIA_EFFORT_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
 
-function nvidiaEffort(value: unknown): string | undefined {
+const NVIDIA_MODEL_EFFORTS: Readonly<Record<string, readonly string[]>> = {
+  'qwen/qwen4-35b-a3b': ['none', 'low', 'high', 'xhigh', 'ultra'],
+};
+
+const NVIDIA_DEFAULT_EFFORTS: readonly string[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+function nvidiaEffort(value: unknown, model: string): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const effort = value.trim().toLowerCase();
+  let effort = value.trim().toLowerCase();
   if (!effort) return undefined;
-  if (NVIDIA_EFFORTS.has(effort)) return effort;
-  if (effort === 'enabled' || effort === 'on' || effort === 'true' || effort === 'auto') return 'medium';
-  if (effort === 'disabled' || effort === 'off' || effort === 'false') return 'none';
-  return undefined;
+  if (effort === 'enabled' || effort === 'on' || effort === 'true' || effort === 'auto') effort = 'medium';
+  else if (effort === 'disabled' || effort === 'off' || effort === 'false') effort = 'none';
+  const accepted = NVIDIA_MODEL_EFFORTS[model] ?? NVIDIA_DEFAULT_EFFORTS;
+  if (accepted.includes(effort)) return effort;
+  const target = NVIDIA_EFFORT_ORDER.indexOf(effort as (typeof NVIDIA_EFFORT_ORDER)[number]);
+  if (target < 0) return undefined;
+  let best: { value: string; distance: number; rank: number } | undefined;
+  for (const candidate of accepted) {
+    const rank = NVIDIA_EFFORT_ORDER.indexOf(candidate as (typeof NVIDIA_EFFORT_ORDER)[number]);
+    if (rank < 0) continue;
+    const distance = Math.abs(rank - target);
+    // On a tie prefer the higher variant: an "enabled" picker means reasoning is on, so `medium`
+    // lands on `high` rather than `low`.
+    if (!best || distance < best.distance || (distance === best.distance && rank > best.rank)) {
+      best = { value: candidate, distance, rank };
+    }
+  }
+  return best?.value;
 }
 
 /**
  * NVIDIA NIM validates `reasoning_effort` strictly and rejects an unknown variant. Normalize the
- * value to one it accepts, or drop the field when the value cannot be mapped; the `reasoning`
- * object carries the same value, so normalize it too.
+ * value to one the model accepts, or drop the field when the value cannot be mapped. NIM also
+ * rejects the nested `reasoning` / `thinking` objects on some rows (qwen answers 422), so the
+ * intent is collapsed into the one top-level field every row accepts.
  */
-function nvidiaBody(shaped: Record<string, unknown>): Record<string, unknown> {
-  if (shaped.reasoning_effort !== undefined) {
-    const effort = nvidiaEffort(shaped.reasoning_effort);
+function nvidiaBody(shaped: Record<string, unknown>, model: string): Record<string, unknown> {
+  const reasoning = shaped.reasoning;
+  const thinking = shaped.thinking;
+  const nestedEffort =
+    reasoning && typeof reasoning === 'object' && !Array.isArray(reasoning)
+      ? (reasoning as { effort?: unknown }).effort
+      : undefined;
+  const thinkingEffort =
+    thinking && typeof thinking === 'object' && !Array.isArray(thinking)
+      ? ((thinking as { effort?: unknown }).effort ??
+        ((thinking as { type?: unknown }).type === 'enabled' ? 'enabled' : undefined))
+      : undefined;
+  const source = shaped.reasoning_effort ?? nestedEffort ?? thinkingEffort;
+  if (source === undefined) {
+    delete shaped.reasoning_effort;
+  } else {
+    const effort = nvidiaEffort(source, model);
     if (effort === undefined) delete shaped.reasoning_effort;
     else shaped.reasoning_effort = effort;
   }
-  const reasoning = shaped.reasoning;
-  if (reasoning && typeof reasoning === 'object' && !Array.isArray(reasoning)) {
-    const effort = nvidiaEffort((reasoning as { effort?: unknown }).effort);
-    if (effort === undefined) delete shaped.reasoning;
-    else shaped.reasoning = { ...(reasoning as Record<string, unknown>), effort };
-  }
+  delete shaped.reasoning;
+  delete shaped.thinking;
   return shaped;
 }
 
@@ -183,6 +218,6 @@ export function adaptProviderRequestBody(
     model: upstreamModel,
     stream,
   };
-  if (providerId === 'nvidia') return nvidiaBody(shaped);
+  if (providerId === 'nvidia') return nvidiaBody(shaped, upstreamModel);
   return shaped;
 }

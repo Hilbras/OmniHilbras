@@ -299,8 +299,8 @@ Handy development entry points:
 
 ## Project status
 
-- **Latest release:** `5.11.0` — GitHub Releases carry Windows, macOS (arm64 + x64) and Linux
-  (AppImage + `.deb`) builds; Snap Store has `5.10.0` on `latest/stable`.
+- **Latest release:** `5.11.1` — GitHub Releases carry Windows, macOS (arm64 + x64) and Linux
+  (AppImage + `.deb`) builds; Snap Store has `5.11.0` on `latest/stable`.
 - **Distribution notes:** the npm registry currently serves `5.8.1` while the npm account hold is
   resolved; Microsoft Store AppX packages are built by CI and submitted manually through Partner
   Center; Windows and macOS desktop builds are unsigned.
