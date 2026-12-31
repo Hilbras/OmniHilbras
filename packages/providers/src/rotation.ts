@@ -121,7 +121,7 @@ function nextRetryRound(input: {
 export function rotatingAdapter(
   providerId: string,
   accounts: ChatTarget[],
-  onFailure: (connectionId: string, status: number) => void,
+  onFailure: (connectionId: string, status: number, error: unknown) => void,
   onSuccess: (connectionId: string, latencyMs: number) => void,
 ): ProviderAdapter {
   const record = (routeTarget: ProviderTarget, path: AttemptRecord[]): void => {
@@ -188,7 +188,7 @@ export function rotatingAdapter(
               throw error;
             }
             if (account.connectionId && error instanceof ProviderRequestError) {
-              onFailure(account.connectionId, error.status);
+              onFailure(account.connectionId, error.status, error);
             }
             if (error instanceof ProviderRequestError && error.status === 429) {
               rateLimited.push({ account, error });
@@ -236,7 +236,7 @@ export function rotatingAdapter(
               throw error;
             }
             if (account.connectionId && error instanceof ProviderRequestError) {
-              onFailure(account.connectionId, error.status);
+              onFailure(account.connectionId, error.status, error);
             }
             if (error instanceof ProviderRequestError && error.status === 429) {
               rateLimited.push({ account, error });

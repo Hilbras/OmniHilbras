@@ -1,8 +1,7 @@
 import type { Connection } from '@omnihilbras/contract';
-import { withListPrices } from '@omnihilbras/providers';
 import type { Database } from '@omnihilbras/state';
 import type { GatewayConfig } from './config.ts';
-import { enrichModelMeta } from './model-prices.ts';
+import { connectionModelMeta } from './model-meta.ts';
 import type { TokenSaverConfig } from './token-saver.ts';
 
 /**
@@ -162,17 +161,7 @@ export function v4Connection(
      */
     ...(options.includeModelMeta === false
       ? {}
-      : {
-          modelMeta: withListPrices(
-            modelIds,
-            enrichModelMeta(
-              connection.providerId,
-              typeof data.modelMeta === 'object' && data.modelMeta !== null
-                ? (data.modelMeta as Record<string, Record<string, unknown>>)
-                : undefined,
-            ),
-          ),
-        }),
+      : { modelMeta: connectionModelMeta(connection.providerId, modelIds, data.modelMeta) }),
     resilience: {
       ...DEFAULT_RESILIENCE,
       ...(typeof data.resilience === 'object' && data.resilience !== null ? (data.resilience as Loose) : {}),

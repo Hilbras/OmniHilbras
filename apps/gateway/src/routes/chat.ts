@@ -2,6 +2,7 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import { chatCompletionRequestSchema, errorEnvelope, type Usage } from '@omnihilbras/contract';
 import { evaluateBudget, recordUsage } from '@omnihilbras/core';
 import {
+  applyModelOverride,
   catalogPricingFromPrice,
   type ModelRouter,
   modelsDevPriceFor,
@@ -68,10 +69,11 @@ function modelDescriptor(
   // A metadata read: never advance the round-robin rotation between real requests.
   const target = router?.resolve(id, { preview: true });
   const manifest: ProviderManifest | undefined = target ? registry?.get(target.providerId) : undefined;
-  const meta =
+  const rawMeta =
     target?.modelMeta && typeof target.modelMeta === 'object'
       ? ((target.modelMeta[target.upstreamModel ?? id] ?? target.modelMeta[id]) as Record<string, unknown> | undefined)
       : undefined;
+  const meta = applyModelOverride(target?.providerId, target?.upstreamModel ?? id, rawMeta);
   const fromMeta = (value: unknown): string[] =>
     Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
   const declaredInputs = fromMeta(meta?.inputModalities);

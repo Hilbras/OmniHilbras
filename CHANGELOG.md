@@ -1,5 +1,32 @@
 # Changelog
 
+## 5.11.0 — 2026-12-31
+
+NVIDIA NIM works as an agent, not only as chat: the request quirks, per-model capabilities, the
+degraded-model cooldown and bare-id routing that 9router had for NVIDIA are now in the gateway.
+
+- **NVIDIA `reasoning_effort` normalization.** NIM validates the field strictly and answered
+  `400 unknown variant 'enabled'` for the value ZCode's reasoning picker sends, losing the turn.
+  `adaptProviderRequestBody` now maps the value onto NIM's accepted set (`none`/`minimal`/`low`/
+  `medium`/`high`/`xhigh`/`max`; `enabled`/`on`/`auto` → `medium`, `disabled`/`off` → `none`),
+  drops an unmappable value, and normalizes the nested `reasoning.effort` the same way.
+- **Per-model NVIDIA capabilities.** NIM publishes no facts for most models, so `/v1/models`
+  advertised `tools` and a 1M context for the chat-only nemotron rows; clients then picked them
+  for agent loops and got plain chat at 200k+ tokens. A new `model-overrides.ts` marks the
+  nemotron chat-only rows (`tools` absent, 128k context) and pins the guard/translation/aggregator
+  rows, while tool-capable models (qwen, llama, laguna, deepseek) keep their catalog facts. Applied
+  in the probe, the gateway connection projection, the router and `/v1/models`.
+- **Degraded-model cooldown.** `400 ... DEGRADED function cannot be invoked` (NVIDIA's cluster
+  wording) now rotates to a sibling account and cools only that model on the reporting account for
+  15 minutes — the account stays healthy for every other model.
+- **Bare-id ownership by provider prefix.** Relays (anyrouter, kilocode, …) publish the same
+  `nvidia/…` upstream ids and were read first, so the bare `nvidia/nemotron-…` route went to the
+  relay (a 401) while the NVIDIA connection sat idle. A bare id whose prefix names a connected
+  provider now belongs to that provider; the relay keeps its own qualified route.
+- Tests: quirks (reasoning normalization), `model-overrides.test.ts`, errors (degraded rule),
+  provider router (degraded cooldown), gateway router (bare-id ownership); providers 215, gateway
+  211 green.
+
 ## 5.10.0 — 2026-12-26
 
 The portable backup becomes selective, previewable, checked and scheduled: you can choose which

@@ -1,4 +1,5 @@
-import { createOpenAICompatibleAdapter } from './adapters/openai-compatible.ts';
+import { createOpenAICompatibleAdapter, ProviderRequestError } from './adapters/openai-compatible.ts';
+import { MODEL_DEGRADED_COOLDOWN_MS, saysModelDegraded } from './errors.ts';
 import { nextProxy, proxyDispatcherFor } from './proxy.ts';
 import { rotatingAdapter } from './rotation.ts';
 import type { ChatTarget, ModelRouter, ProviderAdapter, ProviderStrategy, RouteDefinition } from './types.ts';
@@ -18,6 +19,8 @@ export class MapModelRouter implements ModelRouter {
   private readonly cursors = new Map<string, number>();
   /** Per-connection cooldown after an account-level provider failure. */
   private readonly unavailable = new Map<string, number>();
+  /** Per-model cooldown after a model-scoped provider failure (NVIDIA's `degraded` cluster). */
+  private readonly degradedModels = new Map<string, number>();
   /** Which provider owns a connection id, for resolving a bare model against an account. */
   private readonly connectionProviders = new Map<string, string>();
   /** Per-provider traffic strategy; absent means `priority`. */
@@ -263,8 +266,14 @@ export class MapModelRouter implements ModelRouter {
       }
     }
     const now = Date.now();
+    // A degraded model cools only that model on the account that reported it (NVIDIA's
+    // `degraded function cannot be invoked`): the account is healthy, a sibling may serve another
+    // model, and the model itself is retried after the cooldown.
+    const degradedKey = (route: RouteDefinition): string =>
+      `${route.connectionId ?? route.providerId}:${upstreamModel}`;
     const isAvailable = (route: RouteDefinition): boolean =>
-      !route.connectionId || (this.unavailable.get(route.connectionId) ?? 0) <= now;
+      (!route.connectionId || (this.unavailable.get(route.connectionId) ?? 0) <= now) &&
+      (this.degradedModels.get(degradedKey(route)) ?? 0) <= now;
     // A cooled-down account is skipped while any sibling is available, and is still the pool of
     // last resort when every sibling is cooling. The pinned account is the caller's choice, so a
     // cooling pin is still asked first, once, before the siblings take over.
@@ -283,7 +292,12 @@ export class MapModelRouter implements ModelRouter {
       adapter: rotatingAdapter(
         first.providerId,
         accounts,
-        (connectionId, status) => {
+        (connectionId, status, error) => {
+          // A degraded model cools the model on this account (15 minutes), not the account itself.
+          if (error instanceof ProviderRequestError && saysModelDegraded(error.body)) {
+            this.degradedModels.set(`${connectionId}:${upstreamModel}`, Date.now() + MODEL_DEGRADED_COOLDOWN_MS);
+            return;
+          }
           if (accounts.length === 1) return;
           const cooldown = status === 429 ? 60_000 : status === 401 || status === 403 ? 300_000 : 30_000;
           this.unavailable.set(connectionId, Date.now() + cooldown);
@@ -292,6 +306,7 @@ export class MapModelRouter implements ModelRouter {
           // An account that just answered is no longer cooling down, even when this request retried
           // it after a 429.
           this.unavailable.delete(connectionId);
+          this.degradedModels.delete(`${connectionId}:${upstreamModel}`);
           this.recordLatency(connectionId, latencyMs);
         },
       ),

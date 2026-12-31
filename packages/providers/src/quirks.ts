@@ -113,6 +113,43 @@ function codebuddyMessages(messages: ChatMessage[]): ChatMessage[] {
 }
 
 /**
+ * The effort variants NVIDIA NIM's validator accepts. A client that sends its own picker value
+ * (`enabled`, `on`, …) gets `400 unknown variant 'enabled'` and loses the turn; the gateway maps
+ * the value onto this set instead of forwarding it verbatim.
+ */
+const NVIDIA_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+
+function nvidiaEffort(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const effort = value.trim().toLowerCase();
+  if (!effort) return undefined;
+  if (NVIDIA_EFFORTS.has(effort)) return effort;
+  if (effort === 'enabled' || effort === 'on' || effort === 'true' || effort === 'auto') return 'medium';
+  if (effort === 'disabled' || effort === 'off' || effort === 'false') return 'none';
+  return undefined;
+}
+
+/**
+ * NVIDIA NIM validates `reasoning_effort` strictly and rejects an unknown variant. Normalize the
+ * value to one it accepts, or drop the field when the value cannot be mapped; the `reasoning`
+ * object carries the same value, so normalize it too.
+ */
+function nvidiaBody(shaped: Record<string, unknown>): Record<string, unknown> {
+  if (shaped.reasoning_effort !== undefined) {
+    const effort = nvidiaEffort(shaped.reasoning_effort);
+    if (effort === undefined) delete shaped.reasoning_effort;
+    else shaped.reasoning_effort = effort;
+  }
+  const reasoning = shaped.reasoning;
+  if (reasoning && typeof reasoning === 'object' && !Array.isArray(reasoning)) {
+    const effort = nvidiaEffort((reasoning as { effort?: unknown }).effort);
+    if (effort === undefined) delete shaped.reasoning;
+    else shaped.reasoning = { ...(reasoning as Record<string, unknown>), effort };
+  }
+  return shaped;
+}
+
+/**
  * Reshape a chat request body for a provider that needs more than an OpenAI-shaped body.
  *
  * `stream` is forced to true for CodeBuddy; the adapter calls this only from `streamChat` for
@@ -141,9 +178,11 @@ export function adaptProviderRequestBody(
     }
     return shaped;
   }
-  return {
+  const shaped: Record<string, unknown> = {
     ...body,
     model: upstreamModel,
     stream,
   };
+  if (providerId === 'nvidia') return nvidiaBody(shaped);
+  return shaped;
 }

@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classifyProviderError, providerErrorMessage } from '../src/errors.ts';
+import {
+  classifyProviderError,
+  MODEL_DEGRADED_COOLDOWN_MS,
+  providerErrorMessage,
+  saysModelDegraded,
+  shouldRotateAccount,
+} from '../src/errors.ts';
 
 test('classifies credential failures as auth and marks them not retryable', () => {
   const result = classifyProviderError(
@@ -69,6 +75,17 @@ test('a retired model (410 Gone) is model_not_found, not unknown', () => {
   const gone = classifyProviderError(410, "The model 'x' has reached its end of life.");
   assert.equal(gone.code, 'model_not_found');
   assert.equal(gone.retryable, false);
+});
+
+test('a degraded model cluster rotates and cools the model, not the account', () => {
+  // NVIDIA NIM: `400 Function id '…': DEGRADED function cannot be invoked`.
+  const body = '{"error":{"message":"Function id \'948fe171\': DEGRADED function cannot be invoked"}}';
+  assert.equal(saysModelDegraded(body), true);
+  assert.equal(saysModelDegraded("Function id '1': DEGRADED function cannot be invoked"), true);
+  assert.equal(saysModelDegraded('invalid request'), false);
+  // The account is healthy: the failure must rotate to a sibling rather than stop the request.
+  assert.equal(shouldRotateAccount(400, body, false), true);
+  assert.equal(MODEL_DEGRADED_COOLDOWN_MS, 15 * 60_000);
 });
 
 test('an RFC 7807 type is not treated as a provider code', () => {

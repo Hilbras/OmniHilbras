@@ -1,4 +1,21 @@
+import { applyProviderModelOverrides, withListPrices } from '@omnihilbras/providers';
 import type { Database } from '@omnihilbras/state';
+import { enrichModelMeta } from './model-prices.ts';
+
+/**
+ * The model facts a connection record publishes: the stored catalog, enriched with the public
+ * models.dev prices, corrected by the per-model overrides, then filled from the list-price table.
+ * `v4Connection` and the router both read this, so the two projections cannot drift.
+ */
+export function connectionModelMeta(
+  providerId: string,
+  modelIds: string[],
+  stored: unknown,
+): Record<string, Record<string, unknown>> | undefined {
+  const meta =
+    typeof stored === 'object' && stored !== null ? (stored as Record<string, Record<string, unknown>>) : undefined;
+  return withListPrices(modelIds, applyProviderModelOverrides(providerId, enrichModelMeta(providerId, meta)));
+}
 
 /**
  * Persist per-model facts learned from a provider catalog.

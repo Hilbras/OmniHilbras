@@ -1,6 +1,7 @@
 import { classifyProviderError, type ProviderErrorClassification, providerErrorMessage } from './errors.ts';
 import { providerFetch } from './http.ts';
 import type { ProviderManifest } from './manifest.ts';
+import { applyProviderModelOverrides } from './model-overrides.ts';
 import { priceForModel } from './pricing.ts';
 
 export interface ProbeTarget {
@@ -178,7 +179,7 @@ export async function probeProvider(
     }
     const listed = parseModelIds(text);
     const models = listed.length > 0 ? listed : (options.staticModels ?? []);
-    const modelMeta = withListPrices(models, parseModelMetadata(text));
+    const modelMeta = withListPrices(models, applyProviderModelOverrides(target.providerId, parseModelMetadata(text)));
     return {
       ok: true,
       status: response.status,
@@ -382,7 +383,7 @@ async function listModelsQuietly(
     if (!response.ok) return { models: [] };
     const text = (await response.text()).slice(0, MAX_BODY_BYTES);
     const models = parseModelIds(text);
-    const modelMeta = withListPrices(models, parseModelMetadata(text));
+    const modelMeta = withListPrices(models, applyProviderModelOverrides(target.providerId, parseModelMetadata(text)));
     return { models, ...(modelMeta ? { modelMeta } : {}) };
   } catch {
     return { models: [] };

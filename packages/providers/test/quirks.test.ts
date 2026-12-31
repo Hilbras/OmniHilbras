@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { after, before, describe, it } from 'node:test';
+import { describe, it } from 'node:test';
 import type { ChatCompletionChunk, ChatCompletionRequest } from '@omnihilbras/contract';
 import { createAnthropicAdapter } from '../src/adapters/anthropic.ts';
 import { createOpenAICompatibleAdapter, ProviderRequestError } from '../src/adapters/openai-compatible.ts';
@@ -56,6 +56,43 @@ describe('provider request quirks', () => {
     assert.equal(messages[0]?.role, 'system');
     assert.equal(messages[0]?.content, 'You are a helpful AI assistant that helps with software engineering tasks.');
     assert.deepEqual(messages[1]?.content, [{ type: 'text', text: 'hello' }]);
+  });
+
+  it('normalizes reasoning_effort for NVIDIA: a client picker value cannot 400 the turn', () => {
+    const request = (extra: Record<string, unknown>) =>
+      ({
+        model: 'nv/nvidia/nemotron-3.5-super-vl-120b-a12b',
+        messages: [{ role: 'user', content: 'hi' }],
+        stream: false,
+        ...extra,
+      }) as ChatCompletionRequest;
+    // The value ZCode sends for its "enabled" reasoning level used to reach NVIDIA verbatim and
+    // come back as `400 unknown variant 'enabled'`.
+    assert.equal(
+      adaptProviderRequestBody('nvidia', request({ reasoning_effort: 'enabled' }), 'm', false).reasoning_effort,
+      'medium',
+    );
+    assert.equal(
+      adaptProviderRequestBody('nvidia', request({ reasoning_effort: 'high' }), 'm', false).reasoning_effort,
+      'high',
+    );
+    // A disabled level becomes the validator's own `none`; an unmappable value is dropped, not sent.
+    assert.equal(
+      adaptProviderRequestBody('nvidia', request({ reasoning_effort: 'disabled' }), 'm', false).reasoning_effort,
+      'none',
+    );
+    assert.equal(
+      adaptProviderRequestBody('nvidia', request({ reasoning_effort: 'turbo' }), 'm', false).reasoning_effort,
+      undefined,
+    );
+    // The nested reasoning object carries the same value and is normalized the same way.
+    const nested = adaptProviderRequestBody('nvidia', request({ reasoning: { effort: 'enabled' } }), 'm', false);
+    assert.deepEqual(nested.reasoning, { effort: 'medium' });
+    // Another provider keeps the value it was sent.
+    assert.equal(
+      adaptProviderRequestBody('openai', request({ reasoning_effort: 'enabled' }), 'm', false).reasoning_effort,
+      'enabled',
+    );
   });
 
   it('forwards the request headers on the wire and streams a CodeBuddy non-stream ask', async () => {

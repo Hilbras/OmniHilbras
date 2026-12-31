@@ -47,6 +47,18 @@ export function saysAccountRestricted(text: string): boolean {
 }
 
 /**
+ * NVIDIA NIM answers `400 ... DEGRADED function cannot be invoked` when a model's backend cluster
+ * is degraded. The account is fine and the model id is valid; retrying the same model later works,
+ * so the rule is model-scoped (cool that model, not the account) and rotates to a sibling account.
+ */
+export function saysModelDegraded(text: string): boolean {
+  return /degraded\s+function\s+cannot\s+be\s+invoked/i.test(text);
+}
+
+/** How long a model whose cluster reported degraded stays skipped (15 minutes). */
+export const MODEL_DEGRADED_COOLDOWN_MS = 15 * 60_000;
+
+/**
  * Whether the provider's wording says the account's **allowance** is gone, whatever the HTTP status.
  *
  * Aggregators report an exhausted plan as a 400 or 422 with `insufficient_quota` in the body; the
@@ -100,6 +112,7 @@ export function shouldRotateAccount(status: number, body: string | undefined, ab
   if (aborted) return false;
   const wording = `${body ?? ''}`;
   if (saysAccountRestricted(wording)) return false;
+  if (saysModelDegraded(wording)) return true;
   if (saysQuotaGone(wording)) return true;
   if (status === 402 || status === 403 || status === 404 || status === 429) return true;
   if (status >= 500) return true;

@@ -7,6 +7,7 @@ import {
   setConnectionCredential,
 } from '@omnihilbras/core';
 import {
+  applyProviderModelOverrides,
   createAdapterFor,
   descriptor,
   effectiveBaseUrl,
@@ -50,6 +51,12 @@ export function buildRouterFromConnections(
   const router = new MapModelRouter();
   /** Model name → provider that owns it. A second account of the same provider adds a route. */
   const claimed = new Map<string, string>();
+  /**
+   * Bare ids that belong to another provider by their prefix (`nvidia/nemotron-…`). A relay that
+   * also lists the id must not take it before the named provider has had its turn; if that
+   * provider is not connected, the deferred claim applies after the loop.
+   */
+  const deferredBare = new Map<string, { route: RouteDefinition; providerId: string }>();
   const connections = listConnections(db)
     .filter((connection) => connection.enabled)
     .sort((a, b) => a.priority - b.priority);
@@ -263,11 +270,13 @@ export function buildRouterFromConnections(
       ...(typeof (connection as unknown as { modelMeta?: unknown }).modelMeta === 'object' &&
       (connection as unknown as { modelMeta?: unknown }).modelMeta !== null
         ? {
-            modelMeta:
+            modelMeta: applyProviderModelOverrides(
+              manifest.id,
               enrichModelMeta(
                 manifest.id,
                 (connection as unknown as { modelMeta: Record<string, Record<string, unknown>> }).modelMeta,
               ) ?? (connection as unknown as { modelMeta: Record<string, Record<string, unknown>> }).modelMeta,
+            ),
           }
         : {}),
       ...(namedPool ? { proxyPool: namedPool } : {}),
@@ -298,6 +307,20 @@ export function buildRouterFromConnections(
       // but it is an alias rather than a second published id.
       const slug = providerSlug(manifest.id);
       if (slug !== manifest.id) router.alias(`${slug}/${modelId}`, qualified);
+      /**
+       * A model id that starts with a provider's own id (`nvidia/nemotron-…`) is that provider's
+       * model, not a bare id a relay happens to list too. Relays (anyrouter, kilocode, …) publish
+       * the same upstream ids and were read first, so the bare claim sent `nvidia/…` to the relay —
+       * a 401 for a key it never had — while the model's own provider sat idle. When the prefix
+       * names a registered provider, defer the bare claim until that provider has had its turn.
+       */
+      const slash = modelId.indexOf('/');
+      const prefixOwner = slash > 0 ? modelId.slice(0, slash) : undefined;
+      if (prefixOwner && prefixOwner !== manifest.id && registry.get(prefixOwner)) {
+        const pending = deferredBare.get(modelId);
+        if (!pending) deferredBare.set(modelId, { route: { ...base, upstreamModel }, providerId: manifest.id });
+        continue;
+      }
       claimRoute(modelId, { ...base, upstreamModel });
     }
 
@@ -310,6 +333,17 @@ export function buildRouterFromConnections(
     if (manifest.acceptsAnyModel) claimRoute(`${manifest.id}/*`, base);
 
     claimRoute('*', base);
+  }
+
+  /**
+   * A deferred bare id (`nvidia/nemotron-…` seen on a relay first) is claimed by its prefix's own
+   * provider when that provider is connected; otherwise the first relay that listed it keeps it,
+   * so a model is never dropped just because the named provider is not connected.
+   */
+  for (const [modelId, pending] of deferredBare) {
+    if (claimed.has(modelId)) continue;
+    router.set(modelId, pending.route);
+    claimed.set(modelId, pending.providerId);
   }
 
   // Virtual models are last: their adapter resolves specialist targets through this same router,

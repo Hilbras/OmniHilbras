@@ -305,6 +305,73 @@ describe('proxy-pool routing', () => {
   });
 });
 
+describe('bare id ownership by provider prefix', () => {
+  it('gives `nvidia/nemotron-…` to the nvidia connection, not to a relay that listed it first', () => {
+    const { db, vault, registry } = setup();
+    try {
+      // A relay connection created first (lower priority, earlier row) lists the upstream id too.
+      createConnection(
+        db,
+        { providerId: 'anyrouter', authType: 'api-key', label: 'relay', priority: 0 },
+        {
+          credential: vault.seal('conn_relay', { apiKey: 'sk-relay' }),
+          probe: {
+            verifiedAt: new Date().toISOString(),
+            models: ['nvidia/nemotron-3.5-lightning-30b-a3b'],
+            latencyMs: 1,
+          },
+        },
+        'conn_relay',
+      );
+      createConnection(
+        db,
+        { providerId: 'nvidia', authType: 'api-key', label: 'main', priority: 1 },
+        {
+          credential: vault.seal('conn_nv', { apiKey: 'nvapi-test' }),
+          probe: {
+            verifiedAt: new Date().toISOString(),
+            models: ['nvidia/nemotron-3.5-lightning-30b-a3b'],
+            latencyMs: 1,
+          },
+        },
+        'conn_nv',
+      );
+      const router = buildRouterFromConnections(db, vault, registry);
+      const bare = router.resolve('nvidia/nemotron-3.5-lightning-30b-a3b');
+      assert.equal(bare?.providerId, 'nvidia');
+      assert.equal(bare?.connectionId, 'conn_nv');
+      // The relay's own qualified route is untouched and still reachable by its provider prefix.
+      const relay = router.resolve('anyrouter/nvidia/nemotron-3.5-lightning-30b-a3b');
+      assert.equal(relay?.providerId, 'anyrouter');
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it('keeps the relay claim when the prefix provider is not connected', () => {
+    const { db, vault, registry } = setup();
+    try {
+      createConnection(
+        db,
+        { providerId: 'anyrouter', authType: 'api-key', label: 'relay', priority: 0 },
+        {
+          credential: vault.seal('conn_relay', { apiKey: 'sk-relay' }),
+          probe: {
+            verifiedAt: new Date().toISOString(),
+            models: ['nvidia/nemotron-3.5-lightning-30b-a3b'],
+            latencyMs: 1,
+          },
+        },
+        'conn_relay',
+      );
+      const router = buildRouterFromConnections(db, vault, registry);
+      assert.equal(router.resolve('nvidia/nemotron-3.5-lightning-30b-a3b')?.providerId, 'anyrouter');
+    } finally {
+      closeDatabase(db);
+    }
+  });
+});
+
 describe('account strategy from saved settings', () => {
   function twoAccounts(db: ReturnType<typeof openDatabase>, vault: CredentialVault) {
     createConnection(

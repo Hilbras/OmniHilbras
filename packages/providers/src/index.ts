@@ -29,6 +29,7 @@ export * from './kiro/thinking.ts';
 export * from './kiro/version.ts';
 export * from './manifest.ts';
 export * from './manifests/index.ts';
+export * from './model-overrides.ts';
 export * from './models-dev.ts';
 export * from './opencode-console/console.ts';
 export * from './pricing.ts';

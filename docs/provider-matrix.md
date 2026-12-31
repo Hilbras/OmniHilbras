@@ -197,6 +197,21 @@ pricing and supported parameters. Values come from the provider catalog when it 
 the provider's wire otherwise, so a client can decide whether a PDF or image can be attached instead
 of extracting it locally. `/v1/translators` returns the wire pairs the adapters implement.
 
+Where a provider's catalog overstates a model, `packages/providers/src/model-overrides.ts` corrects
+it for that provider and model (applied in the probe, the connection projection, the router and
+`/v1/models`). NVIDIA NIM is the first entry: the nemotron rows are chat-only at 128k (no `tools`),
+while tool-capable rows (qwen, llama, laguna, deepseek) keep their published facts.
+
+## NVIDIA NIM
+
+- `reasoning_effort` is normalized to the variants NIM's validator accepts (`enabled`/`on`/`auto` →
+  `medium`, `disabled`/`off` → `none`, an unmappable value dropped) in `quirks.ts`, because a
+  client's own picker value (`enabled`) came back as `400 unknown variant 'enabled'`.
+- A `400 ... DEGRADED function cannot be invoked` rotates to a sibling account and cools only that
+  model on the reporting account for 15 minutes; the account stays healthy for other models.
+- A bare `nvidia/<model>` id belongs to the NVIDIA connection even when a relay listed the same
+  upstream id first; the relay keeps its own qualified route.
+
 ## Adding a provider
 
 1. Add `packages/providers/src/manifests/<id>.ts` exporting a `ProviderManifest` (`id`, `name`,
