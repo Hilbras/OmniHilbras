@@ -95,7 +95,8 @@ Validation failures, provider refusals and missing routes all use this shape. A 
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /v1/models` | Saved model ids, capabilities and published aliases |
+| `GET /v1/models` | Saved model ids, capabilities (`tools`/`vision`/`reasoning` when declared) and published aliases |
+| `GET /v1/models/availability` | Models currently cooling down (degraded or account cooldown) with reason and expiry |
 | `GET /v1/providers`, `GET /v1/providers/:id` | Provider manifests and catalogs |
 | `GET /v1/routing` | Current routing state: providers, accounts, strategies, latency |
 | `GET /v1/usage`, `GET /v1/spend` | Request ledger and spend totals |

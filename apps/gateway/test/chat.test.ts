@@ -553,4 +553,29 @@ describe('chat completions', () => {
       closeDatabase(db);
     }
   });
+
+  it('publishes tools/vision/reasoning in capabilities when the catalog states them', async () => {
+    const { db, app, key, router } = setup();
+    try {
+      router.set(model, {
+        providerId: 'fake',
+        baseUrl: 'http://fake.invalid',
+        modelMeta: {
+          [model]: {
+            inputModalities: ['text', 'image'],
+            supportedParameters: ['tools', 'temperature'],
+            reasoning: { supported: true },
+          },
+        },
+      });
+      const response = await app.request('http://localhost/v1/models', { headers: auth(key.secret) });
+      const json = (await response.json()) as { data: Array<{ id: string; capabilities?: string[] }> };
+      const capabilities = json.data.find((entry) => entry.id === model)?.capabilities ?? [];
+      assert.ok(capabilities.includes('tools'));
+      assert.ok(capabilities.includes('vision'));
+      assert.ok(capabilities.includes('reasoning'));
+    } finally {
+      closeDatabase(db);
+    }
+  });
 });

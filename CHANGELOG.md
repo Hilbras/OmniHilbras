@@ -1,5 +1,27 @@
 # Changelog
 
+## 5.12.0 — 2027-01-01
+
+Reliability pack (plan WS-A): empty-stream failover, bare-id ownership for every provider prefix,
+a model-availability endpoint, an adaptive model-test timeout, and capability fidelity in
+`/v1/models`.
+
+- **Empty-stream failover.** A provider that answers 200 and ends without ever emitting a visible
+  delta (Gemini `MALFORMED_FUNCTION_CALL`, an aborted generation, a relay dropping the turn) used
+  to look like a successful turn. The rotating adapter now peeks for content (bounded, fail-open
+  on a slow stream) and retries the next account; the last candidate's empty finish is passed
+  through, and a `content_filter` finish is never retried. New `packages/providers/src/empty-stream.ts`.
+- **Bare-id ownership for every provider prefix.** `nvidia/…` was fixed in 5.11.0; the same rule
+  now covers any connected provider (`qwen/…` goes to the qwen connection instead of a relay that
+  listed it first). Test added.
+- **`GET /v1/models/availability`** lists models cooling down (degraded cluster or account
+  cooldown) with the reason and expiry; the dashboard model row shows a `Cooling` badge.
+- **Adaptive model-test timeout.** The dashboard model test was fixed at 30 s and aborted slow
+  reasoning models (qwen on NVIDIA ~55 s); it now uses `max(60 s, 2 × last latency)`.
+- **`/v1/models` capability fidelity.** `capabilities` was hardcoded `['chat','streaming']`; it now
+  adds `tools` / `vision` / `reasoning` when the (overridden) catalog states them.
+- Tests: providers 224, gateway 214.
+
 ## 5.11.1 — 2027-01-01
 
 Fix for NVIDIA `qwen/qwen4-35b-a3b` failing through the gateway while answering directly.

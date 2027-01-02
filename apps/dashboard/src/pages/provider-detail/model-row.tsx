@@ -34,6 +34,7 @@ export function ModelRow({
   testError,
   testLatencyMs,
   testNote,
+  cooling,
 }: {
   model: string;
   prefix: string;
@@ -50,6 +51,8 @@ export function ModelRow({
   testError?: string;
   testLatencyMs?: number;
   testNote?: string;
+  /** The model is cooling on the gateway (degraded cluster or account cooldown). */
+  cooling?: { reason: 'degraded' | 'cooldown'; until: string };
 }) {
   const input = priceLabel(facets.prices, 'input');
   const output = priceLabel(facets.prices, 'output');
@@ -57,6 +60,13 @@ export function ModelRow({
   // Only badges the provider actually stated are shown. A missing price is not "Free",
   // and an unstated modality is not "Text".
   const badges: string[] = [];
+  if (cooling) {
+    const until = new Date(cooling.until);
+    const when = Number.isNaN(until.getTime())
+      ? ''
+      : ` until ${until.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    badges.push(cooling.reason === 'degraded' ? `Cooling (degraded)${when}` : `Cooling${when}`);
+  }
   // A price our list table supplied rather than the catalog is labelled, so an estimate never reads
   // as a provider quote.
   const priceNote = facets.source === 'list-price' ? ' · list' : '';

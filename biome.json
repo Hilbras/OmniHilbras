@@ -21,7 +21,8 @@
       "!**/release",
       "!apps/dashboard/dist",
       "!apps/dashboard/dist",
-      "!tools/oracle/fixtures"
+      "!tools/oracle/fixtures",
+      "!.tmp"
     ]
   },
   "formatter": {

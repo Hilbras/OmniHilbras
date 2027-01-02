@@ -142,6 +142,14 @@ export interface ModelRouter {
   models(): string[];
   /** Measured round-trip per account from successful requests (`fastest` ordering, routing state). */
   latencyFor?(connectionId: string): { latencyMs: number; samples: number; measuredAt: string } | undefined;
+  /** Models currently cooling down (degraded or account cooldown), for the availability view. */
+  availability?(now?: number): Array<{
+    model: string;
+    providerId?: string;
+    connectionId?: string;
+    reason: 'degraded' | 'cooldown';
+    until: string;
+  }>;
 }
 
 export interface RouteDefinition {

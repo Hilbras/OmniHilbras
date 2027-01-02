@@ -371,6 +371,24 @@ async function sendWithoutStreaming(
   };
 }
 
+/** A model that is currently cooling (a degraded cluster or an account cooldown). */
+export interface GatewayModelCooling {
+  model: string;
+  providerId?: string;
+  connectionId?: string;
+  reason: 'degraded' | 'cooldown';
+  until: string;
+}
+
+/** Which models are cooling down right now, so the dashboard can badge them. */
+export async function getModelAvailability(signal?: AbortSignal): Promise<GatewayModelCooling[]> {
+  const body = await requestJson<{ object: 'availability'; cooling: GatewayModelCooling[] }>(
+    '/v1/models/availability',
+    { signal },
+  );
+  return body.cooling;
+}
+
 /**
  * Sends one tiny turn to prove a model answers.
  *

@@ -114,11 +114,27 @@ function modelDescriptor(
         : undefined;
   const pricingSource = publicPrice ? 'models.dev' : listPrice ? 'list-price' : undefined;
   const supported = fromMeta(meta?.supportedParameters);
+  /**
+   * Capability set a client filters on: chat and streaming always, then tools / vision / reasoning
+   * when the (overridden) catalog states them. The hardcoded `['chat','streaming']` made every
+   * model look text-only to a client that reads `capabilities`.
+   */
+  const capabilities = ['chat', 'streaming'];
+  if (supported.includes('tools')) capabilities.push('tools');
+  if (inputs.includes('image')) capabilities.push('vision');
+  const reasoningMeta = meta?.reasoning;
+  if (
+    reasoningMeta &&
+    typeof reasoningMeta === 'object' &&
+    (reasoningMeta as { supported?: unknown }).supported === true
+  ) {
+    capabilities.push('reasoning');
+  }
   return {
     object: 'model' as const,
     owned_by: 'omnihilbras',
     name: id,
-    capabilities: ['chat', 'streaming'],
+    capabilities,
     // OpenRouter-shaped metadata: this is what Cline and Roo read before deciding a PDF can be attached.
     architecture: {
       input_modalities: inputs,
@@ -175,6 +191,15 @@ export function registerChatRoutes(
       object: 'list' as const,
       data: ids.map((id) => ({ id, ...modelDescriptor(id, router, registry) })),
     });
+  });
+
+  /**
+   * Which models are cooling down right now (a degraded model cluster or an account cooldown), so a
+   * client or the dashboard can skip them instead of spending a turn on a known-bad route.
+   */
+  app.get('/v1/models/availability', (c) => {
+    const cooling = router?.availability?.() ?? [];
+    return c.json({ object: 'availability' as const, cooling });
   });
 
   app.post('/v1/chat/completions', async (c) => {

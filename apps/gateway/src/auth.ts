@@ -49,6 +49,7 @@ export const ROUTE_POLICY: readonly RouteRule[] = [
   rule('POST', '/v1/responses', OPERATOR),
   rule('POST', '/v1/messages/count_tokens', ALL),
   rule('GET', '/v1/models', ALL),
+  rule('GET', '/v1/models/availability', ALL),
   rule('POST', '/v1/mcp', OPERATOR),
   rule('GET', '/v1/mcp', OPERATOR),
   rule('POST', '/v1/token-saver/analyze', OPERATOR),

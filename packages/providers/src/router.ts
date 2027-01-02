@@ -37,6 +37,56 @@ export class MapModelRouter implements ModelRouter {
     if (route.connectionId) this.connectionProviders.set(route.connectionId, route.providerId);
   }
 
+  /**
+   * Models currently cooling down and why: a degraded model on one account, or an account that is
+   * cooling after an account-level failure. Read-only state for `/v1/models/availability` and the
+   * dashboard badge; entries expire on their own.
+   */
+  availability(now = Date.now()): Array<{
+    model: string;
+    providerId?: string;
+    connectionId?: string;
+    reason: 'degraded' | 'cooldown';
+    until: string;
+  }> {
+    const cooling: Array<{
+      model: string;
+      providerId?: string;
+      connectionId?: string;
+      reason: 'degraded' | 'cooldown';
+      until: string;
+    }> = [];
+    for (const [key, until] of this.degradedModels) {
+      if (until <= now) continue;
+      const separator = key.indexOf(':');
+      const connectionId = separator > 0 ? key.slice(0, separator) : undefined;
+      const model = separator > 0 ? key.slice(separator + 1) : key;
+      const providerId = connectionId ? this.connectionProviders.get(connectionId) : undefined;
+      cooling.push({
+        model,
+        ...(providerId ? { providerId } : {}),
+        ...(connectionId ? { connectionId } : {}),
+        reason: 'degraded',
+        until: new Date(until).toISOString(),
+      });
+    }
+    for (const [connectionId, until] of this.unavailable) {
+      if (until <= now) continue;
+      const providerId = this.connectionProviders.get(connectionId);
+      for (const [model, routes] of this.routes) {
+        if (!routes.some((route) => route.connectionId === connectionId)) continue;
+        cooling.push({
+          model,
+          ...(providerId ? { providerId } : {}),
+          connectionId,
+          reason: 'cooldown',
+          until: new Date(until).toISOString(),
+        });
+      }
+    }
+    return cooling;
+  }
+
   /** Replace the routes for a model (a single account). */
   set(model: string, route: RouteDefinition): this {
     this.routes.set(model, [route]);

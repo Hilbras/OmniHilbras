@@ -370,6 +370,35 @@ describe('bare id ownership by provider prefix', () => {
       closeDatabase(db);
     }
   });
+
+  it('applies the same rule to any provider prefix (qwen/… goes to the qwen connection)', () => {
+    const { db, vault, registry } = setup();
+    try {
+      createConnection(
+        db,
+        { providerId: 'kilocode', authType: 'api-key', label: 'relay', priority: 0 },
+        {
+          credential: vault.seal('conn_kilo', { apiKey: 'sk-kilo' }),
+          probe: { verifiedAt: new Date().toISOString(), models: ['qwen/qwen4-35b-a3b'], latencyMs: 1 },
+        },
+        'conn_kilo',
+      );
+      createConnection(
+        db,
+        { providerId: 'qwen', authType: 'api-key', label: 'main', priority: 1 },
+        {
+          credential: vault.seal('conn_qwen', { apiKey: 'sk-qwen' }),
+          probe: { verifiedAt: new Date().toISOString(), models: ['qwen/qwen4-35b-a3b'], latencyMs: 1 },
+        },
+        'conn_qwen',
+      );
+      const router = buildRouterFromConnections(db, vault, registry);
+      assert.equal(router.resolve('qwen/qwen4-35b-a3b')?.providerId, 'qwen');
+      assert.equal(router.resolve('kilocode/qwen/qwen4-35b-a3b')?.providerId, 'kilocode');
+    } finally {
+      closeDatabase(db);
+    }
+  });
 });
 
 describe('account strategy from saved settings', () => {

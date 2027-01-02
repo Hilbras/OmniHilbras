@@ -121,6 +121,7 @@ export function ModelsSection({
                 : {})}
               testing={models.testingSet.has(entry.model)}
               disabled={models.testing || testingConnection}
+              cooling={models.coolingModels[entry.model]}
               testState={models.modelTests[entry.model] ?? 'idle'}
               testError={models.modelTestErrors[entry.model]}
               testLatencyMs={models.modelTestLatencies[entry.model]}

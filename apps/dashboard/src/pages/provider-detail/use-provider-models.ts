@@ -12,6 +12,8 @@ import { copyText } from '../../lib/copyText';
 import {
   addGatewayConnectionModels,
   type GatewayConnection,
+  type GatewayModelCooling,
+  getModelAvailability,
   removeGatewayConnectionModels,
   testGatewayModel,
 } from '../../lib/gatewayClient';
@@ -132,6 +134,26 @@ export function useProviderModels({
   );
 
   const availability = useMemo(() => filterAvailability(filterableModels), [filterableModels]);
+  /**
+   * Models cooling down on the gateway (a degraded cluster or an account cooldown). Fetched once
+   * when the page opens, so a row can show why a turn would skip it instead of the user
+   * discovering it on the next request.
+   */
+  const [coolingModels, setCoolingModels] = useState<Record<string, GatewayModelCooling>>({});
+  useEffect(() => {
+    let cancelled = false;
+    void getModelAvailability()
+      .then((rows) => {
+        if (cancelled) return;
+        setCoolingModels(Object.fromEntries(rows.map((row) => [row.model, row])));
+      })
+      .catch(() => {
+        // Availability is advisory; a failed read leaves the badges off.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   /**
    * The result filter is suspended during a bulk run. Applying it would empty the list as
@@ -231,7 +253,11 @@ export function useProviderModels({
     scrollAnchorRef.current = window.scrollY;
     const controller = new AbortController();
     modelTestAbortRef.current = controller;
-    const timeout = window.setTimeout(() => controller.abort(), 30_000);
+    // Slow reasoning models (qwen on NVIDIA ~55 s) need more than a fixed 30 s; scale with the
+    // model's last measured latency when we have one, with a 60 s floor.
+    const lastLatency = modelTestLatencies[model];
+    const timeoutMs = Math.max(60_000, (lastLatency ?? 0) * 2);
+    const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
     setTestingModels([model]);
     try {
       // The account that actually lists this model, so the test spends the quota it is asking about.
@@ -369,6 +395,7 @@ export function useProviderModels({
     visibleModels,
     modelPages,
     availability,
+    coolingModels,
     resultCounts,
     addModel,
     removeModel,

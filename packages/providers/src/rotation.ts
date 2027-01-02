@@ -1,5 +1,6 @@
 import type { ChatCompletionChunk } from '@omnihilbras/contract';
 import { ProviderRequestError } from './adapters/openai-compatible.ts';
+import { emptyFinishIsFinal, peekForContent } from './empty-stream.ts';
 import { classifyProviderError, saysAccountRestricted, shouldRotateAccount } from './errors.ts';
 import type { ChatTarget, ProviderAdapter, ProviderTarget } from './types.ts';
 
@@ -221,14 +222,20 @@ export function rotatingAdapter(
       let serverRetried = false;
       while (candidates.length > 0) {
         const rateLimited: Array<{ account: ChatTarget; error: unknown }> = [];
+        /**
+         * A 200 that ends without ever emitting content (Gemini's `MALFORMED_FUNCTION_CALL`, an
+         * aborted generation, a relay dropping the turn) is a failed turn: retry the next account
+         * instead of handing the client an empty 200. The last candidate's empty head is yielded
+         * as-is so a legitimate empty finish still reaches the client.
+         */
+        let lastEmpty: { account: ChatTarget; head: ChatCompletionChunk[]; startedAt: number } | undefined;
         for (const account of candidates) {
           const startedAt = Date.now();
           carry(routeTarget, account);
           const iterator = account.adapter.streamChat(request, account, upstreamModel, signal)[Symbol.asyncIterator]();
-          let first: IteratorResult<ChatCompletionChunk>;
-          try {
-            first = await iterator.next();
-          } catch (error) {
+          const peeked = await peekForContent(iterator, signal ? { signal } : {});
+          if (peeked.outcome === 'error') {
+            const error = peeked.error;
             lastError = error;
             path.push(failedAttempt(account, error, startedAt));
             if (!failoverAllowed(error, signal?.aborted === true)) {
@@ -243,24 +250,38 @@ export function rotatingAdapter(
             }
             continue;
           }
-          if (first.done) {
+          if (peeked.outcome === 'empty' && !emptyFinishIsFinal(peeked.finishReason)) {
+            lastEmpty = { account, head: peeked.head, startedAt };
+            path.push({
+              providerId: account.providerId,
+              ...(account.connectionId ? { connectionId: account.connectionId } : {}),
+              outcome: 'error',
+              errorCode: 'empty',
+              latencyMs: Date.now() - startedAt,
+            });
+            continue;
+          }
+          // Content (or a legitimate content-filter finish): this account is serving the turn.
+          served(routeTarget, account);
+          for (const chunk of peeked.head) yield chunk;
+          if (peeked.outcome === 'empty') {
+            const latencyMs = Date.now() - startedAt;
             path.push({
               providerId: account.providerId,
               ...(account.connectionId ? { connectionId: account.connectionId } : {}),
               outcome: 'ok',
-              latencyMs: Date.now() - startedAt,
+              latencyMs,
             });
-            served(routeTarget, account);
-            if (account.connectionId) onSuccess(account.connectionId, Date.now() - startedAt);
+            if (account.connectionId) onSuccess(account.connectionId, latencyMs);
             record(routeTarget, path);
             return;
           }
-          // The first chunk is the commit point: from here the account is the one serving the turn.
-          served(routeTarget, account);
-          yield first.value;
           try {
+            // A read that lost the peek deadline race is still in flight; replay it first.
+            let inFlight = peeked.outcome === 'content' ? peeked.pending : undefined;
             while (true) {
-              const next = await iterator.next();
+              const next = inFlight ? await inFlight : await iterator.next();
+              inFlight = undefined;
               if (next.done) break;
               yield next.value;
             }
@@ -279,6 +300,21 @@ export function rotatingAdapter(
             latencyMs,
           });
           if (account.connectionId) onSuccess(account.connectionId, latencyMs);
+          record(routeTarget, path);
+          return;
+        }
+        if (lastEmpty) {
+          // Every candidate ended empty: hand the last one's frames through (finish frame only).
+          served(routeTarget, lastEmpty.account);
+          for (const chunk of lastEmpty.head) yield chunk;
+          const latencyMs = Date.now() - lastEmpty.startedAt;
+          path.push({
+            providerId: lastEmpty.account.providerId,
+            ...(lastEmpty.account.connectionId ? { connectionId: lastEmpty.account.connectionId } : {}),
+            outcome: 'ok',
+            latencyMs,
+          });
+          if (lastEmpty.account.connectionId) onSuccess(lastEmpty.account.connectionId, latencyMs);
           record(routeTarget, path);
           return;
         }

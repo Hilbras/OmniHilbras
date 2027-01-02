@@ -193,9 +193,13 @@ the source (`catalog`, `models.dev`, `list-price`, `free`) is stored with each u
 ## Model metadata
 
 `/v1/models` publishes OpenRouter-shaped `architecture` (input/output modalities), context limits,
-pricing and supported parameters. Values come from the provider catalog when it states them and from
-the provider's wire otherwise, so a client can decide whether a PDF or image can be attached instead
-of extracting it locally. `/v1/translators` returns the wire pairs the adapters implement.
+pricing and supported parameters. `capabilities` always carries `chat` and `streaming`, and adds
+`tools`, `vision` or `reasoning` when the (overridden) catalog declares them, so a client that
+filters on `capabilities` does not treat every model as text-only. Values come from the provider
+catalog when it states them and from the provider's wire otherwise, so a client can decide whether a
+PDF or image can be attached instead of extracting it locally. `/v1/translators` returns the wire
+pairs the adapters implement, and `GET /v1/models/availability` lists models currently cooling
+(`degraded` or account `cooldown`) with the reason and expiry.
 
 Where a provider's catalog overstates a model, `packages/providers/src/model-overrides.ts` corrects
 it for that provider and model (applied in the probe, the connection projection, the router and
