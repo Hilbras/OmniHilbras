@@ -77,11 +77,61 @@ Use `oh/plan-exec` when the client already knows whether it is planning or execu
 when the client does not know and a brain should pick. The [plan/execute notes](/docs/plan-execute/)
 cover the selection rules and when to choose each.
 
+## Smart combo — `strategy: "smart"`
+
+A smart combo is a user-created virtual model (any id) whose `targets` are the member models and
+whose `brain` is a small classifier call. The classifier receives a capped digest of the
+conversation and the member list, and answers `{"choice":"<model id>","confidence":<0..1>}`. The
+chosen member answers; the classifier is never in the tool loop.
+
+```json
+{
+  "id": "combo/daily",
+  "strategy": "smart",
+  "targets": [
+    { "connectionId": "conn_fast", "upstreamModelId": "gpt-4o-mini", "priority": 0, "enabled": true },
+    { "connectionId": "conn_strong", "upstreamModelId": "claude-sonnet", "priority": 1, "enabled": true }
+  ],
+  "brain": {
+    "targets": [{ "connectionId": "conn_x", "upstreamModelId": "gpt-5.4", "priority": 0, "enabled": true }],
+    "maxTokens": 256
+  },
+  "smartPolicy": "smart",
+  "confidenceThreshold": 0.8,
+  "digestMaxChars": 6000
+}
+```
+
+`smartPolicy` decides when a later turn may switch members:
+
+| Policy | Behaviour |
+|---|---|
+| `smart` (default) | Switch when the new choice reaches `confidenceThreshold` (default `0.8`). |
+| `strict` | Choose once per session, then lock the member without calling the classifier again. |
+| `per-turn` | Re-evaluate every turn and never store a sticky session. |
+| `smart-switch-70` / `-80` / `-90` (any `1`–`99`) | Keep the sticky member unless the new choice reaches N% confidence. |
+
+- **Sticky sessions** are keyed by the conversation id, or a hash of the conversation opening when
+  the client sends none. They live 2 hours (5000 entries max). Below the threshold the sticky member
+  is retained for prompt-cache warmth; the first turn with low confidence falls back to priority
+  order. A tool-loop continuation reuses the sticky member without a new classifier call.
+- **Fallbacks** keep the priority order instead of failing: `brain-unconfigured` (no brain targets),
+  `brain-failed`, `invalid-decision` (unknown model id), `below-threshold` (first turn). A chosen
+  member that fails is skipped and its sticky session is cleared.
+- **Capability-aware ordering** floats members that satisfy the request's hard capabilities
+  (vision, PDF, audio, video — read from the current user turn) and soft capability (search, from
+  a search tool) ahead of the rest; it is a stable sort and never drops a member.
+- **Tool-history flattening**: a member whose catalog explicitly states no tool support receives
+  the request with `tools`/`tool_choice` removed and tool turns rewritten as prose
+  (`[Called tools: …]`, `[Tool result: …]`).
+- The classifier call is recorded like `oh/auto`'s brain row (`meta.slot = "brain"`); the member
+  row carries `meta.virtualModel`.
+
 ## Choosing between them
 
-| | `oh/auto` | `oh/plan-exec` |
-|---|---|---|
-| Extra model call | One capped brain call per conversation turn | None |
-| Selection | Brain chooses a configured role | Client suffix/header or default phase |
-| Best for | Unknown intent, mixed specialist roles | Explicit plan-mode / execute-mode workflows |
-| Failure fallback | `defaultRole` | Other phase (`phase-unavailable`) |
+| | `oh/auto` | `oh/plan-exec` | Smart combo |
+|---|---|---|---|
+| Extra model call | One capped brain call per conversation turn | None | One capped classifier call while sticky evaluates |
+| Selection | Brain chooses a configured role | Client suffix/header or default phase | Classifier picks a combo member, sticky per session |
+| Best for | Unknown intent, mixed specialist roles | Explicit plan-mode / execute-mode workflows | Priority list of members with cost/latency-aware switching |
+| Failure fallback | `defaultRole` | Other phase (`phase-unavailable`) | Priority order / retained sticky member |

@@ -10,6 +10,7 @@ import { registerBackupRoutes } from './compat/backup.ts';
 import { registerConnectionRoutes } from './compat/connections.ts';
 import { registerHealthRoutes } from './compat/health.ts';
 import { registerInboundMcpRoutes } from './compat/mcp.ts';
+import { registerModelCatalogRoutes } from './compat/model-catalog.ts';
 import { registerOperatorRoutes } from './compat/operator.ts';
 import { registerSettingsSpendRoutes } from './compat/settings-spend.ts';
 import { registerSkillRoutes } from './compat/skills.ts';
@@ -39,6 +40,7 @@ export function registerCompatRoutes(
   registerSystemRoutes(deps);
   registerHealthRoutes(deps);
   registerVirtualModelRoutes(deps);
+  registerModelCatalogRoutes(deps);
   registerTokenSaverRoutes(deps);
   registerSkillRoutes(deps);
   registerInboundMcpRoutes(deps);

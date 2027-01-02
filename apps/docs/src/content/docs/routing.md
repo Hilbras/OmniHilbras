@@ -11,7 +11,8 @@ change, so new credentials route without a restart.
 
 `MapModelRouter.resolve()` applies these steps in order:
 
-1. **Alias.** A public alias resolves to its canonical route id first.
+1. **Alias.** A public alias — a route alias, a catalog alias or a custom model id — resolves to
+   its canonical route id first. A disabled model id resolves to nothing at this point.
 2. **Exact model id.** Routes registered under the exact requested id (for example
    `gpt-4o-mini` or `provider/model`).
 3. **Provider-qualified route.** When a provider or connection is pinned (provider page test,
@@ -84,4 +85,22 @@ Two built-in virtual models sit above the map router:
   [Plan and execute](/docs/plan-execute/).
 
 Both are registered as adapters in the map router, so aliases, capability filters, tool loops and
-usage attribution behave like any other route.
+usage attribution behave like any other route. A third strategy, **smart combo** (`strategy:
+"smart"`), is a user-created virtual model whose members are chosen by a classifier with sticky
+sessions — see [Virtual models](/docs/virtual-models/).
+
+## Model catalog
+
+The operator catalog (`v4.model-catalog`, read and replaced with `GET`/`PUT /v1/models/catalog`)
+holds three lists:
+
+- **aliases** — a public id backed by an existing model id (`{ alias, target, name? }`). The alias
+  is listed in `/v1/models` and resolves like any other id; its descriptor carries `alias_of`.
+- **custom** — a public id with its own display name and advertised facts (`capabilities`,
+  `contextLength`, `inputModalities`) merged over the target's descriptor; listed with `custom: true`.
+- **disabled** — model ids hidden from `/v1/models` and never resolved: exact ids, qualified ids and
+  the unqualified suffix of a `provider/model` id are all refused, even through `provider/*` wildcards.
+
+`GET /v1/models/info` returns each visible model's `/v1/models` descriptor plus the serving
+`provider`, `connection` and live `availability` (`{ cooling, reason?, until? }`);
+`GET /v1/models/info/<model id>` returns one entry (ids may contain `/`).

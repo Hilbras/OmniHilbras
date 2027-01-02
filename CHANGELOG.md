@@ -1,5 +1,41 @@
 # Changelog
 
+## 5.13.0 — 2027-01-02
+
+Smart routing & combos (plan WS-B): a smart combo strategy with sticky sessions, capability-aware
+member ordering, tool-history flattening, a model catalog store with aliases and custom models,
+rich `/v1/models/info`, and the `xai` alias for the existing Grok manifest.
+
+- **Smart combo (`strategy: 'smart'`).** A user-created virtual model lists member models in
+  `targets` and a small classifier in `brain`; the classifier picks the member for the turn and a
+  sticky session (keyed by the conversation id or opening hash, 2 h TTL, 5000 entries) keeps the
+  choice for prompt-cache warmth. `smartPolicy` is `smart` (switch at `confidenceThreshold`,
+  default 0.8), `strict` (choose once, then lock without calling the classifier), `per-turn`
+  (re-evaluate every turn, no stickiness) or `smart-switch-N` (switch only at N% confidence).
+  Unknown choices, classifier failures and low first-turn confidence fall back to priority order
+  with `routerFallback` metadata; a tool-loop continuation reuses the sticky member; a failed
+  chosen member clears its sticky session. New `apps/gateway/src/smart-router.ts`.
+- **Capability-aware member ordering.** Hard modalities (vision, PDF, audio, video — read from the
+  current user turn only) and the soft `search` capability float capable members ahead in a stable
+  sort; no member is ever dropped. New `apps/gateway/src/combo-order.ts`.
+- **Tool-history flattening.** A member whose catalog explicitly states no tool support receives
+  the request with `tools`/`tool_choice` stripped and tool turns rewritten as prose
+  (`[Called tools: …]`, `[Tool result: …]`). New `apps/gateway/src/tool-history.ts`.
+- **Model catalog.** `GET`/`PUT /v1/models/catalog` (owner) stores model aliases, custom model
+  descriptors (name, capabilities, context length, input modalities) and disabled ids. Disabled ids
+  are hidden from `/v1/models` and refused by routing (including qualified ids and `provider/*`
+  wildcards); aliases and custom ids resolve like routes and are listed with their overlay. New
+  `apps/gateway/src/model-catalog.ts` and `routes/compat/model-catalog.ts`.
+- **`/v1/models/info`.** `GET /v1/models/info` and `GET /v1/models/info/<model id>` return the
+  descriptor plus serving provider, connection and live availability (`{ cooling, reason?, until? }`).
+- **Provider id parity.** The `grok` manifest now answers to `xai` (9router's id; v4 connections
+  were already migrated to `grok`).
+- **Refactor.** Shared virtual-model helpers extracted to `virtual-shared.ts`,
+  `virtual-dispatch.ts` and `virtual-decision.ts` so `auto-router.ts` keeps shrinking instead of
+  growing.
+- Tests: gateway 239, providers 224 — all green; typecheck, lint, sizes, contract, design hash,
+  guard green.
+
 ## 5.12.0 — 2027-01-01
 
 Reliability pack (plan WS-A): empty-stream failover, bare-id ownership for every provider prefix,

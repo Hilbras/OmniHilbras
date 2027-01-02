@@ -17,6 +17,7 @@ import type { AppEnv } from '../context.ts';
 import { fail, readJson } from '../http.ts';
 import { checkKeyScope, recordKeyTokens } from '../key-scope.ts';
 import { completeWithMcp, type McpRuntime, streamWithMcp } from '../mcp.ts';
+import { applyCatalogOverlay, type ModelCatalog, readModelCatalog } from '../model-catalog.ts';
 import { usageCostFor } from '../model-cost.ts';
 import { modelsDevCatalog } from '../model-prices.ts';
 import { proxyPoolFailure } from '../operator-stores.ts';
@@ -65,6 +66,7 @@ function modelDescriptor(
   id: string,
   router: ModelRouter | undefined,
   registry: ProviderRegistry | undefined,
+  catalog?: ModelCatalog,
 ): Record<string, unknown> {
   // A metadata read: never advance the round-robin rotation between real requests.
   const target = router?.resolve(id, { preview: true });
@@ -130,7 +132,7 @@ function modelDescriptor(
   ) {
     capabilities.push('reasoning');
   }
-  return {
+  const descriptor = {
     object: 'model' as const,
     owned_by: 'omnihilbras',
     name: id,
@@ -163,6 +165,60 @@ function modelDescriptor(
     supported_parameters:
       supported.length > 0 ? supported : ['tools', 'tool_choice', 'temperature', 'top_p', 'max_tokens', 'stream'],
   };
+  return catalog ? applyCatalogOverlay(descriptor, id, catalog) : descriptor;
+}
+
+/** Public model ids: routed models, phase suffixes, and the operator's alias/custom entries. */
+function visibleModelIds(db: Database, router: ModelRouter | undefined, catalog: ModelCatalog): string[] {
+  const disabled = new Set(catalog.disabled);
+  const phaseVariants = readVirtualModels(db)
+    .filter(
+      (model) =>
+        model.enabled &&
+        model.strategy === 'phase' &&
+        ((model.phases?.plan?.length ?? 0) > 0 || (model.phases?.execute?.length ?? 0) > 0),
+    )
+    .flatMap((model) => [`${model.id}:plan`, `${model.id}:execute`]);
+  const extras = [
+    ...catalog.aliases.filter((entry) => !disabled.has(entry.target)).map((entry) => entry.alias),
+    ...catalog.custom.filter((entry) => !disabled.has(entry.target)).map((entry) => entry.id),
+  ];
+  return [...new Set([...(router?.models() ?? []), ...phaseVariants, ...extras])].filter((id) => !disabled.has(id));
+}
+
+function coolingByModel(router: ModelRouter | undefined): Map<string, { reason: string; until: string }> {
+  const map = new Map<string, { reason: string; until: string }>();
+  for (const entry of router?.availability?.() ?? []) {
+    if (!map.has(entry.model)) map.set(entry.model, { reason: entry.reason, until: entry.until });
+  }
+  return map;
+}
+
+/** The richer per-model descriptor `/v1/models/info` returns. */
+function modelInfoEntry(
+  id: string,
+  router: ModelRouter | undefined,
+  registry: ProviderRegistry | undefined,
+  catalog: ModelCatalog,
+  cooling: Map<string, { reason: string; until: string }>,
+): Record<string, unknown> {
+  const descriptor = modelDescriptor(id, router, registry, catalog);
+  const target = router?.resolve(id, { preview: true });
+  const aliasTarget = catalog.aliases.find((entry) => entry.alias === id)?.target;
+  const customTarget = catalog.custom.find((entry) => entry.id === id)?.target;
+  const coolingEntry = [id, aliasTarget, customTarget]
+    .filter((value): value is string => typeof value === 'string')
+    .map((key) => cooling.get(key))
+    .find((value) => value !== undefined);
+  return {
+    id,
+    ...descriptor,
+    ...(target ? { provider: target.providerId } : {}),
+    ...(target?.connectionId ? { connection: target.connectionId } : {}),
+    availability: coolingEntry
+      ? { cooling: true, reason: coolingEntry.reason, until: coolingEntry.until }
+      : { cooling: false },
+  };
 }
 
 export function registerChatRoutes(
@@ -173,23 +229,11 @@ export function registerChatRoutes(
   registry?: ProviderRegistry,
 ): void {
   app.get('/v1/models', (c) => {
-    /*
-     * A phase model has three public ids: the base (default phase) and the two explicit suffixes.
-     * The suffixes are aliases, so they are not in `router.models()`; list them here so an agent can
-     * discover how to ask for plan vs execute.
-     */
-    const phaseVariants = readVirtualModels(db)
-      .filter(
-        (model) =>
-          model.enabled &&
-          model.strategy === 'phase' &&
-          ((model.phases?.plan?.length ?? 0) > 0 || (model.phases?.execute?.length ?? 0) > 0),
-      )
-      .flatMap((model) => [`${model.id}:plan`, `${model.id}:execute`]);
-    const ids = [...new Set([...(router?.models() ?? []), ...phaseVariants])];
+    const catalog = readModelCatalog(db);
+    const ids = visibleModelIds(db, router, catalog);
     return c.json({
       object: 'list' as const,
-      data: ids.map((id) => ({ id, ...modelDescriptor(id, router, registry) })),
+      data: ids.map((id) => ({ id, ...modelDescriptor(id, router, registry, catalog) })),
     });
   });
 
@@ -200,6 +244,36 @@ export function registerChatRoutes(
   app.get('/v1/models/availability', (c) => {
     const cooling = router?.availability?.() ?? [];
     return c.json({ object: 'availability' as const, cooling });
+  });
+
+  /**
+   * The richer per-model view: the `/v1/models` descriptor plus the serving provider/connection and
+   * live availability. `GET /v1/models/info/*` returns one entry for an id that may contain slashes.
+   */
+  app.get('/v1/models/info', (c) => {
+    const catalog = readModelCatalog(db);
+    const cooling = coolingByModel(router);
+    const ids = visibleModelIds(db, router, catalog);
+    return c.json({
+      object: 'list' as const,
+      data: ids.map((id) => modelInfoEntry(id, router, registry, catalog, cooling)),
+    });
+  });
+
+  app.get('/v1/models/info/*', (c) => {
+    const prefix = '/v1/models/info/';
+    const path = c.req.path;
+    const raw = path.startsWith(prefix) ? path.slice(prefix.length) : '';
+    let id = raw;
+    try {
+      id = decodeURIComponent(raw);
+    } catch {
+      // Keep the raw path when it is not valid percent-encoding.
+    }
+    const catalog = readModelCatalog(db);
+    const ids = visibleModelIds(db, router, catalog);
+    if (!ids.includes(id)) return fail(c, 'NOT_FOUND', `No model named ${id}.`);
+    return c.json(modelInfoEntry(id, router, registry, catalog, coolingByModel(router)));
   });
 
   app.post('/v1/chat/completions', async (c) => {

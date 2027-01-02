@@ -52,7 +52,7 @@ By group: 38 API-key, 20 hosted, 20 free-tier, 14 OAuth and 3 local runtimes. By
 | Fireworks AI | `fireworks` | api-key | fetched | openai-compatible | ✅ | ✅ |
 | GLM (China) | `glm-cn` | api-key | fetched | openai-compatible | ✅ | ✅ |
 | Google Gemini | `gemini` | api-key | fetched | gemini | ✅ | ✅ |
-| Grok | `grok` | api-key | fetched | openai-compatible | ✅ | ✅ |
+| Grok (xAI) | `grok` · alias `xai` | api-key | fetched | openai-compatible | ✅ | ✅ |
 | Groq | `groq` | api-key | fetched | openai-compatible | ✅ | ✅ |
 | Hugging Face | `huggingface` | api-key | fetched | openai-compatible | ✅ | ✅ |
 | Hyperbolic | `hyperbolic` | api-key | fetched | openai-compatible | ✅ | ✅ |
@@ -199,7 +199,9 @@ filters on `capabilities` does not treat every model as text-only. Values come f
 catalog when it states them and from the provider's wire otherwise, so a client can decide whether a
 PDF or image can be attached instead of extracting it locally. `/v1/translators` returns the wire
 pairs the adapters implement, and `GET /v1/models/availability` lists models currently cooling
-(`degraded` or account `cooldown`) with the reason and expiry.
+(`degraded` or account `cooldown`) with the reason and expiry. `GET /v1/models/info` adds the
+serving provider/connection and live availability per model; the operator catalog
+(`GET`/`PUT /v1/models/catalog`) stores model aliases, custom model descriptors and disabled ids.
 
 Where a provider's catalog overstates a model, `packages/providers/src/model-overrides.ts` corrects
 it for that provider and model (applied in the probe, the connection projection, the router and

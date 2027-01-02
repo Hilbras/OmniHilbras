@@ -35,5 +35,6 @@ describe('manifest layout', () => {
     const registry = createProviderRegistry();
     assert.equal(registry.list().length, INITIAL_MANIFESTS.length);
     assert.equal(registry.get('gpt')?.id, 'openai');
+    assert.equal(registry.get('xai')?.id, 'grok');
   });
 });

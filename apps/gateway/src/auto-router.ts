@@ -1,4 +1,4 @@
-import type { ChatCompletionChunk, ChatCompletionRequest, ChatCompletionResponse, Usage } from '@omnihilbras/contract';
+import type { ChatCompletionRequest, Usage } from '@omnihilbras/contract';
 import { recordUsage } from '@omnihilbras/core';
 import {
   type ChatTarget,
@@ -10,7 +10,12 @@ import {
 import type { Database } from '@omnihilbras/state';
 import { usageCostFor } from './model-cost.ts';
 import { autoConversationKey } from './token-saver.ts';
-import type { VirtualModel, VirtualModelRole, VirtualModelTarget } from './virtual-models.ts';
+import { type DispatchDecision, dispatchChat, dispatchStream, publishIntended } from './virtual-dispatch.ts';
+import type { VirtualModel, VirtualModelRole } from './virtual-models.ts';
+import { canServe, contentText, isToolContinuation, resolveTargets, retryable } from './virtual-shared.ts';
+
+export { applyAutoDecision } from './virtual-decision.ts';
+export { canServe };
 
 /**
  * `oh/auto`: a strong brain chooses a configured specialist, the specialist answers.
@@ -42,136 +47,6 @@ interface PinEntry {
 const PIN_TTL_MS = 30 * 60_000;
 const PIN_LIMIT = 500;
 const DEFAULT_ENDPOINT = '/v1/chat/completions';
-const DECISION_TTL_MS = 60_000;
-const DECISION_LIMIT = 500;
-
-interface AutoDecision {
-  providerId: string;
-  connectionId?: string;
-  upstreamModel?: string;
-  model?: string;
-  role?: string;
-  phase?: 'plan' | 'execute';
-  virtualModel: string;
-  routerFallback?: string;
-  at: number;
-}
-
-/**
- * The specialist a virtual-model adapter chose, keyed by the client request id.
- *
- * The map router wraps a route target before handing it to the route, and the adapter receives the
- * inner account object; mutating that object therefore cannot tell the route who answered. The
- * adapter publishes its decision here instead and the route applies it before recording usage or
- * serialising the response. Entries are short-lived and capped: a route that never reads one must
- * not leak memory.
- */
-const decisions = new Map<string, AutoDecision>();
-
-function rememberDecision(
-  target: ProviderTarget,
-  model: VirtualModel,
-  fields: { role?: string; phase?: 'plan' | 'execute' },
-): void {
-  if (!target.requestId) return;
-  const now = Date.now();
-  decisions.set(target.requestId, {
-    providerId: target.providerId,
-    ...(target.connectionId ? { connectionId: target.connectionId } : {}),
-    ...(target.upstreamModel ? { upstreamModel: target.upstreamModel } : {}),
-    ...(target.model ? { model: target.model } : {}),
-    ...(fields.role ? { role: fields.role } : {}),
-    ...(fields.phase ? { phase: fields.phase } : {}),
-    virtualModel: model.id,
-    ...(target.routerFallback ? { routerFallback: target.routerFallback } : {}),
-    at: now,
-  });
-  for (const [key, entry] of decisions) {
-    if (now - entry.at > DECISION_TTL_MS) decisions.delete(key);
-  }
-  while (decisions.size > DECISION_LIMIT) {
-    const oldest = decisions.keys().next().value;
-    if (oldest === undefined) break;
-    decisions.delete(oldest);
-  }
-}
-
-/** Copy the specialist decision onto the route's target; no-op for an ordinary provider route. */
-export function applyAutoDecision(target: ProviderTarget): void {
-  const requestId = target.requestId;
-  if (!requestId) return;
-  const decision = decisions.get(requestId);
-  if (!decision) return;
-  decisions.delete(requestId);
-  if (Date.now() - decision.at > DECISION_TTL_MS) return;
-  target.providerId = decision.providerId;
-  if (decision.connectionId) target.connectionId = decision.connectionId;
-  if (decision.upstreamModel) target.upstreamModel = decision.upstreamModel;
-  if (decision.model) target.model = decision.model;
-  if (decision.role) target.role = decision.role;
-  if (decision.phase) target.phase = decision.phase;
-  target.virtualModel = decision.virtualModel;
-  if (decision.routerFallback) target.routerFallback = decision.routerFallback;
-}
-
-function retryable(error: unknown): boolean {
-  if (!(error instanceof ProviderRequestError)) return true;
-  return (
-    error.status === 0 ||
-    error.status === 401 ||
-    error.status === 402 ||
-    error.status === 403 ||
-    error.status === 404 ||
-    error.status === 408 ||
-    error.status === 425 ||
-    error.status === 429 ||
-    error.status >= 500
-  );
-}
-
-function record(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
-}
-
-/** Flatten a message's content (string or multimodal parts) to text for the digest. */
-function contentText(content: unknown): string {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  const parts: string[] = [];
-  for (const raw of content) {
-    const part = record(raw);
-    if (!part) continue;
-    if (typeof part.text === 'string') parts.push(part.text);
-    else if (part.type === 'image_url' || part.type === 'input_image' || part.type === 'image') parts.push('[image]');
-    else if (part.type === 'file' || part.type === 'input_file' || part.type === 'document') parts.push('[file]');
-  }
-  return parts.join('\n');
-}
-
-function hasImagePart(content: unknown): boolean {
-  if (!Array.isArray(content)) return false;
-  return content.some((raw) => {
-    const part = record(raw);
-    return part?.type === 'image_url' || part?.type === 'input_image' || part?.type === 'image';
-  });
-}
-
-function requestHasImages(request: ChatCompletionRequest): boolean {
-  return request.messages.some((message) => hasImagePart((message as { content?: unknown }).content));
-}
-
-function requestHasTools(request: ChatCompletionRequest): boolean {
-  return Array.isArray(request.tools) && request.tools.length > 0;
-}
-
-/** Rough input size, matching the gateway's own byte/4 estimate. */
-function approximateTokens(request: ChatCompletionRequest): number {
-  try {
-    return Math.ceil(Buffer.byteLength(JSON.stringify(request.messages), 'utf8') / 4);
-  } catch {
-    return 0;
-  }
-}
 
 /**
  * A compact view for the routing brain.
@@ -256,53 +131,6 @@ export function parseRoleDecision(content: string | null | undefined, roleIds: r
   return undefined;
 }
 
-function modelEntry(target: ChatTarget): Record<string, unknown> | undefined {
-  const meta = target.modelMeta;
-  if (!meta) return undefined;
-  return record(meta[target.upstreamModel ?? target.model] ?? meta[target.model]);
-}
-
-/**
- * Can this target serve the request at all?
- *
- * A brain that picks a text-only model for an image, or a tool-less model for a tool call, has not
- * saved anything — it has produced a failure. Catalog metadata is trusted when it exists; absent
- * metadata is unknown, not a refusal.
- */
-export function canServe(target: ChatTarget, request: ChatCompletionRequest): boolean {
-  const entry = modelEntry(target);
-  if (!entry) return true;
-  if (requestHasTools(request)) {
-    const supported = Array.isArray(entry.supportedParameters)
-      ? entry.supportedParameters.filter((value): value is string => typeof value === 'string')
-      : [];
-    if (supported.length > 0 && !supported.includes('tools')) return false;
-  }
-  if (requestHasImages(request)) {
-    const modalities = Array.isArray(entry.inputModalities)
-      ? entry.inputModalities.filter((value): value is string => typeof value === 'string')
-      : [];
-    if (modalities.length > 0 && !modalities.includes('image') && !modalities.includes('file')) return false;
-  }
-  const context = typeof entry.contextLength === 'number' ? entry.contextLength : undefined;
-  if (context !== undefined && approximateTokens(request) > context) return false;
-  return true;
-}
-
-function resolveTargets(targets: VirtualModelTarget[] | undefined, router: MapModelRouter): ChatTarget[] {
-  if (!Array.isArray(targets)) return [];
-  return (
-    [...targets]
-      .filter((target) => target.enabled !== false)
-      .sort((a, b) => a.priority - b.priority)
-      .map((target) => router.resolve(target.upstreamModelId, { connectionId: target.connectionId }))
-      .filter((target): target is ChatTarget => target !== undefined)
-      // A router may not delegate to another virtual model: two oh/ ids pointing at each other would
-      // recurse forever, and a nested brain would hide a second billable routing call.
-      .filter((target) => target.providerId !== 'auto')
-  );
-}
-
 function availableRoles(
   model: VirtualModel,
   request: ChatCompletionRequest,
@@ -323,113 +151,8 @@ function defaultRoleId(model: VirtualModel, available: readonly string[]): strin
   return available[0] ?? '';
 }
 
-function isToolContinuation(messages: ChatCompletionRequest['messages']): boolean {
-  const last = messages[messages.length - 1] as { role?: unknown } | undefined;
-  return last?.role === 'tool';
-}
-
 function pinKey(target: ProviderTarget, request: ChatCompletionRequest): string | undefined {
   return target.conversationId ?? autoConversationKey(request) ?? target.requestId;
-}
-
-/** The specialist target list, sorted by the role's priority and de-duplicated by connection. */
-interface DispatchDecision {
-  candidates: ChatTarget[];
-  role?: string;
-  phase?: 'plan' | 'execute';
-  fallback?: string;
-}
-
-function mutateOuterTarget(
-  outer: ProviderTarget,
-  chosen: ChatTarget,
-  model: VirtualModel,
-  decision: DispatchDecision,
-): void {
-  outer.providerId = chosen.providerId;
-  outer.connectionId = chosen.connectionId;
-  outer.upstreamModel = chosen.upstreamModel;
-  outer.model = chosen.model;
-  outer.virtualModel = model.id;
-  if (decision.role) outer.role = decision.role;
-  if (decision.phase) outer.phase = decision.phase;
-  rememberDecision(outer, model, {
-    ...(decision.role ? { role: decision.role } : {}),
-    ...(decision.phase ? { phase: decision.phase } : {}),
-  });
-}
-
-/** Publish the intended target before dispatch, so a failure is attributed to what was tried. */
-function publishIntended(outer: ProviderTarget, decision: DispatchDecision, model: VirtualModel): void {
-  const first = decision.candidates[0];
-  if (first) {
-    outer.providerId = first.providerId;
-    outer.connectionId = first.connectionId;
-    outer.upstreamModel = first.upstreamModel ?? outer.upstreamModel;
-    outer.model = first.model ?? outer.model;
-  }
-  outer.virtualModel = model.id;
-  if (decision.role) outer.role = decision.role;
-  if (decision.phase) outer.phase = decision.phase;
-  if (decision.fallback) outer.routerFallback = decision.fallback;
-  rememberDecision(outer, model, {
-    ...(decision.role ? { role: decision.role } : {}),
-    ...(decision.phase ? { phase: decision.phase } : {}),
-  });
-}
-
-async function dispatchChat(
-  decision: DispatchDecision,
-  request: ChatCompletionRequest,
-  outer: ProviderTarget,
-  model: VirtualModel,
-  signal?: AbortSignal,
-): Promise<ChatCompletionResponse> {
-  let lastError: unknown;
-  for (const candidate of decision.candidates) {
-    try {
-      const response = await candidate.adapter.chat(request, candidate, candidate.upstreamModel, signal);
-      mutateOuterTarget(outer, candidate, model, decision);
-      return response;
-    } catch (error) {
-      lastError = error;
-      if (!retryable(error)) throw error;
-    }
-  }
-  throw lastError ?? new ProviderRequestError(model.id, 502, 'No routed target answered.');
-}
-
-async function* dispatchStream(
-  decision: DispatchDecision,
-  request: ChatCompletionRequest,
-  outer: ProviderTarget,
-  model: VirtualModel,
-  signal?: AbortSignal,
-): AsyncIterable<ChatCompletionChunk> {
-  let lastError: unknown;
-  for (const candidate of decision.candidates) {
-    const iterator = candidate.adapter
-      .streamChat(request, candidate, candidate.upstreamModel, signal)
-      [Symbol.asyncIterator]();
-    let first: IteratorResult<ChatCompletionChunk>;
-    try {
-      first = await iterator.next();
-    } catch (error) {
-      lastError = error;
-      if (!retryable(error)) throw error;
-      continue;
-    }
-    // Only switch the outer target once the target is committed to the stream.
-    mutateOuterTarget(outer, candidate, model, decision);
-    if (first.done) return;
-    yield first.value;
-    while (true) {
-      const next = await iterator.next();
-      if (next.done) return;
-      yield next.value;
-    }
-  }
-  throw lastError ?? new ProviderRequestError(model.id, 502, 'No routed target answered.');
 }
 
 export function createAutoRouterAdapter(model: VirtualModel, deps: AutoRouterDeps): ProviderAdapter {

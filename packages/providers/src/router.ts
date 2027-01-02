@@ -15,6 +15,8 @@ export class MapModelRouter implements ModelRouter {
   private readonly routes = new Map<string, RouteDefinition[]>();
   /** Public aliases that resolve like a route but are not published by `models()`. */
   private readonly aliases = new Map<string, string>();
+  /** Operator-disabled model ids: hidden from `models()` and never resolved. */
+  private readonly disabled = new Set<string>();
   /** Rotation cursor, only used by a provider whose strategy is `round-robin`. */
   private readonly cursors = new Map<string, number>();
   /** Per-connection cooldown after an account-level provider failure. */
@@ -109,6 +111,13 @@ export class MapModelRouter implements ModelRouter {
     return this;
   }
 
+  /** Replace the disabled model id set read from the catalog store. */
+  setDisabled(ids: readonly string[]): this {
+    this.disabled.clear();
+    for (const id of ids) this.disabled.add(id);
+    return this;
+  }
+
   /** How a provider's accounts share traffic. Read at resolve time, so a change applies at once. */
   setStrategy(providerId: string, strategy: ProviderStrategy): this {
     this.strategies.set(providerId, strategy);
@@ -156,9 +165,11 @@ export class MapModelRouter implements ModelRouter {
   replaceWith(other: MapModelRouter): this {
     this.routes.clear();
     this.aliases.clear();
+    this.disabled.clear();
     this.connectionProviders.clear();
     for (const [name, routes] of other.routes) this.routes.set(name, routes);
     for (const [name, target] of other.aliases) this.aliases.set(name, target);
+    for (const id of other.disabled) this.disabled.add(id);
     for (const [connectionId, providerId] of other.connectionProviders) {
       this.connectionProviders.set(connectionId, providerId);
     }
@@ -189,6 +200,15 @@ export class MapModelRouter implements ModelRouter {
         ...(pinned ? { pinned } : {}),
       });
     const canonical = this.aliases.get(model) ?? model;
+    const slashIndex = canonical.indexOf('/');
+    const suffix = slashIndex > 0 ? canonical.slice(slashIndex + 1) : undefined;
+    if (
+      this.disabled.has(model) ||
+      this.disabled.has(canonical) ||
+      (suffix !== undefined && this.disabled.has(suffix))
+    ) {
+      return undefined;
+    }
     const exact = narrow(this.routes.get(canonical));
     if (exact.length) return target(exact, exact[0]?.upstreamModel ?? canonical);
 
@@ -232,7 +252,9 @@ export class MapModelRouter implements ModelRouter {
   }
 
   models(): string[] {
-    return [...this.routes.keys()].filter((model) => model !== '*' && !model.endsWith('/*')).sort();
+    return [...this.routes.keys()]
+      .filter((model) => model !== '*' && !model.endsWith('/*') && !this.disabled.has(model))
+      .sort();
   }
 
   /**

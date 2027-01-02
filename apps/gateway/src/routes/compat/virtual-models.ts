@@ -3,6 +3,7 @@ import { fail, requireOwner } from '../../http.ts';
 import {
   normalizePhaseConfig,
   normalizeRouterConfig,
+  normalizeSmartConfig,
   normalizeTargets,
   readVirtualModels,
   type VirtualModel,
@@ -45,6 +46,7 @@ export function registerVirtualModelRoutes({ app, db, onChanged }: CompatDeps): 
       targets: Array.isArray(input.targets) ? normalizeTargets(input.targets) : (existing?.targets ?? []),
       ...(strategy === 'router' ? normalizeRouterConfig(input, existing) : {}),
       ...(strategy === 'phase' ? normalizePhaseConfig(input, existing) : {}),
+      ...(strategy === 'smart' ? normalizeSmartConfig(input, existing) : {}),
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
@@ -77,6 +79,7 @@ export function registerVirtualModelRoutes({ app, db, onChanged }: CompatDeps): 
       targets: Array.isArray(parsed.value.targets) ? normalizeTargets(parsed.value.targets) : existing.targets,
       ...(strategy === 'router' ? normalizeRouterConfig(parsed.value, existing) : {}),
       ...(strategy === 'phase' ? normalizePhaseConfig(parsed.value, existing) : {}),
+      ...(strategy === 'smart' ? normalizeSmartConfig(parsed.value, existing) : {}),
       createdAt: existing.createdAt,
       updatedAt: nowIso(),
     };

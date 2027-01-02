@@ -50,6 +50,8 @@ export const ROUTE_POLICY: readonly RouteRule[] = [
   rule('POST', '/v1/messages/count_tokens', ALL),
   rule('GET', '/v1/models', ALL),
   rule('GET', '/v1/models/availability', ALL),
+  rule('GET', '/v1/models/info', ALL),
+  rule('GET', '/v1/models/info/*', ALL),
   rule('POST', '/v1/mcp', OPERATOR),
   rule('GET', '/v1/mcp', OPERATOR),
   rule('POST', '/v1/token-saver/analyze', OPERATOR),
@@ -78,6 +80,8 @@ export const ROUTE_POLICY: readonly RouteRule[] = [
   rule('DELETE', '/v1/keys/:id', OWNER),
   // Connections and routing
   rule('GET', '/v1/connections', OWNER),
+  rule('GET', '/v1/models/catalog', OWNER),
+  rule('PUT', '/v1/models/catalog', OWNER),
   rule('GET', '/v1/connections/:id/quota', OWNER),
   rule('POST', '/v1/connections', OWNER),
   rule('PUT', '/v1/connections/:providerId', OWNER),

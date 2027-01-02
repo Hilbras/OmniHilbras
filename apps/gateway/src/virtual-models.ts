@@ -50,10 +50,22 @@ export interface VirtualModel {
   /** `strategy: 'phase'` — deterministic plan/execute switch (an opusplan-style pair). */
   phases?: { plan: VirtualModelTarget[]; execute: VirtualModelTarget[] };
   defaultPhase?: 'plan' | 'execute';
+  /** `strategy: 'smart'` — a classifier picks a member; the policy governs sticky-session switching. */
+  smartPolicy?: SmartPolicy;
+  confidenceThreshold?: number;
   createdAt: string;
   updatedAt: string;
   [key: string]: unknown;
 }
+
+/**
+ * How a smart combo switches between its members.
+ *
+ * `smart` uses `confidenceThreshold` (default 0.8). `strict` chooses once per session and locks the
+ * member without calling the classifier again. `per-turn` re-evaluates every turn and never sticks.
+ * `smart-switch-N` keeps the sticky member unless a new choice reaches N% confidence.
+ */
+export type SmartPolicy = 'smart' | 'strict' | 'per-turn' | `smart-switch-${number}`;
 
 const ROLE_ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
@@ -145,6 +157,46 @@ export function normalizeRouterConfig(
     ...(brain ? { brain } : {}),
     roles,
     defaultRole,
+    digestMaxChars: clamp(
+      input.digestMaxChars !== undefined ? input.digestMaxChars : existing?.digestMaxChars,
+      6000,
+      1000,
+      20000,
+    ),
+  };
+}
+
+export function normalizeSmartPolicy(value: unknown): SmartPolicy {
+  const text = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (text === 'smart' || text === 'strict' || text === 'per-turn') return text;
+  const match = /^smart-switch-(\d{1,2})$/.exec(text);
+  if (match) {
+    const percent = Number(match[1]);
+    if (percent >= 1 && percent <= 99) return `smart-switch-${percent}` as SmartPolicy;
+  }
+  return 'smart';
+}
+
+function normalizeThreshold(value: unknown): number {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(parsed)) return 0.8;
+  return Math.min(1, Math.max(0.05, parsed));
+}
+
+/** Normalize the classifier and policy fields of `strategy: 'smart'`. */
+export function normalizeSmartConfig(
+  input: Record<string, unknown>,
+  existing: VirtualModel | undefined,
+): Pick<VirtualModel, 'brain' | 'smartPolicy' | 'confidenceThreshold' | 'digestMaxChars'> {
+  const brain = input.brain === undefined ? existing?.brain : normalizeBrain(input.brain);
+  const smartPolicy = normalizeSmartPolicy(input.smartPolicy !== undefined ? input.smartPolicy : existing?.smartPolicy);
+  const confidenceThreshold = normalizeThreshold(
+    input.confidenceThreshold !== undefined ? input.confidenceThreshold : existing?.confidenceThreshold,
+  );
+  return {
+    ...(brain ? { brain } : {}),
+    smartPolicy,
+    confidenceThreshold,
     digestMaxChars: clamp(
       input.digestMaxChars !== undefined ? input.digestMaxChars : existing?.digestMaxChars,
       6000,

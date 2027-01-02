@@ -26,8 +26,10 @@ import {
 } from '@omnihilbras/providers';
 import type { Database } from '@omnihilbras/state';
 import { registerAutoRoutes } from './auto-router.ts';
+import { readModelCatalog } from './model-catalog.ts';
 import { enrichModelMeta } from './model-prices.ts';
 import { readProxyPool } from './operator-stores.ts';
+import { registerSmartRoutes } from './smart-router.ts';
 import { readJsonSetting } from './v4.ts';
 import { readVirtualModels } from './virtual-models.ts';
 
@@ -51,6 +53,10 @@ export function buildRouterFromConnections(
   const router = new MapModelRouter();
   /** Model name → provider that owns it. A second account of the same provider adds a route. */
   const claimed = new Map<string, string>();
+  /** Operator-disabled ids are neither routed nor listed; aliases/custom entries follow the store. */
+  const catalog = readModelCatalog(db);
+  const disabled = new Set(catalog.disabled);
+  router.setDisabled(catalog.disabled);
   /**
    * Bare ids that belong to another provider by their prefix (`nvidia/nemotron-…`). A relay that
    * also lists the id must not take it before the named provider has had its turn; if that
@@ -288,6 +294,7 @@ export function buildRouterFromConnections(
     const fetched = connectionModelIds(connection);
     const modelIds = fetched.length > 0 ? [...new Set(fetched)] : manifest.models.map((model) => model.id);
     const claimRoute = (key: string, route: RouteDefinition): void => {
+      if (disabled.has(key)) return;
       const owner = claimed.get(key);
       if (owner === undefined) {
         router.set(key, route);
@@ -306,7 +313,7 @@ export function buildRouterFromConnections(
       // v4 publishes `nv/model`, and the dashboard copies that id for a client. It has to resolve,
       // but it is an alias rather than a second published id.
       const slug = providerSlug(manifest.id);
-      if (slug !== manifest.id) router.alias(`${slug}/${modelId}`, qualified);
+      if (slug !== manifest.id && !disabled.has(`${slug}/${modelId}`)) router.alias(`${slug}/${modelId}`, qualified);
       /**
        * A model id that starts with a provider's own id (`nvidia/nemotron-…`) is that provider's
        * model, not a bare id a relay happens to list too. Relays (anyrouter, kilocode, …) publish
@@ -341,14 +348,24 @@ export function buildRouterFromConnections(
    * so a model is never dropped just because the named provider is not connected.
    */
   for (const [modelId, pending] of deferredBare) {
-    if (claimed.has(modelId)) continue;
+    if (claimed.has(modelId) || disabled.has(modelId)) continue;
     router.set(modelId, pending.route);
     claimed.set(modelId, pending.providerId);
   }
 
+  // Operator aliases and custom model ids resolve through the routes already registered.
+  for (const entry of catalog.aliases) {
+    if (!disabled.has(entry.alias) && !disabled.has(entry.target)) router.alias(entry.alias, entry.target);
+  }
+  for (const entry of catalog.custom) {
+    if (!disabled.has(entry.id) && !disabled.has(entry.target)) router.alias(entry.id, entry.target);
+  }
+
   // Virtual models are last: their adapter resolves specialist targets through this same router,
   // and a connection route must exist before an oh/auto route can point at one.
-  registerAutoRoutes(router, db, readVirtualModels(db));
+  const virtualModels = readVirtualModels(db).filter((model) => !disabled.has(model.id));
+  registerAutoRoutes(router, db, virtualModels);
+  registerSmartRoutes(router, db, virtualModels);
 
   return router;
 }

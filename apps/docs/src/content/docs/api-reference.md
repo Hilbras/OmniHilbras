@@ -95,7 +95,8 @@ Validation failures, provider refusals and missing routes all use this shape. A 
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /v1/models` | Saved model ids, capabilities (`tools`/`vision`/`reasoning` when declared) and published aliases |
+| `GET /v1/models` | Saved model ids, capabilities (`tools`/`vision`/`reasoning` when declared), published aliases and custom models |
+| `GET /v1/models/info`, `GET /v1/models/info/*` | Rich per-model descriptor: the `/v1/models` fields plus serving provider, connection and live availability |
 | `GET /v1/models/availability` | Models currently cooling down (degraded or account cooldown) with reason and expiry |
 | `GET /v1/providers`, `GET /v1/providers/:id` | Provider manifests and catalogs |
 | `GET /v1/routing` | Current routing state: providers, accounts, strategies, latency |
@@ -107,7 +108,7 @@ Validation failures, provider refusals and missing routes all use this shape. A 
 | `GET /v1/openapi` | OpenAPI document for the gateway surface |
 | `GET /v1/translators`, `GET /v1/runtime/opencode`, `GET /v1/system/info` | Translator catalog, runtime status, build info |
 
-Management routes (`/v1/keys`, `/v1/connections`, `/v1/settings`, `/v1/backup/*`, `/v1/mcp/servers`,
+Management routes (`/v1/keys`, `/v1/connections`, `/v1/settings`, `/v1/models/catalog`, `/v1/backup/*`, `/v1/mcp/servers`,
 `/v1/prompts`, `/v1/skills`, `/v1/virtual-models`, `/v1/guardrails`, `/v1/webhooks`, `/v1/batches`,
 `/v1/cache`, `/v1/oauth/*`, `/v1/system/shutdown`) require an owner key; see the role table in
 [API keys, roles and limits](/docs/api-keys/).
